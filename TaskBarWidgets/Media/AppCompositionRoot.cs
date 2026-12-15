@@ -4,62 +4,40 @@ using TaskbarLyrics.Core.Services;
 
 namespace TaskbarLyrics.App;
 
-internal sealed record MusicSessionServices(
-    IMusicSessionProvider SessionProvider,
-    IMediaPlaybackController PlaybackController,
-    IPlayerRecognitionController PlayerRecognitionController);
-
-internal interface IAppCompositionRoot : IDisposable
+internal sealed class AppCompositionRoot : IDisposable
 {
-    MusicSessionServices CreateMusicSessionServices();
+    private readonly JsonResolvedLyricCache _resolvedLyricCache = JsonResolvedLyricCache.CreateDefault();
 
-    LyricSyncService CreateLyricSyncService(
-        AppSettings settings,
-        TrackLyricOffsetStore trackLyricOffsetStore);
-
-    LyricDiagnosticRunner CreateLyricDiagnosticRunner();
-    LyricDiagnosticRunner CreateLyricDiagnosticRunner(AppSettings settings);
-
-    ValueTask<ResolvedLyricCacheStoreResult> RememberResolvedLyricsAsync(
-        TrackInfo track,
-        ResolvedLyrics resolvedLyrics,
-        CancellationToken cancellationToken);
-
-    void ClearLyricCache();
-
-    LocalMediaCoverProvider? CreateLocalMediaCoverProvider(AppSettings settings);
-}
-
-internal sealed class AppCompositionRoot : IAppCompositionRoot
-{
-    private readonly IResolvedLyricCache _resolvedLyricCache;
-    private readonly Action _clearPipelineCache;
-
-    public AppCompositionRoot()
-        : this(JsonResolvedLyricCache.CreateDefault(), LyricPipelineCache.ClearDefault)
-    {
-    }
-
-    internal AppCompositionRoot(
-        IResolvedLyricCache resolvedLyricCache,
-        Action? clearPipelineCache = null)
-    {
-        _resolvedLyricCache = resolvedLyricCache ??
-            throw new ArgumentNullException(nameof(resolvedLyricCache));
-        _clearPipelineCache = clearPipelineCache ?? LyricPipelineCache.ClearDefault;
-    }
-
-    public MusicSessionServices CreateMusicSessionServices()
-    {
-        var provider = new SmtcMusicSessionProvider();
-        return new MusicSessionServices(provider, provider, provider);
-    }
+    private static (ILyricSource[] Sources, ILyricPayloadDecoder[] Decoders, ILyricPayloadParser[] Parsers,
+        Func<TrackInfo, LyricSourceSelection> SelectSources) CreateLyricPipeline(AppSettings settings) =>
+        (
+            [
+                new QqMusicLyricSource(),
+                new KugouLyricSource(),
+                new NeteaseLyricSource(),
+                new LrcLibLyricSource()
+            ],
+            [new LyricifyPayloadDecoder()],
+            [new LyricifyPayloadParser()],
+            track => settings.GetLyricSourceSelection(track.SourceApp)
+        );
 
     public LyricSyncService CreateLyricSyncService(
         AppSettings settings,
         TrackLyricOffsetStore trackLyricOffsetStore)
     {
-        var coordinator = CreateLyricResolutionCoordinator(settings, _resolvedLyricCache);
+        var pipeline = CreateLyricPipeline(settings);
+        var localProvider = settings.EnableLocalLyrics && settings.LocalMusicFolders.Count > 0
+            ? new LocalLyricProvider(settings.LocalMusicFolders)
+            : null;
+        var coordinator = new LyricResolutionCoordinator(
+            pipeline.Sources,
+            pipeline.Decoders,
+            pipeline.Parsers,
+            LyricPipelineCache.CreateDefault(),
+            localProvider: localProvider,
+            resolvedLyricCache: _resolvedLyricCache,
+            sourceSelectionResolver: pipeline.SelectSources);
         return new LyricSyncService(
             coordinator,
             sourceApp => TimeSpan.FromMilliseconds(settings.GetPlayerLyricOffsetMilliseconds(sourceApp)),
@@ -67,53 +45,15 @@ internal sealed class AppCompositionRoot : IAppCompositionRoot
                 trackLyricOffsetStore.GetOffsetMilliseconds(track, lyricSource)));
     }
 
-    internal static LyricResolutionCoordinator CreateLyricResolutionCoordinator(
-        AppSettings settings,
-        IResolvedLyricCache? resolvedLyricCache = null)
+    public LyricDiagnosticRunner CreateLyricDiagnosticRunner(AppSettings settings)
     {
-        var sources = new ILyricSource[]
-        {
-            new QqMusicLyricSource(),
-            new KugouLyricSource(),
-            new NeteaseLyricSource(),
-            new LrcLibLyricSource()
-        };
-        var localProvider = settings.EnableLocalLyrics && settings.LocalMusicFolders.Count > 0
-            ? new LocalLyricProvider(settings.LocalMusicFolders)
-            : null;
-        var cache = LyricPipelineCache.CreateDefault();
-        return new LyricResolutionCoordinator(
-            sources,
-            [new LyricifyPayloadDecoder()],
-            [new LyricifyPayloadParser()],
-            cache,
-            localProvider: localProvider,
-            resolvedLyricCache: resolvedLyricCache,
-            sourceSelectionResolver: track => settings.GetLyricSourceSelection(track.SourceApp));
+        var pipeline = CreateLyricPipeline(settings);
+        return new LyricDiagnosticRunner(
+            pipeline.Sources,
+            pipeline.Decoders,
+            pipeline.Parsers,
+            sourceSelectionResolver: pipeline.SelectSources);
     }
-
-    public LyricDiagnosticRunner CreateLyricDiagnosticRunner() =>
-        new(
-            [
-                new QqMusicLyricSource(),
-                new KugouLyricSource(),
-                new NeteaseLyricSource(),
-                new LrcLibLyricSource()
-            ],
-            [new LyricifyPayloadDecoder()],
-            [new LyricifyPayloadParser()]);
-
-    public LyricDiagnosticRunner CreateLyricDiagnosticRunner(AppSettings settings) =>
-        new(
-            [
-                new QqMusicLyricSource(),
-                new KugouLyricSource(),
-                new NeteaseLyricSource(),
-                new LrcLibLyricSource()
-            ],
-            [new LyricifyPayloadDecoder()],
-            [new LyricifyPayloadParser()],
-            sourceSelectionResolver: track => settings.GetLyricSourceSelection(track.SourceApp));
 
     public ValueTask<ResolvedLyricCacheStoreResult> RememberResolvedLyricsAsync(
         TrackInfo track,
@@ -121,25 +61,17 @@ internal sealed class AppCompositionRoot : IAppCompositionRoot
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var stored = _resolvedLyricCache is IContextualResolvedLyricCache contextual
-            ? contextual.StoreWithResult(track, resolvedLyrics, LyricSourceSelection.ManualCacheContext)
-            : _resolvedLyricCache.StoreWithResult(track, resolvedLyrics);
-        return ValueTask.FromResult(stored);
+        return ValueTask.FromResult(_resolvedLyricCache.StoreWithResult(
+            track, resolvedLyrics, LyricSourceSelection.ManualCacheContext));
     }
 
     public void ClearLyricCache()
     {
-        _clearPipelineCache();
+        LyricPipelineCache.ClearDefault();
         _resolvedLyricCache.Clear();
     }
 
-    public void Dispose()
-    {
-        if (_resolvedLyricCache is IDisposable disposable)
-        {
-            disposable.Dispose();
-        }
-    }
+    public void Dispose() => _resolvedLyricCache.Dispose();
 
     public LocalMediaCoverProvider? CreateLocalMediaCoverProvider(AppSettings settings)
     {
