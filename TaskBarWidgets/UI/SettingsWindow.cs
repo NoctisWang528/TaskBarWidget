@@ -178,8 +178,8 @@ public sealed partial class SettingsWindow : Window
         _navigation.Content = _split;
         Content = _root;
         InitializeModuleGestures();
-        _root.ActualThemeChanged += (_, _) => { UpdateTitleBarTheme(); UpdateMicaStatus(); };
-        _root.Loaded += (_, _) => { TrySubscribeSettingsHighContrast(); UpdateTitleBarTheme(); };
+        _root.ActualThemeChanged += OnRootThemeChanged;
+        _root.Loaded += OnRootLoaded;
         Activated += (_, args) => {
             if (_closed) return;
             UpdateTitleBarTheme();
@@ -197,8 +197,10 @@ public sealed partial class SettingsWindow : Window
             CloseDeferred();
         };
         Closed += (_, _) => {
-            DeactivateCardMicaPreview();
             _closed = true;
+            _root.ActualThemeChanged -= OnRootThemeChanged;
+            _root.Loaded -= OnRootLoaded;
+            DeactivateCardMicaPreview();
             _settingsSyncTimer?.Stop();
             _settingReadbacks.Clear();
             LeaveAiUsagePage();
@@ -576,8 +578,24 @@ public sealed partial class SettingsWindow : Window
         _ => 0
     };
 
+    private void OnRootLoaded(object sender, RoutedEventArgs args)
+    {
+        if (_closed || _shutdown) return;
+        TrySubscribeSettingsHighContrast();
+        UpdateTitleBarTheme();
+    }
+
+    private void OnRootThemeChanged(FrameworkElement sender, object args)
+    {
+        if (_closed || _shutdown) return;
+        UpdateTitleBarTheme();
+        UpdateMicaStatus();
+    }
+
     private void UpdateTitleBarTheme()
     {
+        // An in-flight settings readback may finish after the window has closed.
+        if (_closed || _shutdown) return;
         var titleBar = AppWindow.TitleBar;
         var contrast = _accessibility.HighContrast;
         var dark = _root.ActualTheme == ElementTheme.Dark;

@@ -8,6 +8,8 @@ foreach ($name in @('TaskBarWidgets.UI.exe','TaskBarWidgets.UI.pri','App.xbf')) 
     if (-not (Test-Path -LiteralPath (Join-Path $uiDirectory $name) -PathType Leaf)) { throw "Missing UI publish file: $name" }
 }
 $report = Join-Path $directory 'ui-template-check.json'
+$errorLog = Join-Path $uiDirectory 'ui-error.log'
+$previousErrorBytes = if (Test-Path -LiteralPath $errorLog) { (Get-Item -LiteralPath $errorLog).Length } else { 0 }
 if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report }
 # Test mode never starts native/media hosts. Show(false) realizes templates strictly
 # offscreen, with no switcher entries, Window.Activate calls, or foreground request.
@@ -16,9 +18,15 @@ $fixture = Join-Path $productRoot 'UI.Validation\settings-fixture.json'
 $start = New-SharedRuntimeProcess $directory 'UI/TaskBarWidgets.UI.exe' @('--validate-templates','--result',$report,'--fixture',$fixture)
 $probe = [Diagnostics.Process]::Start($start)
 if (-not $probe.WaitForExit(60000)) { Stop-Process -Id $probe.Id; throw 'UI template probe timed out; only its process was stopped.' }
-if ($probe.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $report)) { throw "UI template probe failed (exit $($probe.ExitCode))." }
+# A late event from a closed window can terminate the dispatcher before it writes
+# the report. Do not let a zero exit code or a subsequent COM error hide the cause.
+if ((Test-Path -LiteralPath $errorLog) -and (Get-Item -LiteralPath $errorLog).Length -gt $previousErrorBytes) {
+    throw "Unhandled exception in published UI probe. Inspect the new entries in $errorLog"
+}
+if (-not (Test-Path -LiteralPath $report)) { throw "UI template probe produced no report (exit $($probe.ExitCode))." }
 $result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
 if (-not $result.success) { throw $result.error }
+if ($probe.ExitCode -ne 0) { throw "UI template probe failed (exit $($probe.ExitCode))." }
 $runtimePrefix = (Get-SystemDotnetRoot).TrimEnd('\') + '\'
 if (-not $result.runtimeDirectory.StartsWith($runtimePrefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'UI did not use the installed shared .NET runtime.' }
 if ($result.winUiModule -notmatch '\\WindowsApps\\Microsoft.WindowsAppRuntime\.2_[^\\]+_x64__8wekyb3d8bbwe\\') { throw 'UI did not load WinUI from the installed x64 Windows App Runtime package.' }
