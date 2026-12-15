@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using TaskbarLyrics.Core.Utilities;
 
 namespace TaskbarLyrics.Core.Services;
@@ -20,6 +20,7 @@ public interface ILocalMediaIndex : IDisposable
 
 public static class LocalMediaIndexRegistry
 {
+    private static readonly LocalMediaIndexSnapshot EmptySnapshot = new(0, ImmutableArray<LocalMediaFileEntry>.Empty);
     private static readonly object Gate = new();
     private static readonly Dictionary<string, SharedLocalMediaIndex> Indices = new(StringComparer.OrdinalIgnoreCase);
 
@@ -106,13 +107,73 @@ public static class LocalMediaIndexRegistry
         private int _isDisposed;
 
         public LocalMediaIndexSnapshot GetSnapshot() =>
-            Volatile.Read(ref _isDisposed) == 0 ? index.GetSnapshot() : new LocalMediaIndexSnapshot(0, []);
+            Volatile.Read(ref _isDisposed) == 0 ? index.GetSnapshot() : EmptySnapshot;
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _isDisposed, 1) == 0)
             {
                 Release(key, index);
+            }
+        }
+    }
+
+    internal sealed class SnapshotCache : ILocalMediaIndex
+    {
+        private readonly object _gate = new();
+        private List<LocalMediaFileEntry>? _files = [];
+        private LocalMediaIndexSnapshot? _snapshot = EmptySnapshot;
+        private int _version;
+
+        public LocalMediaIndexSnapshot GetSnapshot()
+        {
+            lock (_gate)
+            {
+                return GetSnapshotLocked();
+            }
+        }
+
+        private LocalMediaIndexSnapshot GetSnapshotLocked() =>
+            _snapshot ??= new LocalMediaIndexSnapshot(_version, _files!.ToImmutableArray());
+
+        public void Flush(List<LocalMediaFileEntry> pending)
+        {
+            if (pending.Count == 0)
+            {
+                return;
+            }
+
+            lock (_gate)
+            {
+                if (_files is null)
+                {
+                    return;
+                }
+
+                _files.AddRange(pending);
+                _version++;
+                _snapshot = null;
+            }
+
+            pending.Clear();
+        }
+
+        public void Complete()
+        {
+            lock (_gate)
+            {
+                // Keep only the final immutable array once no more batches can arrive.
+                GetSnapshotLocked();
+                _files = null;
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                _files = null;
+                _snapshot = EmptySnapshot;
             }
         }
     }
@@ -130,11 +191,9 @@ public static class LocalMediaIndexRegistry
         };
 
         private readonly IReadOnlyList<string> _rootFolders;
-        private readonly object _filesGate = new();
-        private readonly List<LocalMediaFileEntry> _files = [];
+        private readonly SnapshotCache _snapshots = new();
         private readonly CancellationTokenSource _cancellation = new();
         private readonly Task _indexTask;
-        private int _version;
         private int _referenceCount;
         private int _isDisposed;
 
@@ -148,18 +207,7 @@ public static class LocalMediaIndexRegistry
 
         public bool ReleaseReference() => Interlocked.Decrement(ref _referenceCount) == 0;
 
-        public LocalMediaIndexSnapshot GetSnapshot()
-        {
-            if (Volatile.Read(ref _isDisposed) != 0)
-            {
-                return new LocalMediaIndexSnapshot(0, []);
-            }
-
-            lock (_filesGate)
-            {
-                return new LocalMediaIndexSnapshot(_version, _files.ToArray());
-            }
-        }
+        public LocalMediaIndexSnapshot GetSnapshot() => _snapshots.GetSnapshot();
 
         public void Dispose()
         {
@@ -168,6 +216,7 @@ public static class LocalMediaIndexRegistry
                 return;
             }
 
+            _snapshots.Dispose();
             _cancellation.Cancel();
             _ = _indexTask.ContinueWith(
                 _ => _cancellation.Dispose(),
@@ -206,13 +255,13 @@ public static class LocalMediaIndexRegistry
                         pending.Add(new LocalMediaFileEntry(path, kind.Value));
                         if (pending.Count >= 200)
                         {
-                            Flush(pending);
+                            _snapshots.Flush(pending);
                             await Task.Delay(20, cancellationToken).ConfigureAwait(false);
                         }
                     }
                 }
 
-                Flush(pending);
+                _snapshots.Flush(pending);
             }
             catch (OperationCanceledException)
             {
@@ -221,22 +270,10 @@ public static class LocalMediaIndexRegistry
             {
                 Log.Warn($"Local media background index failed: {exception}");
             }
-        }
-
-        private void Flush(List<LocalMediaFileEntry> pending)
-        {
-            if (pending.Count == 0 || Volatile.Read(ref _isDisposed) != 0)
+            finally
             {
-                return;
+                _snapshots.Complete();
             }
-
-            lock (_filesGate)
-            {
-                _files.AddRange(pending);
-                _version++;
-            }
-
-            pending.Clear();
         }
 
         private static LocalMediaFileKind? GetKind(string path)
