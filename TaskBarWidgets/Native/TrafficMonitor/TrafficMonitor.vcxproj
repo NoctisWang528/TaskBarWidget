@@ -1041,13 +1041,13 @@
     <ClCompile Include="NativeMediaHost.cpp" />
     <ClCompile Include="NativeMediaPainter.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="NativeMediaRenderer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="NativePipeReader.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="..\Ipc\NativePipeReader.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClInclude Include="NativeMediaHost.h" />
-    <ClInclude Include="NativePipeReader.h" />
-    <ClInclude Include="NativeMediaJson.h" />
+    <ClInclude Include="..\Ipc\NativePipeReader.h" />
+    <ClInclude Include="..\Ipc\NativeMediaJson.h" />
     <ClInclude Include="NativeMediaPainter.h" />
     <ClInclude Include="NativeMediaRenderer.h" />
-    <ClInclude Include="MediaFrameContract.h" />
+    <ClInclude Include="..\Ipc\MediaFrameContract.h" />
     <ClInclude Include="MediaLayoutModel.h" />
     <ClInclude Include="MediaAnimation.h" />
     <ClInclude Include="MediaDisplayState.h" />

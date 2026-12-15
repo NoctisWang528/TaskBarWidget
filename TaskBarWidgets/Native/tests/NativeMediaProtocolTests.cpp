@@ -1,4 +1,4 @@
-#include "../TrafficMonitor/NativeMediaJson.h"
+#include "../Ipc/NativeMediaJson.h"
 
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Foundation.h>

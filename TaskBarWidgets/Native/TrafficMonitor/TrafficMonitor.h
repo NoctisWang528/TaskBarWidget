@@ -22,7 +22,7 @@
 #include "StrTable.h"
 #include "PluginUpdateHelper.h"
 #include "PluginInterface.h"
-#include "WinUiDependencyCheck.h"
+#include "../include/Runtime/WinUiDependencyCheck.h"
 
 // CTrafficMonitorApp:
 // 有关此类的实现，请参阅 TrafficMonitor.cpp

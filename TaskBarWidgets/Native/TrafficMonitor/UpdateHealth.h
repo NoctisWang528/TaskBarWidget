@@ -1,5 +1,5 @@
 #pragma once
-#include "../Updater/UpdateLock.h"
+#include "../include/UpdateLock.h"
 #include <Windows.h>
 #include <ShlObj.h>
 #include <shellapi.h>

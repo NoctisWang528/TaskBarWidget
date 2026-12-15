@@ -1,8 +1,8 @@
 ﻿#include "CardPch.h"
 #include "CardProtocol.h"
 #include "CardText.h"
-#include "../TrafficMonitor/NativeMediaJson.h"
-#include "../Builtins/Peripherals/PeripheralAliasesJson.h"
+#include "../Ipc/NativeMediaJson.h"
+#include "../Ipc/PeripheralAliasesJson.h"
 
 #include <winrt/Windows.Data.Json.h>
 

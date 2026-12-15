@@ -1,5 +1,5 @@
-#include "../TrafficMonitor/DotnetDependencyCheck.h"
-#include "../TrafficMonitor/WinUiDependencyCheck.h"
+#include "../include/Runtime/DotnetDependencyCheck.h"
+#include "../include/Runtime/WinUiDependencyCheck.h"
 #include <fstream>
 #include <roapi.h>
 #include <cassert>

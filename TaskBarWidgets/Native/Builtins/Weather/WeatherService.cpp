@@ -3,7 +3,7 @@
 #include "DataManager.h"
 #include "WeatherCredentialStore.h"
 #include "Common.h"
-#include "../../TrafficMonitor/PluginIniOptions.h"
+#include "../PluginIniOptions.h"
 #include <filesystem>
 #include <ctime>
 #include <cwctype>

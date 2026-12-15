@@ -1,6 +1,6 @@
 ﻿#include "CardPch.h"
 #include "CardRuntime.h"
-#include "../TrafficMonitor/WinUiDependencyCheck.h"
+#include "../include/Runtime/WinUiDependencyCheck.h"
 #include <filesystem>
 #include "CardHost.h"
 #include "CardWindow.h"

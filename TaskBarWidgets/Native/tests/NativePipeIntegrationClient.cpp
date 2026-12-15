@@ -6,7 +6,7 @@
 // repeats the handshake on the rebuilt connection. It never starts the product,
 // never reads audio, and only touches the uniquely named pipe it is given.
 
-#include "../TrafficMonitor/NativePipeReader.h"
+#include "../Ipc/NativePipeReader.h"
 
 #include <Windows.h>
 #include <winrt/Windows.Data.Json.h>

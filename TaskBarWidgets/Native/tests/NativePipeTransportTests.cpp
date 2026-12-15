@@ -8,7 +8,7 @@
 // LegacyConsumer reproduces the removed loop so the same fixture fails on the
 // old code and passes on the fixed code.
 
-#include "../TrafficMonitor/NativePipeReader.h"
+#include "../Ipc/NativePipeReader.h"
 
 #include <Windows.h>
 

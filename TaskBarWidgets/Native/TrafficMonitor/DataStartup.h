@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ManagedRuntimeEnvironment.h"
+#include "../include/Runtime/ManagedRuntimeEnvironment.h"
 
 #include <Windows.h>
 #include <winrt/base.h>

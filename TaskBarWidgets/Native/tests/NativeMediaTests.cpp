@@ -1,5 +1,5 @@
 #include "../TrafficMonitor/MediaAnimation.h"
-#include "../TrafficMonitor/MediaFrameContract.h"
+#include "../Ipc/MediaFrameContract.h"
 #include "../TrafficMonitor/MediaLayoutModel.h"
 
 #include <iostream>

@@ -88,7 +88,7 @@ $command = 'call "{0}" >nul && cl /nologo /EHsc /std:c++20 /W4 /MD /Fe:"{1}" "{2
 if ($LASTEXITCODE -ne 0) { throw "Native renderer lifecycle validation failed ($LASTEXITCODE)." }
 
 $source = Join-Path $PSScriptRoot 'NativePipeTransportTests.cpp'
-$readerSource = Join-Path $nativeRoot 'TrafficMonitor\NativePipeReader.cpp'
+$readerSource = Join-Path $nativeRoot 'Ipc\NativePipeReader.cpp'
 $executable = Join-Path $output 'NativePipeTransportTests.exe'
 $command = 'call "{0}" >nul && cl /nologo /EHsc /std:c++20 /W4 /MD /Fe:"{1}" /Fo:"{2}\\" "{3}" "{4}" && "{1}"' -f $vcvars, $executable, $output, $source, $readerSource
 & $env:ComSpec /d /s /c $command
@@ -109,7 +109,7 @@ if ($mediaHost -match 'PeekNamedPipe|ExecuteScript|NavigateToString|CoreWebView2
 if ($mediaHost -notmatch 'SECURITY_IDENTIFICATION' -or $mediaHost -notmatch 'NativePipeReader') {
     throw 'Native media pipe must keep current-user pipe security and use the tested reader.'
 }
-$pipeReader = Get-Content -LiteralPath (Join-Path $nativeRoot 'TrafficMonitor\NativePipeReader.cpp') -Raw
+$pipeReader = Get-Content -LiteralPath (Join-Path $nativeRoot 'Ipc\NativePipeReader.cpp') -Raw
 if ($pipeReader -notmatch 'WaitForMultipleObjects' -or $pipeReader -notmatch 'CancelIoEx' -or $pipeReader -notmatch 'GetOverlappedResult') {
     throw 'Native pipe reader must keep cancelable event waits and overlapped completion handling.'
 }

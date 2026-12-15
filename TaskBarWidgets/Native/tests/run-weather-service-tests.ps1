@@ -13,7 +13,7 @@ $json = Join-Path $objectsDirectory 'Builtins-yyjson.obj'
 if (!(Test-Path -LiteralPath $resource) -or !(Test-Path -LiteralPath $json)) { throw 'Run a full native Release build first for the embedded resources and yyjson object.' }
 $response = Join-Path $output 'weather.rsp'
 $executable = Join-Path $output 'WeatherServiceTests.exe'
-$arguments = @('/nologo','/EHsc','/MD','/D_AFXDLL','/DUNICODE','/D_UNICODE','/DTBW_WEATHER_TESTS','/std:c++20','/utf-8',('/Fe:"{0}"' -f $executable),('/Fo:"{0}\\"' -f $output),('/I"{0}"' -f (Join-Path $nativeRoot 'Builtins')),('/I"{0}"' -f (Join-Path $nativeRoot 'Builtins/include')),('"{0}"' -f (Join-Path $PSScriptRoot 'WeatherServiceTests.cpp')))
+$arguments = @('/nologo','/EHsc','/MD','/D_AFXDLL','/DUNICODE','/D_UNICODE','/DTBW_WEATHER_TESTS','/std:c++20','/utf-8',('/Fe:"{0}"' -f $executable),('/Fo:"{0}\\"' -f $output),('/I"{0}"' -f (Join-Path $nativeRoot 'Builtins')),('/I"{0}"' -f (Join-Path $nativeRoot 'include')),('"{0}"' -f (Join-Path $PSScriptRoot 'WeatherServiceTests.cpp')))
 $arguments += @('Common.cpp','DataManager.cpp','DataApiHefengWeather.cpp','DataApiWeatherComCnSpider.cpp','WeatherService.cpp') | ForEach-Object { '"{0}"' -f (Join-Path $nativeRoot "Builtins/Weather/$_") }
 $arguments += @(('"{0}"' -f $json),('"{0}"' -f $resource),'/link','/LTCG','/SUBSYSTEM:CONSOLE','Shlwapi.lib','Comctl32.lib','windowsapp.lib')
 [IO.File]::WriteAllText($response, ($arguments -join ' '), [Text.Encoding]::UTF8)

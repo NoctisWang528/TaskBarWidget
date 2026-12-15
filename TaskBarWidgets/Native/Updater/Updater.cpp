@@ -3,9 +3,9 @@
 #define NOMINMAX
 #include <windows.h>
 #include "../Builtins/utilities/yyjson/yyjson.h"
-#include "../TrafficMonitor/DotnetDependencyCheck.h"
-#include "../TrafficMonitor/WinUiDependencyCheck.h"
-#include "UpdateLock.h"
+#include "../include/Runtime/DotnetDependencyCheck.h"
+#include "../include/Runtime/WinUiDependencyCheck.h"
+#include "../include/UpdateLock.h"
 #include <algorithm>
 #include <bcrypt.h>
 #include <cwctype>

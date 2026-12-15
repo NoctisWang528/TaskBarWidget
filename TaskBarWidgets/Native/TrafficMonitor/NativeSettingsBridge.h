@@ -6,7 +6,7 @@
 #include "auto_start_helper.h"
 #include "../Builtins/Weather/WeatherService.h"
 #include "../Builtins/Peripherals/PeripheralTaskbar.h"
-#include "../Builtins/Peripherals/PeripheralAliasesJson.h"
+#include "../Ipc/PeripheralAliasesJson.h"
 #include "SettingsHelper.h"
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Foundation.Collections.h>

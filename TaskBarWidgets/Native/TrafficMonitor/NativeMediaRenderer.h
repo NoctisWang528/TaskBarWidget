@@ -2,7 +2,7 @@
 
 #include "CompositionFade.h"
 #include "MediaAnimation.h"
-#include "MediaFrameContract.h"
+#include "../Ipc/MediaFrameContract.h"
 #include "NativeMediaPainter.h"
 
 #include <d2d1_1.h>

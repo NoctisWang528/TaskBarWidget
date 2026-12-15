@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MediaFrameContract.h"
+#include "../Ipc/MediaFrameContract.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

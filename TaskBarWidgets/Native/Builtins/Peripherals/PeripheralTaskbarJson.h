@@ -1,6 +1,6 @@
 #pragma once
 #include "PeripheralTaskbar.h"
-#include "PeripheralAliasesJson.h"
+#include "../../Ipc/PeripheralAliasesJson.h"
 #include <cmath>
 #include <stdexcept>
 #include <winrt/Windows.Data.Json.h>

@@ -1,6 +1,6 @@
 ﻿#pragma once
-#include "DotnetDependencyCheck.h"
-#include "WinUiDependencyCheck.h"
+#include "../include/Runtime/DotnetDependencyCheck.h"
+#include "../include/Runtime/WinUiDependencyCheck.h"
 #include <commctrl.h>
 #include <shellapi.h>
 #include <string>

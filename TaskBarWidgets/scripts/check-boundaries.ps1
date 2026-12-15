@@ -26,3 +26,6 @@ while ($pending.Count -gt 0) {
     }
 }
 Write-Host "Product boundary check passed ($count literal project inputs). Dynamic MSBuild/toolchain paths require build verification."
+
+& python -B (Join-Path $PSScriptRoot 'check_architecture.py')
+if ($LASTEXITCODE -ne 0) { throw 'Product module boundaries failed. See the dependency paths above.' }

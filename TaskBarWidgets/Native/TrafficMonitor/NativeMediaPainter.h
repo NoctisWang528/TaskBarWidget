@@ -1,7 +1,7 @@
 #pragma once
 
 #include "MediaAnimation.h"
-#include "MediaFrameContract.h"
+#include "../Ipc/MediaFrameContract.h"
 #include "MediaLayoutModel.h"
 
 #include <d2d1_1.h>

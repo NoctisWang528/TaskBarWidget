@@ -1,5 +1,5 @@
 #pragma once
-#include "../TrafficMonitor/PluginIniOptions.h"
+#include "../Builtins/PluginIniOptions.h"
 #include "../include/OpenHardwareMonitor/PowerSensorTotals.h"
 #include <cassert>
 

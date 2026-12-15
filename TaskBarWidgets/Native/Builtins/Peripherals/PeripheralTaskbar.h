@@ -1,5 +1,5 @@
 #pragma once
-#include "PeripheralAliases.h"
+#include "../../Ipc/PeripheralAliases.h"
 #include "../../include/PluginInterface.h"
 #include <algorithm>
 #include <cstdint>

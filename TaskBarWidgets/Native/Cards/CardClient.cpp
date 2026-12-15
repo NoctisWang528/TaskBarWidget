@@ -5,7 +5,7 @@
 
 #include <winrt/Windows.Data.Json.h>
 
-#include "../TrafficMonitor/NativePipeReader.h"
+#include "../Ipc/NativePipeReader.h"
 
 #include <chrono>
 
