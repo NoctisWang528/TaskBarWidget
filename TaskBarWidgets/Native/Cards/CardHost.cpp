@@ -350,6 +350,7 @@ namespace Cards
         }
 
         void Run(std::promise<bool> ready);
+        bool EnsureGraphics();
         void CreateCards();
         void PlaceGroup(bool animate, bool showAll, bool reflow = false);
         void MoveGroup(float offset);
@@ -429,6 +430,27 @@ namespace Cards
         client.Request(L"getPeripheralBatteries", {}, L"peripheral");
         if (config.IsEnabled(Kind::AiUsage)) client.Request(L"getAiUsage", {}, L"aiUsage");
         client.Request(L"subscribeCardLyrics", "{\"visible\":true,\"session\":1}", L"lyrics");
+    }
+
+    bool CardHost::Impl::EnsureGraphics()
+    {
+        if (device) return true;
+        try
+        {
+            if (!compositor) compositor = winrt::Windows::UI::Composition::Compositor();
+            device = graphics.CreateGraphicsDevice(compositor, lastError);
+            if (device) return true;
+        }
+        catch (const winrt::hresult_error& error)
+        {
+            lastError = error.message().c_str();
+        }
+        // Keep the command window alive. A later prewarm or explicit open
+        // can recover from a temporary driver or composition failure.
+        graphics.Release();
+        compositor = nullptr;
+        Status(lastError.c_str());
+        return false;
     }
 
     void CardHost::Impl::CreateCards()
@@ -1279,10 +1301,7 @@ namespace Cards
                         if (!id.empty()) startupRequests.push_back(std::move(id));
             }
         }
-        // On-demand may already have released the shared drawing resources.
-        if (!graphics.Ready() && !graphics.Initialize()) return;
-        if (!device) { std::wstring error; device = graphics.CreateGraphicsDevice(compositor, error); }
-        if (!device) return;
+        if (!EnsureGraphics()) return;
         RECT entry{};
         if (owner && GetWindowRect(owner, &entry))
             anchor = { entry.left + (entry.right - entry.left) / 2, entry.top };
@@ -1333,16 +1352,7 @@ namespace Cards
         startupWarmup = false;
         startupRequests.clear();
         CancelWarmup();
-        if (!graphics.Ready())
-        {
-            if (!graphics.Initialize())
-            {
-                Status(graphics.Diagnostic().c_str());
-                return;
-            }
-        }
-        if (!device) { std::wstring error; device = graphics.CreateGraphicsDevice(compositor, error); }
-        if (!device) return;
+        if (!EnsureGraphics()) return;
         visible = true;
         UpdateIdleTimer();
         CreateCards();
@@ -1405,8 +1415,7 @@ namespace Cards
         if (changes.aiUsage) UpdateIdleTimer();
         if (visible && (changes.config || changes.update || peripheralLayout || aiLayout))
         {
-            if (!device) { std::wstring error; device = graphics.CreateGraphicsDevice(compositor, error); }
-            if (device) CreateCards();
+            if (EnsureGraphics()) CreateCards();
         }
         if (visible && (changes.config || changes.update || changes.weather || changes.audio || peripheralLayout || aiLayout))
             PlaceGroup(false, true, peripheralLayout || aiLayout || !groupReflowFrom.empty());
@@ -2178,11 +2187,6 @@ namespace Cards
         Runtime runtime;
         if (FAILED(runtime.Initialize())) { ready.set_value(false); return; }
 
-        DetectEnvironment();
-        const bool graphicsOk = graphics.Initialize();
-        if (!graphicsOk) { graphics.Release(); ready.set_value(false); return; }
-        lastError = graphics.Diagnostic();
-
         WNDCLASSEXW definition{ sizeof(definition) };
         definition.lpfnWndProc = [](HWND window, UINT message, WPARAM keys, LPARAM position) -> LRESULT
         {
@@ -2259,27 +2263,8 @@ namespace Cards
         }
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
 
-        if (graphicsOk)
-        {
-            try
-            {
-                // One compositor and one composition graphics device serve every
-                // card, menu and popup on this thread.
-                compositor = winrt::Windows::UI::Composition::Compositor();
-                std::wstring error;
-                device = graphics.CreateGraphicsDevice(compositor, error);
-                if (!device) lastError = error;
-            }
-            catch (const winrt::hresult_error& error)
-            {
-                lastError = std::wstring(error.message().c_str());
-            }
-        }
-        if (!device)
-        {
-            compositor = nullptr; graphics.Release(); DestroyWindow(window); window = nullptr;
-            ready.set_value(false); return;
-        }
+        // The taskbar may post commands as soon as the STA has a message
+        // window. Device creation stays on this STA, off the taskbar's path.
         ready.set_value(true);
 
         if (!diagnosticOffscreen)
@@ -2287,6 +2272,10 @@ namespace Cards
             client.Start(window);
             SendSnapshotRequest();
         }
+        DetectEnvironment();
+        // Initial setup overlaps the backend handshake, including on an early
+        // toggle. Commands posted meanwhile keep their original order.
+        EnsureGraphics();
 
         MSG message{};
         for (;;)

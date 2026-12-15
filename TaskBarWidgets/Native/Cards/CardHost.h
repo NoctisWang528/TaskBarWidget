@@ -40,8 +40,9 @@ namespace Cards
         CardHost(const CardHost&) = delete;
         CardHost& operator=(const CardHost&) = delete;
 
-        // Creates the card STA thread and its message loop. \`owner\` is the native
-        // taskbar window, used only for monitor and DPI queries.
+        // Success means the STA can accept commands. Device initialization
+        // proceeds on the STA and an early toggle is queued behind it. The
+        // taskbar window is used only for monitor and DPI queries.
         // Diagnostic mode uses the real show/hide path offscreen, without a
         // backend connection, global hooks or foreground activation.
         bool Start(HWND owner, HINSTANCE instance, bool diagnosticOffscreen = false);

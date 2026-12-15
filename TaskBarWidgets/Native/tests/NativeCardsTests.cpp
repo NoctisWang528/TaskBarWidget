@@ -992,6 +992,25 @@ int wmain(int argc, wchar_t** argv)
         if (argc == 2 && wcscmp(argv[1], L"--host-contract") == 0)
         {
             CheckStartupPreloadData();
+            // Start returns as soon as the STA can take work. Exercise both
+            // commands before any hidden preparation timer can fire.
+            {
+                Cards::CardHost early;
+                Require(early.Start(nullptr, GetModuleHandleW(nullptr), true), "early toggle STA");
+                Cards::Config config;
+                config.enabled[L"weather"] = true;
+                early.ApplyConfig(config);
+                early.Toggle({ GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN) });
+                WaitForCards(early, 4);
+                early.Stop();
+                Require(ProbeWindows(L"TaskBarWidgetsCardWindow").empty(), "stop during first animation");
+            }
+            {
+                Cards::CardHost aborted;
+                Require(aborted.Start(nullptr, GetModuleHandleW(nullptr), true), "early shutdown STA");
+                aborted.Stop();
+                Require(ProbeWindows(L"TaskBarWidgetsCardHost").empty(), "shutdown during startup");
+            }
             appRuntime.Reset();
             winrt::uninit_apartment();
             return 0;
