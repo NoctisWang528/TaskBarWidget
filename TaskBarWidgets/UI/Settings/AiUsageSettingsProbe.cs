@@ -414,7 +414,7 @@ public sealed partial class SettingsWindow
             state = "error";
             await Invoke("ai-usage-refresh");
             if (!Find<TextBlock>("ai-usage-status").Text.Contains("模拟官方客户端尚未登录")) throw new InvalidOperationException("AI error state was not visible.");
-            var cardAvailable = QuickCardDefinitions.Any(card => card.Id == "aiUsage" && card.Label == "AI 用量");
+            var cardAvailable = TaskBarWidgets.Contracts.QuickCards.Ids.Contains("aiUsage") && QuickCardPresentation("aiUsage").Label == "AI 用量";
             window.ShowPage("sources");
             var stoppedAt = reads;
             await Task.Delay(2150);

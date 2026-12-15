@@ -1,3 +1,5 @@
+using System.Text.Json;
+using TaskBarWidgets.Contracts;
 using System.Text.Json.Nodes;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -12,15 +14,17 @@ namespace TaskBarWidgets.UI;
 
 public sealed partial class SettingsWindow
 {
-    private static readonly (string Id, string Label, string Glyph)[] QuickCardDefinitions =
-    [
-        ("weather", "天气", "\uE9CA"),
-        ("traffic", "流量消耗", "\uE9D9"),
-        ("device", "音频设备", "\uE7F5"),
-        ("media", "媒体", "\uE8D6"),
-        ("peripheralBattery", "外设电量", "\uE996"),
-        ("aiUsage", "AI 用量", "\uE9D9")
-    ];
+    private static (string Label, string Glyph) QuickCardPresentation(string id) => id switch
+    {
+        "weather" => ("天气", "\uE9CA"),
+        "traffic" => ("流量消耗", "\uE9D9"),
+        "device" => ("音频设备", "\uE7F5"),
+        "media" => ("媒体", "\uE8D6"),
+        "peripheralBattery" => ("外设电量", "\uE996"),
+        "aiUsage" => ("AI 用量", "\uE9D9"),
+        _ => throw new ArgumentOutOfRangeException(nameof(id))
+    };
+
     private static readonly (string Id, string Label)[] CardMaterials = [("LiquidGlass", "液态玻璃"), ("Mica", "Mica"), ("Solid", "纯色")];
     private readonly List<(Border Cell, int Column, int Slot)> _cardOrderCells = [];
     private TextBlock? _micaStatus;
@@ -45,39 +49,16 @@ public sealed partial class SettingsWindow
             : "系统当前使用纯色回退（例如关闭了透明效果），调节值保留，材质恢复后生效。";
         _micaStatus.Text = $"当前预览：{theme}模式。另一主题的参数需切换界面主题后预览。\n{detail}";
     }
-    private List<string> QuickCardOrderList()
-    {
-        var value = _media.Get("quickCardOrder") as JsonArray;
-        var result = (value ?? []).OfType<JsonValue>()
-            .Select(item => item.TryGetValue<string>(out var id) ? id : "")
-            .Where(id => QuickCardDefinitions.Any(card => card.Id == id))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-        foreach (var card in QuickCardDefinitions)
-            if (!result.Contains(card.Id, StringComparer.Ordinal)) result.Add(card.Id);
-        return result;
-    }
-
-    private Dictionary<string, int> QuickCardColumnValues()
-    {
-        var result = new Dictionary<string, int>(StringComparer.Ordinal);
-        if (_media.Get("quickCardColumns") is JsonObject value)
-            foreach (var item in value)
-                if (item.Value is JsonValue column && column.TryGetValue<int>(out var number) && (number == 0 || number == 1))
-                    result[item.Key] = number;
-        var order = QuickCardOrderList();
-        for (var index = 0; index < order.Count; index++)
-            if (!result.ContainsKey(order[index])) result[order[index]] = order[index] == "peripheralBattery" ? 1 : index % 2;
-        foreach (var key in result.Keys.Where(key => !QuickCardDefinitions.Any(card => card.Id == key)).ToArray())
-            result.Remove(key);
-        return result;
-    }
-
     private (List<string> Left, List<string> Right) QuickCardLayout()
     {
-        var order = QuickCardOrderList();
-        var columns = QuickCardColumnValues();
-        return (order.Where(id => columns[id] == 0).ToList(), order.Where(id => columns[id] == 1).ToList());
+        var order = (_media.Get("quickCardOrder") as JsonArray ?? []).OfType<JsonValue>()
+            .Select(value => value.TryGetValue<string>(out var id) ? id : "");
+        var columns = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (_media.Get("quickCardColumns") is JsonObject values)
+            foreach (var item in values)
+                if (item.Value is JsonValue column && column.TryGetValue<int>(out var number))
+                    columns[item.Key] = number;
+        return QuickCards.Layout(order, columns);
     }
 
     private bool QuickCardEnabled(string id) => _media.Get("quickCardEnabled") is not JsonObject enabled ||
@@ -85,12 +66,8 @@ public sealed partial class SettingsWindow
 
     private void SetQuickCardLayout(List<string> left, List<string> right)
     {
-        var order = left.Concat(right).ToList();
-        var columns = new JsonObject();
-        foreach (var id in left) columns[id] = 0;
-        foreach (var id in right) columns[id] = 1;
-        _media.SetNode("quickCardOrder", new JsonArray(order.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()));
-        _media.SetNode("quickCardColumns", columns);
+        _media.SetNode("quickCardOrder", JsonSerializer.SerializeToNode(left.Concat(right)));
+        _media.SetNode("quickCardColumns", JsonSerializer.SerializeToNode(QuickCards.Columns(left, right)));
         Changed();
         RenderPage();
     }
@@ -99,15 +76,10 @@ public sealed partial class SettingsWindow
     {
         if (_refreshingControls) return;
         var values = _media.Get("quickCardEnabled") as JsonObject ?? new JsonObject();
-        var current = QuickCardDefinitions.ToDictionary(
-            card => card.Id,
-            card => QuickCardEnabled(card.Id),
-            StringComparer.Ordinal);
-        current[id] = enabled;
-        foreach (var card in QuickCardDefinitions)
-            values[card.Id] = current[card.Id];
+        foreach (var card in QuickCards.Ids)
+            values[card] = card == id ? enabled : QuickCardEnabled(card);
         _media.SetNode("quickCardEnabled", values);
-        if (_quickCardDisabledWarning is not null) _quickCardDisabledWarning.IsOpen = QuickCardDefinitions.All(card => !QuickCardEnabled(card.Id));
+        if (_quickCardDisabledWarning is not null) _quickCardDisabledWarning.IsOpen = !QuickCards.Ids.Any(QuickCardEnabled);
         Changed();
     }
 
@@ -292,19 +264,21 @@ public sealed partial class SettingsWindow
 
         var warning = new InfoBar {
             Severity = InfoBarSeverity.Warning, IsClosable = false,
-            IsOpen = QuickCardDefinitions.All(card => !QuickCardEnabled(card.Id)),
+            IsOpen = !QuickCards.Ids.Any(QuickCardEnabled),
             Title = "所有普通卡片均已关闭",
             Message = "点击任务栏入口不会显示卡片。可以随时在这里重新启用任意一张。"
         };
         _quickCardDisabledWarning = warning;
         section.Children.Add(warning);
-        RegisterSettingReadback(warning, _media, "quickCardEnabled", () => warning.IsOpen = QuickCardDefinitions.All(card => !QuickCardEnabled(card.Id)));
+        RegisterSettingReadback(warning, _media, "quickCardEnabled", () => warning.IsOpen = !QuickCards.Ids.Any(QuickCardEnabled));
 
         var motion = Section("进出动画", "控制整组卡片从屏幕底部进入和退出的动画。");
+        double ReadAnimationSpeed() => Math.Clamp(_media.Number("quickCardAnimationSpeedPercent", QuickCards.DefaultSpeed),
+            QuickCards.MinimumSpeed, QuickCards.MaximumSpeed);
         var speed = new Slider
         {
-            Minimum = 50, Maximum = 300, StepFrequency = 10, SmallChange = 10, LargeChange = 50,
-            Value = Math.Clamp(_media.Number("quickCardAnimationSpeedPercent", 150), 50, 300),
+            Minimum = QuickCards.MinimumSpeed, Maximum = QuickCards.MaximumSpeed, StepFrequency = 10, SmallChange = 10, LargeChange = 50,
+            Value = ReadAnimationSpeed(),
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
         AutomationProperties.SetName(speed, "卡片动画速度百分比");
@@ -318,15 +292,15 @@ public sealed partial class SettingsWindow
             Changed();
         };
         RegisterSettingReadback(speed, _media, "quickCardAnimationSpeedPercent", () => {
-            speed.Value = Math.Clamp(_media.Number("quickCardAnimationSpeedPercent", 150), 50, 300);
+            speed.Value = ReadAnimationSpeed();
             speed.Header = $"动画速度 · {speed.Value / 100:0.0}×";
         });
         motion.Children.Add(speed);
         motion.Children.Add(Copy("0.5× 更慢，3× 更快；默认 1.5×。"));
-        var frameRates = new[] { 0, 30, 60, 90, 120, 144, 165, 240 };
+        var frameRates = QuickCards.FrameRates;
         var frameRate = new ComboBox { Header = "目标帧率", HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var fps in frameRates) frameRate.Items.Add(fps == 0 ? "跟随屏幕（最高 240 FPS）" : $"{fps} FPS");
-        var selectedFps = Array.IndexOf(frameRates, (int)_media.Number("quickCardAnimationFps"));
+        var selectedFps = frameRates.IndexOf((int)_media.Number("quickCardAnimationFps"));
         frameRate.SelectedIndex = selectedFps >= 0 ? selectedFps : 0;
         AutomationProperties.SetName(frameRate, "卡片动画目标帧率");
         AutomationProperties.SetAutomationId(frameRate, "setting-quickCardAnimationFps");
@@ -337,7 +311,7 @@ public sealed partial class SettingsWindow
             Changed();
         };
         RegisterSettingReadback(frameRate, _media, "quickCardAnimationFps", () => {
-            var index = Array.IndexOf(frameRates, (int)_media.Number("quickCardAnimationFps"));
+            var index = frameRates.IndexOf((int)_media.Number("quickCardAnimationFps"));
             frameRate.SelectedIndex = index >= 0 ? index : 0;
         });
         motion.Children.Add(frameRate);
@@ -378,7 +352,7 @@ public sealed partial class SettingsWindow
 
     private Border BuildQuickCardCell(string id, int column, int slot)
     {
-        var definition = QuickCardDefinitions.First(card => card.Id == id);
+        var definition = QuickCardPresentation(id);
         Border? surface = null;
         var row = new Grid { ColumnSpacing = 8, Padding = new Thickness(8, 10, 8, 10), MinHeight = 64, Tag = "CardPriorityRowContent" };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
@@ -508,8 +482,8 @@ public sealed partial class SettingsWindow
         return _pointerReorder?.Begin(source, args, null, point => MoveQuickCardDrag(id, point),
             point => FinishQuickCardDrag(id, point), surface,
             PointerReorder.CreateDragGhost(
-                QuickCardDefinitions.First(card => card.Id == id).Glyph,
-                QuickCardDefinitions.First(card => card.Id == id).Label,
+                QuickCardPresentation(id).Glyph,
+                QuickCardPresentation(id).Label,
                 "快捷卡片")) == true;
     }
 
@@ -544,7 +518,7 @@ public sealed partial class SettingsWindow
         if (target is { Column: var targetColumn, Gap: var targetGap })
         {
             var (left, right) = QuickCardLayout();
-            var sourceColumn = QuickCardColumnValues().GetValueOrDefault(id);
+            var sourceColumn = right.Contains(id) ? 1 : 0;
             var sourceIds = sourceColumn == 0 ? left : right;
             var targetIds = targetColumn == 0 ? left : right;
             var sourceRows = _cardOrderCells

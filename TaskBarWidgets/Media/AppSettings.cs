@@ -1,3 +1,4 @@
+using TaskBarWidgets.Contracts;
 using TaskbarLyrics.Core.Models;
 using TaskBarWidgets.Media.Peripherals;
 
@@ -60,7 +61,8 @@ public enum QuickCardResourceMode
 
 public sealed class AppSettings
 {
-    public static readonly string[] QuickCardIds = ["weather", "traffic", "device", "media", "peripheralBattery", "aiUsage"];
+    // Keep the existing public field as a detached snapshot. Callers cannot change the catalog.
+    public static readonly string[] QuickCardIds = QuickCards.Ids.ToArray();
     public const int MinimumPlayerLyricOffsetMilliseconds = -5000;
     public const int MaximumPlayerLyricOffsetMilliseconds = 5000;
     public const double ExtendedFontSizeMin = 6;
@@ -155,7 +157,7 @@ public sealed class AppSettings
     // Product updater only. The inherited lyrics project's updater stays disabled.
     public bool ProductAutomaticUpdatesEnabled { get; set; } = true;
 
-    public List<string> QuickCardOrder { get; set; } = ["weather", "traffic", "device", "media", "peripheralBattery", "aiUsage"];
+    public List<string> QuickCardOrder { get; set; } = [.. QuickCards.Ids];
     public string AiUsageProviderId { get; set; } = "codex";
     public bool AiUsageShowApi { get; set; }
     public Dictionary<string, bool> AiUsageEnabledServices { get; set; } = new(StringComparer.Ordinal)
@@ -168,18 +170,11 @@ public sealed class AppSettings
     // their QuickCardOrder sequence inside the column they are assigned to.
     public Dictionary<string, int> QuickCardColumns { get; set; } = new(StringComparer.Ordinal);
 
-    public Dictionary<string, bool> QuickCardEnabled { get; set; } = new(StringComparer.Ordinal)
-    {
-        ["weather"] = false,
-        ["traffic"] = true,
-        ["device"] = true,
-        ["media"] = true,
-        ["peripheralBattery"] = true,
-        ["aiUsage"] = true
-    };
+    public Dictionary<string, bool> QuickCardEnabled { get; set; } =
+        QuickCards.Ids.ToDictionary(id => id, id => id != "weather", StringComparer.Ordinal);
 
     public QuickCardResourceMode QuickCardResourceMode { get; set; } = QuickCardResourceMode.Resident;
-    public int QuickCardAnimationSpeedPercent { get; set; } = 150;
+    public int QuickCardAnimationSpeedPercent { get; set; } = QuickCards.DefaultSpeed;
     public int QuickCardAnimationFps { get; set; } = 0;
 
     public string CardFontFamily { get; set; } = DefaultFontFamily;
@@ -416,36 +411,15 @@ public sealed class AppSettings
     {
         PeripheralBattery ??= new();
         PeripheralBattery.Normalize();
-        var order = (QuickCardOrder ?? [])
-            .Where(id => QuickCardIds.Contains(id, StringComparer.Ordinal))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-        foreach (var id in QuickCardIds)
-            if (!order.Contains(id, StringComparer.Ordinal)) order.Add(id);
-
-        QuickCardColumns ??= new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var index = 0; index < order.Count; index++)
-            if (!QuickCardColumns.TryGetValue(order[index], out var column) || (column != 0 && column != 1))
-                QuickCardColumns[order[index]] = order[index] == "peripheralBattery" ? 1 : index % 2;
-        foreach (var key in QuickCardColumns.Keys.Where(key => !QuickCardIds.Contains(key, StringComparer.Ordinal)).ToArray())
-            QuickCardColumns.Remove(key);
-
-        // Persist one canonical reading order: left column top-to-bottom, then right.
-        QuickCardOrder = order
-            .Where(id => QuickCardColumns[id] == 0)
-            .Concat(order.Where(id => QuickCardColumns[id] == 1))
-            .ToList();
-
-        QuickCardEnabled ??= new Dictionary<string, bool>(StringComparer.Ordinal);
-        foreach (var id in QuickCardIds)
-            QuickCardEnabled[id] = QuickCardEnabled.TryGetValue(id, out var enabled) ? enabled : true;
-        foreach (var key in QuickCardEnabled.Keys.Where(key => !QuickCardIds.Contains(key, StringComparer.Ordinal)).ToArray())
-            QuickCardEnabled.Remove(key);
+        var (left, right) = QuickCards.Layout(QuickCardOrder, QuickCardColumns);
+        QuickCardOrder = [.. left, .. right];
+        QuickCardColumns = QuickCards.Columns(left, right);
+        QuickCardEnabled = QuickCards.Ids.ToDictionary(
+            id => id, id => QuickCardEnabled?.GetValueOrDefault(id, true) ?? true, StringComparer.Ordinal);
 
         if (!Enum.IsDefined(QuickCardResourceMode)) QuickCardResourceMode = QuickCardResourceMode.Resident;
-        QuickCardAnimationSpeedPercent = Math.Clamp(QuickCardAnimationSpeedPercent, 50, 300);
-        if (QuickCardAnimationFps is not (0 or 30 or 60 or 90 or 120 or 144 or 165 or 240))
-            QuickCardAnimationFps = 0;
+        QuickCardAnimationSpeedPercent = Math.Clamp(QuickCardAnimationSpeedPercent, QuickCards.MinimumSpeed, QuickCards.MaximumSpeed);
+        if (!QuickCards.FrameRates.Contains(QuickCardAnimationFps)) QuickCardAnimationFps = 0;
 
         CardFontFamily = NormalizeFontFamily(CardFontFamily);
         CardMaterial = NormalizeCardMaterial(CardMaterial);

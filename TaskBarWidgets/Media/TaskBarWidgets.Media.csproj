@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Lyrics.Core\TaskbarLyrics.Core.csproj" />
+    <Compile Include="..\Contracts\*.cs" LinkBase="Contracts" />
   </ItemGroup>
 
   <PropertyGroup>

@@ -109,9 +109,11 @@ internal static class UiLayoutProbe
             await SettleAsync(content);
             pageScroll.ChangeView(null, 0, null, true);
             await SettleAsync(content);
-            var cardIds = new[] { "weather", "traffic", "device", "media", "peripheralBattery" };
+            var cardIds = TaskBarWidgets.Contracts.QuickCards.Ids;
             var cells = Walk(content).OfType<Border>().Where(border => border.Tag is string tag && cardIds.Contains(tag)).ToList();
-            if (cells.Count < 2) throw new InvalidOperationException("Quick-card reorder grid did not realize its cells.");
+            if (cells.Count != cardIds.Count || cells.Any(cell => cell.ActualWidth <= 0 || cell.ActualHeight <= 0) ||
+                cells.Select(cell => cell.Tag).Distinct().Count() != cardIds.Count)
+                throw new InvalidOperationException("Quick-card reorder grid must realize every ordinary card exactly once.");
             var heights = cells.Select(cell => (id: cell.Tag, height: Math.Round(cell.ActualHeight, 2))).ToArray();
             if (heights.Select(cell => cell.height).Distinct().Count() != 1)
                 throw new InvalidOperationException("Quick-card reorder cells are not equal height: " + string.Join(", ", cells.Select(DescribeCardCell)) + ".");
