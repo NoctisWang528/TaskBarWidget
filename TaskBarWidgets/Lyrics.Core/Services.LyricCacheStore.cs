@@ -5,6 +5,49 @@ using TaskbarLyrics.Core.Utilities;
 
 namespace TaskbarLyrics.Core.Services;
 
+// External stores can keep implementing just the public cache contracts.
+internal interface IVersionedLyricCache
+{
+    LyricCacheGeneration Generation { get; }
+}
+
+// Each live cache shares its generation with all its coordinators. The check
+// and the write must hold the same gate as clearing, even on partial failure.
+internal sealed class LyricCacheGeneration
+{
+    private long _version;
+
+    public object Gate { get; } = new();
+    public long Version => Volatile.Read(ref _version);
+
+    public void Clear(Action clear)
+    {
+        lock (Gate)
+        {
+            try
+            {
+                clear();
+            }
+            finally
+            {
+                Interlocked.Increment(ref _version);
+            }
+        }
+    }
+
+    public void Mutate(long version, CancellationToken cancellationToken, Action mutation)
+    {
+        lock (Gate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (version == _version)
+            {
+                mutation();
+            }
+        }
+    }
+}
+
 public interface ILyricCacheStore<TPayload>
     where TPayload : class
 {
@@ -23,12 +66,18 @@ public sealed class JsonLyricCacheStore<TPayload> : ILyricCacheStore<TPayload>
     private readonly ConcurrentDictionary<string, TPayload> _memory = new(StringComparer.OrdinalIgnoreCase);
     // Hits stay lock-free. All mutations, including a cache promotion on a
     // disk hit, follow the same order in the memory and file-backed maps.
-    private readonly object _diskGate = new();
+    private readonly object _diskGate;
     private Dictionary<string, TPayload>? _disk;
 
     public JsonLyricCacheStore(string filePath)
+        : this(filePath, new object())
+    {
+    }
+
+    internal JsonLyricCacheStore(string filePath, object diskGate)
     {
         _filePath = filePath;
+        _diskGate = diskGate;
     }
 
     public bool TryGet(string key, out TPayload? payload, out LyricAcquisitionKind acquisition)
@@ -98,6 +147,15 @@ public sealed class JsonLyricCacheStore<TPayload> : ILyricCacheStore<TPayload>
             {
                 Log.Warn($"Failed to clear lyric cache '{_filePath}': {exception.Message}");
             }
+        }
+    }
+
+    internal void ResetMemory()
+    {
+        lock (_diskGate)
+        {
+            _memory.Clear();
+            _disk = null;
         }
     }
 

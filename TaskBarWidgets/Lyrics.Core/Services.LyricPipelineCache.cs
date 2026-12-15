@@ -6,7 +6,7 @@ using TaskbarLyrics.Core.Utilities;
 
 namespace TaskbarLyrics.Core.Services;
 
-public sealed class LyricPipelineCache : ILyricPipelineCache
+public sealed class LyricPipelineCache : ILyricPipelineCache, IVersionedLyricCache
 {
     public const int RawCacheVersion = 1;
     public const int ParsedCacheVersion = 1;
@@ -16,6 +16,18 @@ public sealed class LyricPipelineCache : ILyricPipelineCache
 
     private readonly ILyricCacheStore<RawLyricCacheEnvelope> _rawStore;
     private readonly ILyricCacheStore<ParsedLyricCacheEnvelope> _parsedStore;
+    private LyricCacheGeneration Generation { get; } = new();
+    LyricCacheGeneration IVersionedLyricCache.Generation => Generation;
+
+    private LyricPipelineCache(string directory)
+    {
+        // Directory deletion must also exclude disk reads, promotions and repairs.
+        // Memory hits still bypass the gate.
+        _rawStore = new JsonLyricCacheStore<RawLyricCacheEnvelope>(
+            Path.Combine(directory, "lyric-pipeline-raw-v1.json"), Generation.Gate);
+        _parsedStore = new JsonLyricCacheStore<ParsedLyricCacheEnvelope>(
+            Path.Combine(directory, "lyric-pipeline-parsed-v1.json"), Generation.Gate);
+    }
 
     public LyricPipelineCache(
         ILyricCacheStore<RawLyricCacheEnvelope> rawStore,
@@ -37,9 +49,7 @@ public sealed class LyricPipelineCache : ILyricPipelineCache
                 return current.Cache;
             }
 
-            var cache = new LyricPipelineCache(
-                new JsonLyricCacheStore<RawLyricCacheEnvelope>(Path.Combine(directory, "lyric-pipeline-raw-v1.json")),
-                new JsonLyricCacheStore<ParsedLyricCacheEnvelope>(Path.Combine(directory, "lyric-pipeline-parsed-v1.json")));
+            var cache = new LyricPipelineCache(directory);
             _default = (directory, cache);
             return cache;
         }
@@ -47,10 +57,37 @@ public sealed class LyricPipelineCache : ILyricPipelineCache
 
     public static void ClearDefault()
     {
-        var cache = CreateDefault();
-        cache._rawStore.Clear();
-        cache._parsedStore.Clear();
+        CreateDefault().Clear();
         DeleteLegacyCacheFiles();
+    }
+
+    private void Clear() => Generation.Clear(() =>
+    {
+        _rawStore.Clear();
+        _parsedStore.Clear();
+    });
+
+    /// <summary>
+    /// Run the host's synchronous, validated Data/cache cleanup under the default
+    /// stores' gate. Reload surviving files lazily even if deletion was interrupted.
+    /// Does not touch final selections or offsets in Data/lyrics.
+    /// </summary>
+    public static void ClearDefaultWithStorage(Action clearStorage)
+    {
+        ArgumentNullException.ThrowIfNull(clearStorage);
+        var cache = CreateDefault();
+        cache.Generation.Clear(() =>
+        {
+            try
+            {
+                clearStorage();
+            }
+            finally
+            {
+                ((JsonLyricCacheStore<RawLyricCacheEnvelope>)cache._rawStore).ResetMemory();
+                ((JsonLyricCacheStore<ParsedLyricCacheEnvelope>)cache._parsedStore).ResetMemory();
+            }
+        });
     }
 
     public bool TryGetRaw(
@@ -60,6 +97,7 @@ public sealed class LyricPipelineCache : ILyricPipelineCache
         out LyricAcquisitionKind acquisition)
     {
         var key = BuildKey(providerId, candidateId);
+        var version = Generation.Version;
         if (!_rawStore.TryGet(key, out var envelope, out acquisition) || envelope is null)
         {
             payload = null;
@@ -68,7 +106,7 @@ public sealed class LyricPipelineCache : ILyricPipelineCache
 
         if (!IsValidRawEnvelope(envelope, providerId, candidateId))
         {
-            _rawStore.Remove(key);
+            Generation.Mutate(version, default, () => _rawStore.Remove(key));
             payload = null;
             acquisition = LyricAcquisitionKind.Unknown;
             return false;
@@ -138,6 +176,7 @@ public sealed class LyricPipelineCache : ILyricPipelineCache
         }
 
         var key = BuildKey(rawPayload.ProviderId, rawPayload.CandidateId);
+        var version = Generation.Version;
         if (!_parsedStore.TryGet(key, out var envelope, out acquisition) || envelope is null)
         {
             parsedLyrics = null;
@@ -150,7 +189,7 @@ public sealed class LyricPipelineCache : ILyricPipelineCache
             string.IsNullOrWhiteSpace(envelope.RawPayloadHash) ||
             !IsUsable(envelope.Content))
         {
-            _parsedStore.Remove(key);
+            Generation.Mutate(version, default, () => _parsedStore.Remove(key));
             parsedLyrics = null;
             acquisition = LyricAcquisitionKind.Unknown;
             return false;

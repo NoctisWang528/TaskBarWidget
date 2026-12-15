@@ -1,13 +1,41 @@
 using System.IO;
 using Microsoft.Data.Sqlite;
+using TaskbarLyrics.Core.Models;
+using TaskbarLyrics.Core.Services;
 using TaskbarLyrics.Core.Utilities;
 using Xunit;
 
 namespace TaskbarLyrics.App.Tests;
 
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+[Collection("MediaSettingsServiceSerial")]
 public sealed class DataStorageTests
 {
+    [Fact]
+    public void StorageCommandAlsoRetiresLivePipelineEntries()
+    {
+        var root = Directory.CreateTempSubdirectory("tbw-command-");
+        try
+        {
+            AppDataPaths.ResetForTests();
+            AppDataPaths.ConfigureForApplicationRoot(root.FullName);
+            AppDataPaths.EnsureDirectories();
+            var storage = new StorageCommandService(root.FullName, AppDataPaths.RootDirectory);
+            var cache = LyricPipelineCache.CreateDefault();
+            var old = new RawLyricPayload(KnownLyricProviders.QQMusic, "old", LyricPayloadFormat.Lrc,
+                "synthetic", null, false, false, new Dictionary<string, string>());
+            cache.StoreRaw(old, DateTimeOffset.UtcNow);
+            Assert.True(cache.TryGetRaw(old.ProviderId, old.CandidateId, out _, out _));
+            storage.ClearCache();
+            Assert.False(cache.TryGetRaw(old.ProviderId, old.CandidateId, out _, out _));
+        }
+        finally
+        {
+            AppDataPaths.ResetForTests();
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task RestoreReplacesPreRestoreSnapshotAndClearsSqliteSidecars()
     {

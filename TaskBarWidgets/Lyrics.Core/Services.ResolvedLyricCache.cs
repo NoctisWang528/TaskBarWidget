@@ -10,7 +10,7 @@ namespace TaskbarLyrics.Core.Services;
 /// <summary>
 /// Persists final lyric resolutions by normalized title and artist.
 /// </summary>
-public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDisposable
+public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDisposable, IVersionedLyricCache
 {
     public const int CurrentVersion = 2;
     public const string DefaultFileName = "resolved-lyrics-v1.json";
@@ -27,7 +27,8 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
 
     private readonly string _filePath;
     private readonly string _legacyFilePath;
-    private readonly object _gate = new();
+    private LyricCacheGeneration Generation { get; } = new();
+    LyricCacheGeneration IVersionedLyricCache.Generation => Generation;
     private Dictionary<string, ResolvedLyricCacheEntry>? _entries;
     private readonly HashSet<string> _diskEntries = new(StringComparer.Ordinal);
     private bool _loadAttempted;
@@ -66,7 +67,7 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
             return false;
         }
 
-        lock (_gate)
+        lock (Generation.Gate)
         {
             if (_disposed || !EnsureLoaded() || !_entries!.TryGetValue(key, out var entry))
             {
@@ -121,7 +122,7 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
             return new(false, $"{reason}。");
         }
 
-        lock (_gate)
+        lock (Generation.Gate)
         {
             if (_disposed || !EnsureLoaded())
             {
@@ -143,29 +144,22 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
         }
     }
 
-    public void Clear()
+    public void Clear() => Generation.Clear(() =>
     {
-        lock (_gate)
+        if (_disposed) return;
+        _entries = new Dictionary<string, ResolvedLyricCacheEntry>(StringComparer.Ordinal);
+        _diskEntries.Clear();
+        _loadAttempted = true;
+        DeleteFile(_filePath, "resolved lyric cache");
+        if (!string.Equals(_legacyFilePath, _filePath, StringComparison.OrdinalIgnoreCase))
         {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _entries = new Dictionary<string, ResolvedLyricCacheEntry>(StringComparer.Ordinal);
-            _diskEntries.Clear();
-            _loadAttempted = true;
-            DeleteFile(_filePath, "resolved lyric cache");
-            if (!string.Equals(_legacyFilePath, _filePath, StringComparison.OrdinalIgnoreCase))
-            {
-                DeleteFile(_legacyFilePath, "legacy user lyric binding cache");
-            }
+            DeleteFile(_legacyFilePath, "legacy user lyric binding cache");
         }
-    }
+    });
 
     public void Dispose()
     {
-        lock (_gate)
+        lock (Generation.Gate)
         {
             _disposed = true;
             _entries = null;

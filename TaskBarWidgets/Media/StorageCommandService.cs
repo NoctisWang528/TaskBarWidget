@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Text.Json;
 using System.IO;
+using TaskbarLyrics.Core.Services;
 using TaskbarLyrics.Core.Utilities;
 
 namespace TaskbarLyrics.App;
@@ -45,7 +46,7 @@ internal sealed class StorageCommandService
 
     internal object ClearCache()
     {
-        _backups.ClearCache();
+        LyricPipelineCache.ClearDefaultWithStorage(_backups.ClearCache);
         return new { status = _backups.GetStatus() };
     }
 

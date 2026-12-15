@@ -15,6 +15,8 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
     private readonly IReadOnlyDictionary<string, SemaphoreSlim> _sourceGates;
     private readonly ILyricMappingResolver _mappingResolver;
     private readonly ILyricPipelineCache _cache;
+    private readonly LyricCacheGeneration _pipelineGeneration;
+    private readonly LyricCacheGeneration _resolvedGeneration;
     private readonly LyricProviderTrustPolicy _trustPolicy;
     private readonly Func<TrackInfo, LyricSourceSelection>? _sourceSelectionResolver;
     private readonly ILyricProvider? _localProvider;
@@ -49,6 +51,8 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
         ArgumentNullException.ThrowIfNull(decoders);
         ArgumentNullException.ThrowIfNull(parsers);
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
+        _pipelineGeneration = (cache as IVersionedLyricCache)?.Generation ?? new();
+        _resolvedGeneration = (resolvedLyricCache as IVersionedLyricCache)?.Generation ?? new();
 
         var sourceArray = sources.ToArray();
         var duplicate = sourceArray
@@ -87,6 +91,13 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
         }
     }
 
+    // Capture before selection, mapping, gate waits or source work. Every source,
+    // including late completions and retries, belongs to the original request.
+    private readonly record struct Request(string Id, long PipelineVersion, long ResolvedVersion);
+
+    private Request BeginRequest() =>
+        new(Guid.NewGuid().ToString("N"), _pipelineGeneration.Version, _resolvedGeneration.Version);
+
     public async Task<ResolvedLyrics?> ResolveAsync(
         TrackInfo track,
         CancellationToken cancellationToken = default) =>
@@ -97,6 +108,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(track);
+        var request = BeginRequest();
         if (!TryEnterOperation())
         {
             return new(null, LyricResolutionStatus.Unavailable);
@@ -105,7 +117,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
         using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             _lifetimeCancellation.Token);
-        var requestId = Guid.NewGuid().ToString("N");
+        var requestId = request.Id;
         Log.Diagnostic(
             "LYRIC_PIPELINE",
             $"Request='{requestId}' Track='{track.Id}' State='Started'.");
@@ -156,9 +168,10 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
                     mappedTrack,
                     searchPlan,
                     mapping.PreferredProvider,
-                    requestId,
+                    request,
                     token);
-                TryStoreAutomaticResolution(track, preferred.Lyrics, selection);
+                _resolvedGeneration.Mutate(request.ResolvedVersion, token,
+                    () => TryStoreAutomaticResolution(track, preferred.Lyrics, selection));
                 LogSelection(requestId, preferred.Lyrics);
                 return preferred;
             }
@@ -170,8 +183,9 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
                 return LyricResolutionResult.FromLyrics(local);
             }
 
-            var online = await ResolveOnlineAsync(mappedTrack, searchPlan, requestId, selection.Order, token);
-            TryStoreAutomaticResolution(track, online.Lyrics, selection);
+            var online = await ResolveOnlineAsync(mappedTrack, searchPlan, request, selection.Order, token);
+            _resolvedGeneration.Mutate(request.ResolvedVersion, token,
+                () => TryStoreAutomaticResolution(track, online.Lyrics, selection));
             LogSelection(requestId, online.Lyrics);
             return online;
         }
@@ -266,6 +280,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
     {
         ArgumentNullException.ThrowIfNull(track);
         ArgumentNullException.ThrowIfNull(candidate);
+        var request = BeginRequest();
         if (!TryEnterOperation())
         {
             return null;
@@ -274,7 +289,6 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
         using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             _lifetimeCancellation.Token);
-        var requestId = Guid.NewGuid().ToString("N");
         try
         {
             linkedCancellation.Token.ThrowIfCancellationRequested();
@@ -295,7 +309,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
                 var resolution = await ResolveCandidateAsync(
                     source,
                     new CandidateAdmission(candidate, evaluation),
-                    requestId,
+                    request,
                     timeout.Token);
                 return resolution.Lyrics;
             }
@@ -333,7 +347,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
         TrackInfo track,
         LyricSearchPlan searchPlan,
         string providerName,
-        string requestId,
+        Request request,
         CancellationToken cancellationToken)
     {
         if (!_sources.TryGetValue(providerName, out var source))
@@ -346,7 +360,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
             source,
             track,
             searchPlan,
-            requestId,
+            request,
             cancellationToken);
         return SummarizeOutcomes([outcome]);
     }
@@ -387,7 +401,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
     private async Task<LyricResolutionResult> ResolveOnlineAsync(
         TrackInfo track,
         LyricSearchPlan searchPlan,
-        string requestId,
+        Request request,
         IReadOnlyList<LyricProviderId> trustOrder,
         CancellationToken cancellationToken)
     {
@@ -403,7 +417,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
                 _sources[providerId.Value],
                 track,
                 searchPlan,
-                requestId,
+                request,
                 batchCancellation.Token),
             StringComparer.OrdinalIgnoreCase);
         TrackSourceBatch(tasks.Values);
@@ -491,18 +505,18 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
         ILyricSource source,
         TrackInfo track,
         LyricSearchPlan searchPlan,
-        string requestId,
+        Request request,
         CancellationToken cancellationToken)
     {
         try
         {
-            var outcome = await ResolveSourceAsync(source, track, searchPlan, requestId, cancellationToken);
-            LogOutcome(requestId, outcome);
+            var outcome = await ResolveSourceAsync(source, track, searchPlan, request, cancellationToken);
+            LogOutcome(request.Id, outcome);
             return outcome;
         }
         catch (OperationCanceledException)
         {
-            LogOutcome(requestId, new SourceOutcome(
+            LogOutcome(request.Id, new SourceOutcome(
                 source.ProviderId,
                 LyricSourceTerminalState.Canceled,
                 null,
@@ -515,7 +529,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
         ILyricSource source,
         TrackInfo track,
         LyricSearchPlan searchPlan,
-        string requestId,
+        Request request,
         CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -538,6 +552,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
         {
             var identity = searchPlan.OriginalTrack;
             var candidates = await source.SearchAsync(searchPlan, token);
+            token.ThrowIfCancellationRequested();
             if (candidates.Count == 0)
             {
                 return new SourceOutcome(source.ProviderId, LyricSourceTerminalState.NoLyrics, null, "no-candidates");
@@ -548,7 +563,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
                 .ToArray();
             foreach (var admission in evaluated)
             {
-                LogCandidateEvaluation(requestId, admission);
+                LogCandidateEvaluation(request.Id, admission);
             }
 
             var admitted = evaluated
@@ -564,7 +579,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
             foreach (var admission in admitted)
             {
                 token.ThrowIfCancellationRequested();
-                var resolved = await ResolveCandidateAsync(source, admission, requestId, token);
+                var resolved = await ResolveCandidateAsync(source, admission, request, token);
                 if (resolved.Lyrics is not null)
                 {
                     return new SourceOutcome(source.ProviderId, LyricSourceTerminalState.Succeeded, resolved.Lyrics, null);
@@ -593,7 +608,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
         }
         catch (Exception exception)
         {
-            Log.Warn($"Lyric request '{requestId}' source '{source.ProviderId}' failed: {exception.Message}");
+            Log.Warn($"Lyric request '{request.Id}' source '{source.ProviderId}' failed: {exception.Message}");
             return new SourceOutcome(source.ProviderId, LyricSourceTerminalState.Failed, null,
                 exception.GetType().Name, LyricTransientFailurePolicy.IsTransient(exception));
         }
@@ -606,7 +621,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
     private async Task<CandidateResolution> ResolveCandidateAsync(
         ILyricSource source,
         CandidateAdmission admission,
-        string requestId,
+        Request request,
         CancellationToken cancellationToken)
     {
         var candidate = admission.Candidate;
@@ -623,6 +638,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
             if (!fromCache)
             {
                 rawPayload = await source.FetchAsync(candidate, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
                 acquisition = LyricAcquisitionKind.Remote;
             }
 
@@ -648,6 +664,7 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
                         out parsed, out var parsedAcquisition))
                 {
                     var decoded = await DecodeAsync(rawPayload, cancellationToken).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (decoded.ProviderId != source.ProviderId ||
                         !string.Equals(decoded.CandidateId, candidate.CandidateId, StringComparison.Ordinal))
                     {
@@ -655,17 +672,22 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
                     }
 
                     parsed = await parser.ParseAsync(decoded, cancellationToken).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (parsed.Lines.Count == 0 && !parsed.IsPureMusic)
                     {
                         throw new FormatException("Lyric payload has no usable lines.");
                     }
 
-                    if (!fromCache)
+                    _pipelineGeneration.Mutate(request.PipelineVersion, cancellationToken, () =>
                     {
-                        _cache.StoreRaw(rawPayload, DateTimeOffset.UtcNow);
-                    }
+                        if (!fromCache)
+                        {
+                            _cache.StoreRaw(rawPayload, DateTimeOffset.UtcNow);
+                        }
 
-                    _cache.StoreParsed(rawPayload, parsed, parserId, parserVersion, normalizationVersion);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        _cache.StoreParsed(rawPayload, parsed, parserId, parserVersion, normalizationVersion);
+                    });
                 }
                 else
                 {
@@ -678,8 +700,9 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
             }
             catch (Exception exception) when (exception is FormatException or NotSupportedException or ArgumentException)
             {
-                _cache.Invalidate(source.ProviderId, candidate.CandidateId);
-                Log.Warn($"Lyric payload rejected. Request='{requestId}' Provider='{source.ProviderId}' Candidate='{candidate.CandidateId}' Format='{rawPayload.Format}' Error='{exception.Message}'");
+                _pipelineGeneration.Mutate(request.PipelineVersion, cancellationToken,
+                    () => _cache.Invalidate(source.ProviderId, candidate.CandidateId));
+                Log.Warn($"Lyric payload rejected. Request='{request.Id}' Provider='{source.ProviderId}' Candidate='{candidate.CandidateId}' Format='{rawPayload.Format}' Error='{exception.Message}'");
                 if (fromCache && attempt == 0)
                 {
                     continue;
@@ -688,9 +711,10 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
                 return CandidateResolution.Invalid;
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             var diagnostics = new Dictionary<string, string>(rawPayload.Diagnostics, StringComparer.Ordinal)
             {
-                ["requestId"] = requestId,
+                ["requestId"] = request.Id,
                 ["queryVariant"] = candidate.QueryVariantId,
                 ["identityScore"] = admission.Evaluation.Score.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 ["format"] = rawPayload.Format.ToString(),
