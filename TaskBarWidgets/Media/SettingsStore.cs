@@ -143,44 +143,25 @@ public sealed class SettingsStore
         settings.CardMicaVivid = TryReadBoolean(root, nameof(AppSettings.CardMicaVivid), out var vivid)
             ? vivid
             : AppSettings.DefaultCardMicaVivid;
-        var hasLegacyTint = TryReadDouble(
-            root, nameof(AppSettings.CardMicaTintOpacity), out var legacyTint);
-        var hasLegacyLuminosity = TryReadDouble(
-            root, nameof(AppSettings.CardMicaLuminosityOpacity), out var legacyLuminosity);
 
-        settings.CardMicaTintOpacity = hasLegacyTint
-            ? ClampMicaTint(legacyTint)
-            : AppSettings.DefaultCardMicaTintOpacity;
-        settings.CardMicaLuminosityOpacity = hasLegacyLuminosity
-            ? ClampMicaLuminosity(legacyLuminosity)
-            : AppSettings.DefaultCardMicaLuminosityOpacity;
+        (settings.CardMicaTintOpacity, settings.CardMicaDarkTintOpacity) = ReadOpacities(
+            nameof(AppSettings.CardMicaTintOpacity), nameof(AppSettings.CardMicaDarkTintOpacity),
+            AppSettings.DefaultCardMicaTintOpacity, AppSettings.DefaultCardMicaDarkTintOpacity);
+        (settings.CardMicaLuminosityOpacity, settings.CardMicaDarkLuminosityOpacity) = ReadOpacities(
+            nameof(AppSettings.CardMicaLuminosityOpacity), nameof(AppSettings.CardMicaDarkLuminosityOpacity),
+            AppSettings.DefaultCardMicaLuminosityOpacity, AppSettings.DefaultCardMicaDarkLuminosityOpacity);
 
-        // Only absent dark fields inherit the old implicit offset from their
-        // saved light counterpart. Explicit values, including (1, 1), are user settings.
-        settings.CardMicaDarkTintOpacity = hasLegacyTint
-            ? ClampMicaTint(legacyTint - 0.02)
-            : AppSettings.DefaultCardMicaDarkTintOpacity;
-        settings.CardMicaDarkLuminosityOpacity = hasLegacyLuminosity
-            ? ClampMicaLuminosity(legacyLuminosity - 0.02)
-            : AppSettings.DefaultCardMicaDarkLuminosityOpacity;
-
-        // Explicit split-theme fields always win over both defaults and the
-        // legacy two-field migration. They are only written on the next save.
-        if (TryReadDouble(root, nameof(AppSettings.CardMicaDarkTintOpacity), out var darkTint))
-            settings.CardMicaDarkTintOpacity = ClampMicaTint(darkTint);
-        if (TryReadDouble(root, nameof(AppSettings.CardMicaDarkLuminosityOpacity), out var darkLuminosity))
-            settings.CardMicaDarkLuminosityOpacity = ClampMicaLuminosity(darkLuminosity);
+        (double Light, double Dark) ReadOpacities(
+            string lightKey, string darkKey, double defaultLight, double defaultDark)
+        {
+            // Derive each missing dark value from the raw saved light value.
+            // NormalizeForStorage clamps both channels after migration.
+            var hasLight = TryReadDouble(root, lightKey, out var light);
+            if (!TryReadDouble(root, darkKey, out var dark))
+                dark = hasLight ? light - 0.02 : defaultDark;
+            return (hasLight ? light : defaultLight, dark);
+        }
     }
-
-    private static double ClampMicaTint(double value) =>
-        double.IsFinite(value)
-            ? Math.Clamp(value, AppSettings.MinimumCardMicaTintOpacity, AppSettings.MaximumCardMicaTintOpacity)
-            : AppSettings.DefaultCardMicaTintOpacity;
-
-    private static double ClampMicaLuminosity(double value) =>
-        double.IsFinite(value)
-            ? Math.Clamp(value, AppSettings.MinimumCardMicaLuminosityOpacity, AppSettings.MaximumCardMicaLuminosityOpacity)
-            : AppSettings.DefaultCardMicaLuminosityOpacity;
 
     private static void MigrateSpectrumAudioAccess(JsonElement root, AppSettings settings)
     {

@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using TaskBarWidgets.Contracts;
 using TaskBarWidgets.UI.Cards;
 using TaskBarWidgets.UI.Settings;
 using Windows.Foundation;
@@ -63,19 +64,22 @@ public sealed partial class SettingsWindow : Window
         key => _media.Number(key, DefaultMicaValue(key)));
     internal CardMicaTuning CommittedCardMicaTuning => ReadCardMicaTuning(
         key => _media.SavedNumber(key, DefaultMicaValue(key)));
-    internal bool DraftCardMicaVivid => _media.Bool("cardMicaVivid", CardMicaTuning.DefaultVivid);
+    internal bool DraftCardMicaVivid => _media.Bool("cardMicaVivid", CardMaterialRules.DefaultVivid);
     internal bool CommittedCardMicaVivid => _media.GetSaved("cardMicaVivid") is JsonValue saved &&
-        saved.TryGetValue<bool>(out var vivid) ? vivid : CardMicaTuning.DefaultVivid;
-    private static string NormalizeCardMaterial(string? value) => value is "LiquidGlass" or "Solid" ? value : "Mica";
-    private static double NormalizeGlassBlur(double value) => double.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0.35;
-    internal string DraftCardMaterial => NormalizeCardMaterial(_media.Text("cardMaterial", "Mica"));
-    internal double DraftCardGlassBlur => NormalizeGlassBlur(_media.Number("cardGlassBlur", 0.35));
+        saved.TryGetValue<bool>(out var vivid) ? vivid : CardMaterialRules.DefaultVivid;
+    internal string DraftCardMaterial => CardMaterialRules.NormalizeMaterial(
+        _media.Text("cardMaterial", CardMaterialRules.DefaultMaterial));
+    internal double DraftCardGlassBlur => CardMaterialRules.NormalizeGlassBlur(
+        _media.Number("cardGlassBlur", CardMaterialRules.DefaultGlassBlur));
     internal bool CanPreviewCardMaterial => _loaded && !_closed && _currentPage == "quickCards";
     private bool? _probeCardHighContrast;
     private bool CardHighContrast => _probeCardHighContrast ?? _accessibility.HighContrast;
     internal bool UsesVividSettingsBackdrop => _cardMicaPreviewBackdrop.Custom;
     private CardMicaAppearance DraftCardMicaAppearance => new(DraftCardMicaVivid, DraftCardMicaTuning, DraftCardMaterial, DraftCardGlassBlur);
-    private CardMicaAppearance CommittedCardMicaAppearance => new(CommittedCardMicaVivid, CommittedCardMicaTuning, NormalizeCardMaterial(_media.GetSaved("cardMaterial")?.ToString()), NormalizeGlassBlur(_media.SavedNumber("cardGlassBlur", 0.35)));
+    private CardMicaAppearance CommittedCardMicaAppearance => new(
+        CommittedCardMicaVivid, CommittedCardMicaTuning,
+        CardMaterialRules.NormalizeMaterial(_media.GetSaved("cardMaterial")?.ToString()),
+        CardMaterialRules.NormalizeGlassBlur(_media.SavedNumber("cardGlassBlur", CardMaterialRules.DefaultGlassBlur)));
     internal CardMicaPreviewState? ActiveMicaPreview => _micaPreviewActive
         ? new(CommittedCardMicaAppearance, DraftCardMicaAppearance) : null;
     internal CardMicaTuning SettingsMicaTuning => _cardMicaPreviewBackdrop.Tuning;
@@ -563,18 +567,18 @@ public sealed partial class SettingsWindow : Window
     });
 
     private static CardMicaTuning ReadCardMicaTuning(Func<string, double> read) =>
-        CardMicaTuning.FromThemeValues(
+        new CardMicaTuning(
             read("cardMicaTintOpacity"),
             read("cardMicaLuminosityOpacity"),
             read("cardMicaDarkTintOpacity"),
-            read("cardMicaDarkLuminosityOpacity"));
+            read("cardMicaDarkLuminosityOpacity")).Normalized();
 
     private static double DefaultMicaValue(string key) => key switch
     {
-        "cardMicaTintOpacity" => CardMicaTuning.DefaultLightTintOpacity,
-        "cardMicaLuminosityOpacity" => CardMicaTuning.DefaultLightLuminosityOpacity,
-        "cardMicaDarkTintOpacity" => CardMicaTuning.DefaultDarkTintOpacity,
-        "cardMicaDarkLuminosityOpacity" => CardMicaTuning.DefaultDarkLuminosityOpacity,
+        "cardMicaTintOpacity" => CardMaterialRules.DefaultLightTintOpacity,
+        "cardMicaLuminosityOpacity" => CardMaterialRules.DefaultLightLuminosityOpacity,
+        "cardMicaDarkTintOpacity" => CardMaterialRules.DefaultDarkTintOpacity,
+        "cardMicaDarkLuminosityOpacity" => CardMaterialRules.DefaultDarkLuminosityOpacity,
         _ => 0
     };
 

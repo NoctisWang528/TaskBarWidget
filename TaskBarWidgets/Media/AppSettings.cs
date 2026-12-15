@@ -78,17 +78,17 @@ public sealed class AppSettings
     public const double DefaultLyricsLayoutScalePercent = 100;
     public const double MinimumLyricsLayoutScalePercent = 25;
     public const double MaximumLyricsLayoutScalePercent = 300;
-    public const double DefaultCardMicaTintOpacity = 0.10;
-    public const double DefaultCardMicaLuminosityOpacity = 0.85;
-    public const double DefaultCardMicaDarkTintOpacity = 0.15;
-    public const double DefaultCardMicaDarkLuminosityOpacity = 0.90;
-    public const double MinimumCardMicaTintOpacity = 0;
-    public const double MaximumCardMicaTintOpacity = 1;
-    public const double MinimumCardMicaLuminosityOpacity = 0;
-    public const double MaximumCardMicaLuminosityOpacity = 1;
+    public const double DefaultCardMicaTintOpacity = CardMaterialRules.DefaultLightTintOpacity;
+    public const double DefaultCardMicaLuminosityOpacity = CardMaterialRules.DefaultLightLuminosityOpacity;
+    public const double DefaultCardMicaDarkTintOpacity = CardMaterialRules.DefaultDarkTintOpacity;
+    public const double DefaultCardMicaDarkLuminosityOpacity = CardMaterialRules.DefaultDarkLuminosityOpacity;
+    public const double MinimumCardMicaTintOpacity = CardMaterialRules.MinimumOpacity;
+    public const double MaximumCardMicaTintOpacity = CardMaterialRules.MaximumOpacity;
+    public const double MinimumCardMicaLuminosityOpacity = CardMaterialRules.MinimumOpacity;
+    public const double MaximumCardMicaLuminosityOpacity = CardMaterialRules.MaximumOpacity;
     // The four opacities only tune the vivid material; the switch selects
     // between that tuned material and the plain system Mica material.
-    public const bool DefaultCardMicaVivid = true;
+    public const bool DefaultCardMicaVivid = CardMaterialRules.DefaultVivid;
 
     public const double DefaultWindowWidth = 420;
     public const double MinimumWindowWidth = 100;
@@ -171,11 +171,11 @@ public sealed class AppSettings
 
     public string CardFontFamily { get; set; } = DefaultFontFamily;
 
-    public string CardMaterial { get; set; } = "Mica";
-    public double CardGlassBlur { get; set; } = 0.35;
+    public string CardMaterial { get; set; } = CardMaterialRules.DefaultMaterial;
+    public double CardGlassBlur { get; set; } = CardMaterialRules.DefaultGlassBlur;
 
-    public static string NormalizeCardMaterial(string? value) => value is "LiquidGlass" or "Solid" ? value : "Mica";
-    public static double NormalizeCardGlassBlur(double value) => double.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0.35;
+    public static string NormalizeCardMaterial(string? value) => CardMaterialRules.NormalizeMaterial(value);
+    public static double NormalizeCardGlassBlur(double value) => CardMaterialRules.NormalizeGlassBlur(value);
 
     public bool CardMicaVivid { get; set; } = DefaultCardMicaVivid;
 
@@ -408,30 +408,15 @@ public sealed class AppSettings
         CardFontFamily = NormalizeFontFamily(CardFontFamily);
         CardMaterial = NormalizeCardMaterial(CardMaterial);
         CardGlassBlur = NormalizeCardGlassBlur(CardGlassBlur);
-        CardMicaTintOpacity = NormalizeMicaOpacity(
-            CardMicaTintOpacity,
-            DefaultCardMicaTintOpacity,
-            MinimumCardMicaTintOpacity,
-            MaximumCardMicaTintOpacity);
-        CardMicaLuminosityOpacity = NormalizeMicaOpacity(
-            CardMicaLuminosityOpacity,
-            DefaultCardMicaLuminosityOpacity,
-            MinimumCardMicaLuminosityOpacity,
-            MaximumCardMicaLuminosityOpacity);
-        CardMicaDarkTintOpacity = NormalizeMicaOpacity(
-            CardMicaDarkTintOpacity,
-            DefaultCardMicaDarkTintOpacity,
-            MinimumCardMicaTintOpacity,
-            MaximumCardMicaTintOpacity);
-        CardMicaDarkLuminosityOpacity = NormalizeMicaOpacity(
-            CardMicaDarkLuminosityOpacity,
-            DefaultCardMicaDarkLuminosityOpacity,
-            MinimumCardMicaLuminosityOpacity,
-            MaximumCardMicaLuminosityOpacity);
+        CardMicaTintOpacity = CardMaterialRules.NormalizeOpacity(
+            CardMicaTintOpacity, DefaultCardMicaTintOpacity);
+        CardMicaLuminosityOpacity = CardMaterialRules.NormalizeOpacity(
+            CardMicaLuminosityOpacity, DefaultCardMicaLuminosityOpacity);
+        CardMicaDarkTintOpacity = CardMaterialRules.NormalizeOpacity(
+            CardMicaDarkTintOpacity, DefaultCardMicaDarkTintOpacity);
+        CardMicaDarkLuminosityOpacity = CardMaterialRules.NormalizeOpacity(
+            CardMicaDarkLuminosityOpacity, DefaultCardMicaDarkLuminosityOpacity);
     }
-
-    private static double NormalizeMicaOpacity(double value, double fallback, double minimum, double maximum) =>
-        double.IsFinite(value) ? Math.Clamp(value, minimum, maximum) : fallback;
 
     public bool AddCustomPlayerSource(string? sourceId, string? displayName, string? iconDataUrl = null,
         string? presetIconId = null, string? presetIconColor = null, bool enabled = true,
