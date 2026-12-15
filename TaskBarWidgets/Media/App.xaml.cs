@@ -668,10 +668,8 @@ public partial class App : System.Windows.Application
         if (_media is null) throw new InvalidOperationException("媒体服务尚未准备好。");
         if (_settingsService is null)
         {
-            // One service instance owns the settings readback and keeps draft
-            // revisions across requests; it has no window, WebView2 or script bridge.
+            // Diagnostics and discovery span requests. Each operation supplies current settings.
             _settingsService = new MediaSettingsService(
-                Settings,
                 _media.Offsets,
                 () => Task.FromResult(_media.CurrentTrackContext),
                 () => _media.Composition.CreateLyricDiagnosticRunner(Settings),

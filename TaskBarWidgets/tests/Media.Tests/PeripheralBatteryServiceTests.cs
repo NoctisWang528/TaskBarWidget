@@ -467,7 +467,7 @@ public sealed class PeripheralBatteryServiceTests
         Assert.True(settings.QuickCardEnabled["aiUsage"]);
         var clone = settings.Clone(); clone.PeripheralBattery.CardVisibility[Id] = true;
         Assert.False(settings.PeripheralBattery.CardVisibility[Id]);
-        using var adapter = MediaSettingsServiceTestFactory.Create(settings, saveSettings: _ => true, getDisplays: () => [],
+        using var adapter = MediaSettingsServiceTestFactory.Create(saveSettings: _ => true, getDisplays: () => [],
             getPrimaryDpiScale: () => 1, getWorkAreaWidth: () => 1920);
         var output = adapter.ApplyServiceSettings(settings, JsonSerializer.SerializeToElement(new { peripheralBattery = new
         { mode = "compact", cardVisibility = new Dictionary<string, bool> { [Id] = false }, order = new[] { Id } } }));

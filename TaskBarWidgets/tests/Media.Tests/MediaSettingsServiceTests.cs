@@ -15,7 +15,6 @@ public sealed class MediaSettingsServiceSerialCollection;
 internal static class MediaSettingsServiceTestFactory
 {
     internal static MediaSettingsService Create(
-        AppSettings settings,
         TrackLyricOffsetStore? offsets = null,
         Func<Task<CurrentTrackLyricsContext?>>? getCurrentTrackLyricsContext = null,
         Func<LyricDiagnosticRunner>? createLyricDiagnosticRunner = null,
@@ -33,7 +32,6 @@ internal static class MediaSettingsServiceTestFactory
         Func<CancellationToken, Task<IReadOnlyList<AvailablePlayerSession>>>? discoverPlayerSessions = null)
     {
         return new MediaSettingsService(
-            settings,
             offsets,
             getCurrentTrackLyricsContext ?? (() => Task.FromResult<CurrentTrackLyricsContext?>(null)),
             createLyricDiagnosticRunner ?? (() => throw new NotSupportedException()),
@@ -61,7 +59,6 @@ public sealed class MediaSettingsServiceTests
         AppSettings? saved = null;
         var retryCount = 0;
         using var service = MediaSettingsServiceTestFactory.Create(
-            new AppSettings(),
             saveSettings: settings =>
             {
                 saved = settings;
@@ -136,7 +133,6 @@ public sealed class MediaSettingsServiceTests
         var settings = new AppSettings();
         Assert.True(settings.AddCustomPlayerSource("custom.app", "Old name"));
         using var service = MediaSettingsServiceTestFactory.Create(
-            settings,
             saveSettings: _ => true,
             getDisplays: () => [],
             getPrimaryDpiScale: () => 1,
@@ -191,7 +187,6 @@ public sealed class MediaSettingsServiceTests
                 string.Empty)
         };
         using var service = MediaSettingsServiceTestFactory.Create(
-            settings,
             saveSettings: _ => true,
             discoverPlayerSessions: _ =>
                 Task.FromResult<IReadOnlyList<AvailablePlayerSession>>(discovered),
@@ -236,7 +231,6 @@ public sealed class MediaSettingsServiceTests
     public async Task SaveFailureIsReportedWithoutClaimingSuccess()
     {
         using var service = MediaSettingsServiceTestFactory.Create(
-            new AppSettings(),
             saveSettings: _ => false,
             getDisplays: () => [],
             getPrimaryDpiScale: () => 1,
@@ -259,7 +253,6 @@ public sealed class MediaSettingsServiceTests
         var saveCount = 0;
         AppSettings? preview = null;
         using var service = MediaSettingsServiceTestFactory.Create(
-            new AppSettings(),
             saveSettings: _ =>
             {
                 saveCount++;
@@ -285,7 +278,6 @@ public sealed class MediaSettingsServiceTests
     {
         var runnerCreated = false;
         using (var emptyService = MediaSettingsServiceTestFactory.Create(
-                   new AppSettings(),
                    createLyricDiagnosticRunner: () =>
                    {
                        runnerCreated = true;
@@ -311,7 +303,6 @@ public sealed class MediaSettingsServiceTests
         var completion = new TaskCompletionSource<CurrentTrackLyricsContext?>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         using var service = MediaSettingsServiceTestFactory.Create(
-            new AppSettings(),
             getCurrentTrackLyricsContext: () =>
             {
                 entered.TrySetResult(true);
@@ -354,7 +345,6 @@ public sealed class MediaSettingsServiceTests
                     TimeSpan.FromSeconds(180)),
                 "QQMusic");
             using var service = MediaSettingsServiceTestFactory.Create(
-                new AppSettings(),
                 offsets: offsets,
                 getCurrentTrackLyricsContext: () => Task.FromResult<CurrentTrackLyricsContext?>(context),
                 saveSettings: _ => true,

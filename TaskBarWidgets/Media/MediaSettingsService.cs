@@ -22,16 +22,9 @@ public sealed class MediaSettingsService : IDisposable
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         Converters = { new JsonStringEnumConverter() }
     };
-    private static readonly string[] AllowedCommands =
-    [
-        "discoverPlayerSessions", "addPlayerSource", "updatePlayerSource", "removePlayerSource",
-        "reorderSources", "clearCache", "runLyricDiagnostics", "applyLyricDiagnosticCandidate",
-        "queryTrackOffsets", "trackOffsetsPageActivated", "setCurrentTrackOffset", "setStoredTrackOffset",
-        "deleteTrackOffset", "clearTrackOffsets", "confirmSpectrumAudioAccess", "revokeSpectrumAudioAccess",
-        "retrySpectrumCapture", "disableSpectrum", "resetDefaults", "resetLyricsLayoutBase"
-    ];
 
-    private AppSettings _settings;
+    // Each public operation installs an isolated snapshot of its current input.
+    private AppSettings _settings = new();
     private readonly TrackLyricOffsetStore? _trackLyricOffsetStore;
     private readonly Func<Task<CurrentTrackLyricsContext?>> _getCurrentTrackLyricsContext;
     private readonly Func<LyricDiagnosticRunner> _createLyricDiagnosticRunner;
@@ -65,7 +58,6 @@ public sealed class MediaSettingsService : IDisposable
     private volatile bool _disposed;
 
     internal MediaSettingsService(
-        AppSettings settings,
         TrackLyricOffsetStore? trackLyricOffsetStore,
         Func<Task<CurrentTrackLyricsContext?>> getCurrentTrackLyricsContext,
         Func<LyricDiagnosticRunner> createLyricDiagnosticRunner,
@@ -83,7 +75,6 @@ public sealed class MediaSettingsService : IDisposable
         Func<CancellationToken, Task<IReadOnlyList<AvailablePlayerSession>>>? discoverPlayerSessions = null,
         Func<PeripheralBatterySettings, PeripheralBatterySettings>? normalizePeripherals = null)
     {
-        ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(getCurrentTrackLyricsContext);
         ArgumentNullException.ThrowIfNull(createLyricDiagnosticRunner);
         ArgumentNullException.ThrowIfNull(tryApplyResolvedLyrics);
@@ -91,7 +82,6 @@ public sealed class MediaSettingsService : IDisposable
         ArgumentNullException.ThrowIfNull(clearLyricCache);
         ArgumentNullException.ThrowIfNull(saveSettings);
 
-        _settings = settings.Clone();
         _trackLyricOffsetStore = trackLyricOffsetStore;
         _getCurrentTrackLyricsContext = getCurrentTrackLyricsContext;
         _createLyricDiagnosticRunner = createLyricDiagnosticRunner;
@@ -166,18 +156,19 @@ public sealed class MediaSettingsService : IDisposable
     {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(current);
-        if (!AllowedCommands.Contains(action, StringComparer.Ordinal))
-        {
-            throw new ArgumentException("不支持的设置操作。");
-        }
-
-        ReadServiceSettings(current);
+        var command = ResolveCommand(action, value);
         lock (_stateGate)
         {
+            _settings = CreateEditingSnapshot(current);
+            _settings.NormalizeWindowLayout();
+            _settings.NormalizeQuickCards();
+            _taskbarEmbeddingStatus = null;
             _events.Clear();
         }
 
-        await DispatchServiceCommandAsync(action, value, _lifetime.Token);
+        var token = _lifetime.Token;
+        token.ThrowIfCancellationRequested();
+        await command(token);
         ThrowIfDisposed();
 
         MediaSettingsPayload settings;
@@ -193,34 +184,32 @@ public sealed class MediaSettingsService : IDisposable
             SettingsJsonOptions);
     }
 
-    private Task DispatchServiceCommandAsync(string action, JsonElement? value, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return action switch
+    // The dispatch table is also the allowlist. Resolve before starting work.
+    private Func<CancellationToken, Task> ResolveCommand(string action, JsonElement? value) =>
+        action switch
         {
-            "discoverPlayerSessions" => DiscoverPlayerSessionsAsync(cancellationToken),
-            "addPlayerSource" => AddPlayerSourceAsync(value, cancellationToken),
-            "updatePlayerSource" => UpdatePlayerSourceAsync(value, cancellationToken),
-            "removePlayerSource" => RemovePlayerSourceAsync(value, cancellationToken),
-            "reorderSources" => ReorderSourcesAsync(value, cancellationToken),
-            "clearCache" => ClearLyricCacheAsync(cancellationToken),
-            "runLyricDiagnostics" => RunLyricDiagnosticsAsync(cancellationToken),
-            "applyLyricDiagnosticCandidate" => ApplyLyricDiagnosticCandidateAsync(value, cancellationToken),
-            "queryTrackOffsets" => QueryTrackOffsetsAsync(value, cancellationToken),
-            "trackOffsetsPageActivated" => ActivateTrackOffsetsPageAsync(cancellationToken),
-            "setCurrentTrackOffset" => SetCurrentTrackOffsetAsync(value, cancellationToken),
-            "setStoredTrackOffset" => SetStoredTrackOffsetAsync(value, cancellationToken),
-            "deleteTrackOffset" => DeleteTrackOffsetAsync(value, cancellationToken),
-            "clearTrackOffsets" => ClearTrackOffsetsAsync(cancellationToken),
-            "confirmSpectrumAudioAccess" => ConfirmSpectrumAudioAccessAsync(value, cancellationToken),
-            "revokeSpectrumAudioAccess" => RevokeSpectrumAudioAccessAsync(cancellationToken),
-            "retrySpectrumCapture" => RetrySpectrumCaptureAsync(cancellationToken),
-            "disableSpectrum" => DisableSpectrumAsync(cancellationToken),
-            "resetDefaults" => ResetDefaultsAsync(cancellationToken),
-            "resetLyricsLayoutBase" => ResetLyricsLayoutBaseAsync(cancellationToken),
+            "discoverPlayerSessions" => DiscoverPlayerSessionsAsync,
+            "addPlayerSource" => token => AddPlayerSourceAsync(value, token),
+            "updatePlayerSource" => token => UpdatePlayerSourceAsync(value, token),
+            "removePlayerSource" => token => RemovePlayerSourceAsync(value, token),
+            "reorderSources" => token => ReorderSourcesAsync(value, token),
+            "clearCache" => ClearLyricCacheAsync,
+            "runLyricDiagnostics" => RunLyricDiagnosticsAsync,
+            "applyLyricDiagnosticCandidate" => token => ApplyLyricDiagnosticCandidateAsync(value, token),
+            "queryTrackOffsets" => token => QueryTrackOffsetsAsync(value, token),
+            "trackOffsetsPageActivated" => ActivateTrackOffsetsPageAsync,
+            "setCurrentTrackOffset" => token => SetCurrentTrackOffsetAsync(value, token),
+            "setStoredTrackOffset" => token => SetStoredTrackOffsetAsync(value, token),
+            "deleteTrackOffset" => token => DeleteTrackOffsetAsync(value, token),
+            "clearTrackOffsets" => ClearTrackOffsetsAsync,
+            "confirmSpectrumAudioAccess" => token => ConfirmSpectrumAudioAccessAsync(value, token),
+            "revokeSpectrumAudioAccess" => RevokeSpectrumAudioAccessAsync,
+            "retrySpectrumCapture" => RetrySpectrumCaptureAsync,
+            "disableSpectrum" => DisableSpectrumAsync,
+            "resetDefaults" => ResetDefaultsAsync,
+            "resetLyricsLayoutBase" => ResetLyricsLayoutBaseAsync,
             _ => throw new ArgumentException("不支持的设置操作。")
         };
-    }
 
     private async Task DiscoverPlayerSessionsAsync(CancellationToken cancellationToken)
     {

@@ -8,6 +8,29 @@ namespace TaskBarWidgets.Media.Tests;
 public sealed class SettingsSnapshotTests
 {
     [Fact]
+    public async Task CommandQueriesDisplaysOnlyForItsReplyAndRejectsUnknownActionsBeforeWork()
+    {
+        var queries = 0;
+        var clears = 0;
+        using var service = MediaSettingsServiceTestFactory.Create(
+            clearCache: () => clears++,
+            getDisplays: () => { queries++; return []; },
+            getPrimaryDpiScale: () => 1, getWorkAreaWidth: () => 1920);
+        var current = new AppSettings();
+        var expected = service.ReadServiceSettings(current);
+        var queriesPerSnapshot = queries;
+        Assert.True(queriesPerSnapshot > 0);
+        queries = 0;
+        await Assert.ThrowsAsync<ArgumentException>(() => service.ExecuteServiceCommandAsync(current, "ClearCache", null));
+        Assert.Equal(0, clears);
+        Assert.Equal(0, queries);
+        var reply = await service.ExecuteServiceCommandAsync(current, "clearCache", null);
+        Assert.Equal(1, clears);
+        Assert.Equal(expected.GetRawText(), reply.GetProperty("settings").GetRawText());
+        Assert.Equal(queriesPerSnapshot, queries);
+    }
+
+    [Fact]
     public void CloningOwnsAllMutableSettingsAndPlayerPreferences()
     {
         var source = new AppSettings();
@@ -56,7 +79,7 @@ public sealed class SettingsSnapshotTests
         var before = JsonSerializer.Serialize(current);
         var patch = JsonSerializer.SerializeToElement(new Dictionary<string, int> { ["playerLyricOffset:QQMusic"] = 175 });
         AppSettings? saved = null;
-        using var service = MediaSettingsServiceTestFactory.Create(new(),
+        using var service = MediaSettingsServiceTestFactory.Create(
             saveSettings: settings => { saved = settings; return true; },
             getDisplays: () => [], getPrimaryDpiScale: () => 1, getWorkAreaWidth: () => 1920);
 
@@ -75,7 +98,7 @@ public sealed class SettingsSnapshotTests
     {
         AppSettings? saved = null;
         AppSettings? preview = null;
-        using var service = MediaSettingsServiceTestFactory.Create(new(),
+        using var service = MediaSettingsServiceTestFactory.Create(
             saveSettings: settings => { saved = settings; return true; },
             previewSettings: settings => preview = settings,
             getDisplays: () => [], getPrimaryDpiScale: () => 1, getWorkAreaWidth: () => 1920);

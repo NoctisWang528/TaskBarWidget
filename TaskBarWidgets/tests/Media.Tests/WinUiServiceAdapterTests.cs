@@ -19,7 +19,6 @@ public sealed class WinUiServiceAdapterTests
             var settingsPath = Path.Combine(directory, "media-settings.json");
             var store = new SettingsStore(settingsPath);
             using var service = MediaSettingsServiceTestFactory.Create(
-                new AppSettings(),
                 saveSettings: settings => store.Save(settings),
                 getDisplays: () => [],
                 getPrimaryDpiScale: () => 1,
@@ -90,7 +89,6 @@ public sealed class WinUiServiceAdapterTests
     {
         var cleared = false;
         using var service = MediaSettingsServiceTestFactory.Create(
-            new AppSettings(),
             clearCache: () => cleared = true,
             getDisplays: () => [],
             getPrimaryDpiScale: () => 1,
@@ -142,7 +140,6 @@ public sealed class WinUiServiceAdapterTests
             Assert.True(store.Load().ShowLyricTranslation);
 
             using var service = MediaSettingsServiceTestFactory.Create(
-                settings,
                 saveSettings: _ => true,
                 getDisplays: () => [],
                 getPrimaryDpiScale: () => 1,

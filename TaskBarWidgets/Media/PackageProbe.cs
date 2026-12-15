@@ -32,7 +32,7 @@ internal static class PackageProbe
         try
         {
             // The published helper must answer settings requests without a window.
-            using var adapter = new MediaSettingsService(new AppSettings(), null,
+            using var adapter = new MediaSettingsService(null,
                 () => Task.FromResult<CurrentTrackLyricsContext?>(null),
                 () => throw new NotSupportedException(), (_, _, _) => throw new NotSupportedException(),
                 (_, _, _) => throw new NotSupportedException(), () => { }, _ => true);
