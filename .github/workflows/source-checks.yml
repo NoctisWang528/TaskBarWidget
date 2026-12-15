@@ -1,0 +1,27 @@
+name: Source checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      # Preserve the byte-exact defaults, upstream files and adaptation patches.
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check project boundaries, defaults, data import and upstream synchronization
+        shell: pwsh
+        run: ./TaskBarWidgets/scripts/verify.ps1 -SourceOnly

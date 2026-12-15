@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param([ValidateSet('Debug', 'Release')][string]$Configuration = 'Release')
+param(
+    [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
+    [switch]$SourceOnly
+)
 $ErrorActionPreference = 'Stop'
 $productRoot = Split-Path -Parent $PSScriptRoot
 $logDirectory = Join-Path $productRoot 'artifacts\logs'
@@ -26,6 +29,12 @@ try {
     & "$PSScriptRoot/check-factory-defaults.ps1"
     Invoke-Regression 'history-import-tests' { & "$PSScriptRoot/import-traffic-history.tests.ps1" }
     Invoke-Regression 'peripheral-sync-tests' { python -B tests/PeripheralHost.Tests/test_sync.py }
+
+    & "$PSScriptRoot/sync-vigil-watt.ps1" -Check
+    if ($SourceOnly) {
+        Write-Host 'Source checks passed. Compilation, runtime tests and desktop acceptance were not run.'
+        return
+    }
 
     # This builds NativePipeIntegrationClient before the managed cross-language tests.
     Invoke-Regression 'native-state-tests' { & ./Native/tests/run-native-tests.ps1 }
