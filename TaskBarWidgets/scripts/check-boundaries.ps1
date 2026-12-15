@@ -15,6 +15,11 @@ while ($pending.Count -gt 0) {
         $xml = [xml](Get-Content -LiteralPath $project.FullName -Raw)
         foreach ($item in $xml.SelectNodes('//*[@Include] | //*[local-name()="HintPath"]')) {
             $value = if ($item.HasAttribute('Include')) { $item.GetAttribute('Include') } else { $item.InnerText }
+            if ($item.LocalName -eq 'PackageReference' -and
+                $value -in @('Microsoft.WindowsAppSDK.Runtime', 'Microsoft.WindowsAppSDK.InteractiveExperiences') -and
+                $project.FullName -ne (Join-Path $PSScriptRoot 'WindowsAppSdk.props')) {
+                throw "$($project.Name) must import the shared WindowsAppSdk.props for $value."
+            }
             if ($item.LocalName -in @('PackageReference', 'Reference', 'ProjectConfiguration', 'Filter', 'Using')) { continue }
             if ($value -match '\$\(|%\(|\*|;|^https?://' -or [string]::IsNullOrWhiteSpace($value)) { continue }
             $resolved = [IO.Path]::GetFullPath((Join-Path $project.DirectoryName $value))

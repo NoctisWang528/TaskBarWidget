@@ -1,3 +1,15 @@
+function Get-WindowsAppSdkInclude {
+    # Evaluate the same restore overrides and pinned path as native compilation.
+    $project = Join-Path $PSScriptRoot 'NativePackages.csproj'
+    $include = & dotnet msbuild $project -nologo -getProperty:TbwAppSdkInclude
+    if ($LASTEXITCODE -or $include -isnot [string] -or -not $include) {
+        throw 'Cannot resolve the Windows App SDK include directory from NativePackages.csproj.'
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $include 'WindowsAppSDK-VersionInfo.h'))) {
+        throw "Windows App SDK headers missing at $include. Restore scripts/NativePackages.csproj first."
+    }
+    $include
+}
 function Get-SystemDotnetRoot {
     $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
     try {

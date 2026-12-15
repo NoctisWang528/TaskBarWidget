@@ -1,0 +1,20 @@
+<Project>
+  <!-- Build inputs only. Runtime compatibility and update policy are independent. -->
+  <PropertyGroup>
+    <TbwAppSdkRuntimeVersion>2.5.1</TbwAppSdkRuntimeVersion>
+    <TbwAppSdkInteractiveVersion>2.1.9</TbwAppSdkInteractiveVersion>
+  </PropertyGroup>
+  <PropertyGroup>
+    <TbwPackagesRoot>$(CardPackageRoot)</TbwPackagesRoot>
+    <TbwPackagesRoot Condition="'$(TbwPackagesRoot)' == ''">$(RestorePackagesPath)</TbwPackagesRoot>
+    <TbwPackagesRoot Condition="'$(TbwPackagesRoot)' == ''">$(NUGET_PACKAGES)</TbwPackagesRoot>
+    <TbwPackagesRoot Condition="'$(TbwPackagesRoot)' == ''">$(NuGetPackageRoot)</TbwPackagesRoot>
+    <TbwPackagesRoot Condition="'$(TbwPackagesRoot)' == ''">$(MSBuildThisFileDirectory)..\.packages</TbwPackagesRoot>
+    <TbwAppSdkInclude>$(TbwPackagesRoot)\microsoft.windowsappsdk.runtime\$(TbwAppSdkRuntimeVersion)\include</TbwAppSdkInclude>
+  </PropertyGroup>
+  <!-- Both restores use the same runtime headers and composition metadata. -->
+  <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="$(TbwAppSdkRuntimeVersion)" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" Version="$(TbwAppSdkInteractiveVersion)" />
+  </ItemGroup>
+</Project>

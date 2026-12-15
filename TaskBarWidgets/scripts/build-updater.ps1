@@ -9,8 +9,8 @@ New-Item -ItemType Directory -Path $output, $objectDirectory -Force | Out-Null
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $installation) { throw 'VS 2022 C++ x64 tools are required.' }
-$sdkInclude = Join-Path $productRoot '.packages\microsoft.windowsappsdk.runtime\2.5.1\include'
-if (-not (Test-Path -LiteralPath (Join-Path $sdkInclude 'WindowsAppSDK-VersionInfo.h'))) { throw 'Restore scripts/NativePackages.csproj before building the updater.' }
+. (Join-Path $PSScriptRoot 'shared-runtime-process.ps1')
+$sdkInclude = Get-WindowsAppSdkInclude
 $name = if ($TestMode) { 'TaskBarWidgets.Updater.Test.exe' } else { 'TaskBarWidgets.Updater.exe' }
 $executable = Join-Path $output $name
 $define = if ($TestMode) { '/DTBW_UPDATER_TEST' } else { '' }

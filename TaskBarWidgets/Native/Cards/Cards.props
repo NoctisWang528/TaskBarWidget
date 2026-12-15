@@ -2,14 +2,13 @@
 <!-- Native quick-card front-end (C++/WinRT + Direct2D + Composition).
 
      The Microsoft.UI projection headers are generated at build time from the
-     Windows App SDK metadata already restored into .packages, so no generated
+     Windows App SDK metadata in the restored NuGet packages, so no generated
      code is checked in and the build stays reproducible without extra tooling. -->
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="..\..\scripts\WindowsAppSdk.props" />
   <PropertyGroup>
-    <CardPackageRoot>$(MSBuildThisFileDirectory)..\..\.packages</CardPackageRoot>
-    <CardMetadata>$(CardPackageRoot)\microsoft.windowsappsdk.interactiveexperiences\2.1.9\metadata\10.0.18362.0</CardMetadata>
+    <CardMetadata>$(TbwPackagesRoot)\microsoft.windowsappsdk.interactiveexperiences\$(TbwAppSdkInteractiveVersion)\metadata\10.0.18362.0</CardMetadata>
     <CardProjectionDir>$(IntDir)CardProjection</CardProjectionDir>
-    <CardWinAppSdkInclude>$(CardPackageRoot)\microsoft.windowsappsdk.runtime\2.5.1\include</CardWinAppSdkInclude>
     <!-- Resolved from the platform toolset so the SDK pick matches the rest of
          the native build. -->
     <CardCppWinRT>$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\cppwinrt.exe</CardCppWinRT>
@@ -17,7 +16,7 @@
 
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(CardProjectionDir);$(MSBuildThisFileDirectory);$(CardWinAppSdkInclude);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(CardProjectionDir);$(MSBuildThisFileDirectory);$(TbwAppSdkInclude);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <!-- NOMINMAX is defined by CardPch.h instead of here: the project-wide
            definitions would also apply to the MFC sources that rely on max(). -->
     </ClCompile>
@@ -70,10 +69,14 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)CardHost.h" />
   </ItemGroup>
 
+  <!-- Do not silently pick up headers from another SDK on the inherited include path. -->
+  <Target Name="CheckCardAppSdkHeaders" BeforeTargets="ClCompile">
+    <Error Condition="!Exists('$(TbwAppSdkInclude)\WindowsAppSDK-VersionInfo.h')" Text="Windows App SDK headers missing at $(TbwAppSdkInclude). Restore scripts/NativePackages.csproj first." />
+  </Target>
+
   <Target Name="GenerateCardProjection"
           BeforeTargets="ClCompile"
-          Condition="!Exists('$(CardProjectionDir)\winrt\Microsoft.UI.Composition.SystemBackdrops.h')"
-          Inputs="$(CardMetadata)\Microsoft.UI.winmd"
+          Inputs="$(CardMetadata)\Microsoft.UI.winmd;$(MSBuildThisFileDirectory)..\..\scripts\WindowsAppSdk.props"
           Outputs="$(CardProjectionDir)\winrt\Microsoft.UI.Composition.SystemBackdrops.h">
     <MakeDir Directories="$(CardProjectionDir)" />
     <Error Condition="!Exists('$(CardCppWinRT)')" Text="cppwinrt.exe was not found at $(CardCppWinRT). Install the Windows SDK matching the project toolset." />
