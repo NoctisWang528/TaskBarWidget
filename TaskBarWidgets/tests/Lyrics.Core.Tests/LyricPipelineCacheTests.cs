@@ -1,11 +1,49 @@
 using TaskbarLyrics.Core.Models;
 using TaskbarLyrics.Core.Services;
+using TaskbarLyrics.Core.Utilities;
 using Xunit;
 
 namespace TaskbarLyrics.Core.Tests;
 
+[Collection("Product data root")]
 public sealed class LyricPipelineCacheTests
 {
+    [Fact]
+    public void OnlyDefaultStoresRequireConfiguredPathsAndTheyShareOneRoot()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"tbw-cache-{Guid.NewGuid():N}");
+        var raw = CreateRawPayload(LyricPayloadFormat.Qrc, "root-specific");
+        try
+        {
+            AppDataPaths.ResetForTests();
+            Assert.Throws<InvalidOperationException>(() => LyricPipelineCache.CreateDefault());
+            Assert.NotEmpty(LyricPipelineCache.ComputePayloadHash(raw));
+
+            AppDataPaths.ConfigureForApplicationRoot(root);
+            var first = LyricPipelineCache.CreateDefault();
+            first.StoreRaw(raw, DateTimeOffset.UtcNow);
+            var firstPath = Path.Combine(AppDataPaths.LyricCacheDirectory, "lyric-pipeline-raw-v1.json");
+            Assert.True(File.Exists(firstPath));
+            var second = LyricPipelineCache.CreateDefault();
+            Assert.True(second.TryGetRaw(raw.ProviderId, raw.CandidateId, out _, out var acquisition));
+            Assert.Equal(LyricAcquisitionKind.MemoryCache, acquisition);
+
+            AppDataPaths.ResetForTests();
+            AppDataPaths.ConfigureForApplicationRoot(Path.Combine(root, "other"));
+            var other = LyricPipelineCache.CreateDefault();
+            Assert.False(other.TryGetRaw(raw.ProviderId, raw.CandidateId, out _, out _));
+            other.StoreRaw(raw, DateTimeOffset.UtcNow);
+            LyricPipelineCache.ClearDefault();
+            Assert.False(other.TryGetRaw(raw.ProviderId, raw.CandidateId, out _, out _));
+            Assert.True(File.Exists(firstPath));
+        }
+        finally
+        {
+            AppDataPaths.ResetForTests();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public void InvalidationRemovesOnlyTheRejectedCandidatesRawAndParsedEntries()
     {

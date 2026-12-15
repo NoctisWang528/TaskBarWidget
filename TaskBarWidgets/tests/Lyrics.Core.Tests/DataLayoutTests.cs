@@ -7,6 +7,7 @@ using Xunit;
 namespace TaskbarLyrics.Core.Tests;
 
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+[Collection("Product data root")]
 public sealed class DataLayoutTests
 {
     [Fact]
@@ -83,8 +84,10 @@ public sealed class DataLayoutTests
         finally { Cleanup(root); }
     }
 
-    [Fact]
-    public void MigrationRejectsInvalidJsonWithoutCommitting()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MigrationRejectsInvalidJsonWithoutCommitting(bool existingLayout)
     {
         var root = TempRoot();
         var install = Path.Combine(root, "install");
@@ -93,14 +96,18 @@ public sealed class DataLayoutTests
         {
             Configure(data);
             Write(Path.Combine(install, "config.ini"), "[general]\r\nlanguage=2\r\n");
+            if (existingLayout) DataLayout.Save(new DataLayoutState { State = "migration-requested" });
             Write(Path.Combine(install, "Data", "media-settings.json"), "{ invalid");
             var service = new DataMigrationService(data,
                 [new LegacyRoot(MigrationSourceKind.InstallLegacy, install)]);
 
-            Assert.Throws<JsonException>(() => service.MigrateIfNeeded());
+            Assert.ThrowsAny<JsonException>(() => service.MigrateIfNeeded());
             Assert.False(File.Exists(Path.Combine(data, "config", "app.ini")));
             Assert.True(File.Exists(Path.Combine(install, "config.ini")));
-            Assert.NotEqual("ready", DataLayout.ReadJson<DataLayoutState>(AppDataPaths.LayoutFile).State);
+            Assert.Equal("{ invalid", File.ReadAllText(Path.Combine(install, "Data", "media-settings.json")));
+            Assert.Equal(existingLayout, File.Exists(AppDataPaths.LayoutFile));
+            Assert.Equal(existingLayout ? "migration-requested" : "initializing", DataLayout.LoadOrInitialize().State);
+            Assert.False(File.Exists(AppDataPaths.MigrationReportFile));
         }
         finally { Cleanup(root); }
     }

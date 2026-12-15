@@ -11,14 +11,8 @@ public sealed class LyricPipelineCache : ILyricPipelineCache
     public const int RawCacheVersion = 1;
     public const int ParsedCacheVersion = 1;
 
-    // An explicit static constructor prevents early beforefieldinit initialization before host configuration.
-    static LyricPipelineCache() { }
-
-    private static readonly string DefaultCacheDirectory = AppDataPaths.LyricCacheDirectory;
-    private static readonly JsonLyricCacheStore<RawLyricCacheEnvelope> DefaultRawStore = new(
-        Path.Combine(DefaultCacheDirectory, "lyric-pipeline-raw-v1.json"));
-    private static readonly JsonLyricCacheStore<ParsedLyricCacheEnvelope> DefaultParsedStore = new(
-        Path.Combine(DefaultCacheDirectory, "lyric-pipeline-parsed-v1.json"));
+    private static readonly object DefaultGate = new();
+    private static (string Directory, LyricPipelineCache Cache)? _default;
 
     private readonly ILyricCacheStore<RawLyricCacheEnvelope> _rawStore;
     private readonly ILyricCacheStore<ParsedLyricCacheEnvelope> _parsedStore;
@@ -31,12 +25,31 @@ public sealed class LyricPipelineCache : ILyricPipelineCache
         _parsedStore = parsedStore ?? throw new ArgumentNullException(nameof(parsedStore));
     }
 
-    public static LyricPipelineCache CreateDefault() => new(DefaultRawStore, DefaultParsedStore);
+    public static LyricPipelineCache CreateDefault()
+    {
+        // Only the default factory depends on host configuration. All coordinators for
+        // the same data root must see each other's in-memory writes and invalidations.
+        var directory = AppDataPaths.LyricCacheDirectory;
+        lock (DefaultGate)
+        {
+            if (_default is { } current && string.Equals(current.Directory, directory, StringComparison.OrdinalIgnoreCase))
+            {
+                return current.Cache;
+            }
+
+            var cache = new LyricPipelineCache(
+                new JsonLyricCacheStore<RawLyricCacheEnvelope>(Path.Combine(directory, "lyric-pipeline-raw-v1.json")),
+                new JsonLyricCacheStore<ParsedLyricCacheEnvelope>(Path.Combine(directory, "lyric-pipeline-parsed-v1.json")));
+            _default = (directory, cache);
+            return cache;
+        }
+    }
 
     public static void ClearDefault()
     {
-        DefaultRawStore.Clear();
-        DefaultParsedStore.Clear();
+        var cache = CreateDefault();
+        cache._rawStore.Clear();
+        cache._parsedStore.Clear();
         DeleteLegacyCacheFiles();
     }
 
@@ -255,13 +268,12 @@ public sealed class LyricPipelineCache : ILyricPipelineCache
 
     private static void DeleteLegacyCacheFiles()
     {
-        var appDataDirectory = AppDataPaths.RootDirectory;
         var legacyPaths = new[]
         {
-            Path.Combine(DefaultCacheDirectory, "smtc-generic-lyrics.json"),
-            Path.Combine(appDataDirectory, "cache", "unified-lyrics-v8.json"),
-            Path.Combine(appDataDirectory, "cache", "unified-lyrics-v9.json"),
-            Path.Combine(appDataDirectory, "cache", "unified-lyrics-v10.json")
+            Path.Combine(AppDataPaths.LyricCacheDirectory, "smtc-generic-lyrics.json"),
+            Path.Combine(AppDataPaths.CacheDirectory, "unified-lyrics-v8.json"),
+            Path.Combine(AppDataPaths.CacheDirectory, "unified-lyrics-v9.json"),
+            Path.Combine(AppDataPaths.CacheDirectory, "unified-lyrics-v10.json")
         };
         foreach (var legacyPath in legacyPaths)
         {

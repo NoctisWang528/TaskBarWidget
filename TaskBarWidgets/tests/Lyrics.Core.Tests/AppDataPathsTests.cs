@@ -3,8 +3,35 @@ using Xunit;
 
 namespace TaskbarLyrics.Core.Tests;
 
+[Collection("Product data root")]
 public sealed class AppDataPathsTests
 {
+    [Fact]
+    public void OnlyOneDataRootCanWinConcurrentConfiguration()
+    {
+        AppDataPaths.ResetForTests();
+        try
+        {
+            var roots = Enumerable.Range(0, 16)
+                .Select(i => AppDataPaths.ResolveForApplicationRoot(Path.Combine(Path.GetTempPath(), $"tbw-root-{i}")))
+                .ToArray();
+            var accepted = new System.Collections.Concurrent.ConcurrentBag<string>();
+            Parallel.ForEach(roots, root =>
+            {
+                try
+                {
+                    AppDataPaths.ConfigureForDataRoot(root);
+                    accepted.Add(root);
+                }
+                catch (InvalidOperationException) { }
+            });
+            var winner = Assert.Single(accepted);
+            AppDataPaths.ConfigureForDataRoot(winner + Path.DirectorySeparatorChar);
+            Assert.Equal(winner, AppDataPaths.RootDirectory);
+        }
+        finally { AppDataPaths.ResetForTests(); }
+    }
+
     [Fact]
     public void ApplicationRootAlwaysResolvesToItsDataDirectory()
     {

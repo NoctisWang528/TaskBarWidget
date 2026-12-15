@@ -6,13 +6,13 @@ namespace TaskbarLyrics.Core.Utilities;
 /// </summary>
 public static class AppDataPaths
 {
-    public const int LayoutVersion = 1;
+    public const int LayoutVersion = DataLayoutState.CurrentVersion;
     public const string DataDirectoryName = "Data";
     public const string LayoutFileName = "layout.json";
 
     private static string? _rootDirectory;
 
-    public static string RootDirectory => _rootDirectory
+    public static string RootDirectory => Volatile.Read(ref _rootDirectory)
         ?? throw new InvalidOperationException("The product data root has not been configured.");
 
     public static string LayoutFile => Path.Combine(RootDirectory, LayoutFileName);
@@ -59,13 +59,11 @@ public static class AppDataPaths
             throw new ArgumentException("The product data directory must be named Data.", nameof(dataRoot));
         }
 
-        if (_rootDirectory is not null &&
-            !string.Equals(_rootDirectory, full, StringComparison.OrdinalIgnoreCase))
+        var current = Interlocked.CompareExchange(ref _rootDirectory, full, null);
+        if (current is not null && !string.Equals(current, full, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("The product data root is already configured.");
         }
-
-        _rootDirectory = full;
     }
 
     public static void EnsureDirectories()
@@ -83,5 +81,5 @@ public static class AppDataPaths
         }
     }
 
-    internal static void ResetForTests() => _rootDirectory = null;
+    internal static void ResetForTests() => Volatile.Write(ref _rootDirectory, null);
 }
