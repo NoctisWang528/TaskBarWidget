@@ -28,6 +28,8 @@ public sealed partial class SettingsWindow
     private StackPanel? _offsetCurrentContent;
     private StackPanel? _offsetHistoryContent;
     private bool _storageBusy;
+    private StackPanel? _storageStatus;
+    private Task<JsonObject>? _storageRead;
     private sealed record OffsetPageRequest(
         int RequestId,
         int Generation,
@@ -131,16 +133,9 @@ public sealed partial class SettingsWindow
     private void RenderDataStorage()
     {
         var section = Section("数据与备份", "所有运行数据固定在安装目录的 Data 文件夹中；备份不包含缓存、日志和迁移归档。");
-        var status = _serviceEvents.GetValueOrDefault("dataStatus") as JsonObject;
-        if (status is null)
-        {
-            section.Children.Add(Copy("正在读取数据状态…"));
-            _ = LoadDataStatusAsync();
-        }
-        else
-        {
-            RenderDataStatus(section, status);
-        }
+        _storageStatus = new StackPanel { Spacing = 6 };
+        section.Children.Add(_storageStatus);
+        _ = LoadDataStatusAsync();
         var primary = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var open = ActionButton("打开数据目录", () => StorageActionAsync("openDataFolder"));
         var backup = ActionButton("立即备份", () => StorageActionAsync("backup"));
@@ -196,38 +191,64 @@ public sealed partial class SettingsWindow
 
     private async Task LoadDataStatusAsync()
     {
+        var panel = _storageStatus;
+        if (panel is null || _closed) return;
+        panel.Children.Clear();
+        if (_serviceEvents.GetValueOrDefault("dataStatus") is JsonObject cached)
+        {
+            RenderDataStatus(panel, cached);
+            return;
+        }
+
+        panel.Children.Add(Copy("正在读取数据状态…"));
+        if (_storageBusy) return;
+        // A re-render may attach another panel to the same request. A storage
+        // command invalidates that read, even if the command finishes first.
+        var read = _storageRead ??= RequestAsync("getDataStatus");
         try
         {
-            _serviceEvents["dataStatus"] = await RequestAsync("getDataStatus");
-            RenderPage();
+            var status = await read;
+            if (_closed || _storageRead != read || _storageStatus != panel) return;
+            _serviceEvents["dataStatus"] = status;
+            panel.Children.Clear();
+            RenderDataStatus(panel, status);
         }
         catch (Exception error)
         {
-            ShowError("读取数据状态失败：" + error.Message);
+            if (_closed || _storageRead != read || _storageStatus != panel) return;
+            panel.Children.Clear();
+            panel.Children.Add(Copy("读取数据状态失败：" + error.Message));
+            panel.Children.Add(ActionButton("重新读取", LoadDataStatusAsync));
+        }
+        finally
+        {
+            if (_storageRead == read && (_storageStatus == panel || _storageStatus is null))
+                _storageRead = null;
         }
     }
 
     private async Task StorageActionAsync(string action, string? path = null)
     {
-        if (_storageBusy) return;
+        if (_storageBusy || _closed) return;
         _storageBusy = true;
-        RenderPage();
+        _storageRead = null;
+        if (_currentPage == "general") RenderPage();
         try
         {
             var response = await RequestAsync("storageCommand", new { action, path });
+            if (_closed) return;
             _serviceEvents["dataStatus"] = response["status"]?.DeepClone() ?? response;
             if (action == "backup" && response["path"] is JsonNode backupPath)
                 ShowNotice("备份已保存：" + Text(backupPath), InfoBarSeverity.Success);
-            RenderPage();
         }
         catch (Exception error)
         {
-            ShowError("数据操作失败：" + error.Message);
+            if (!_closed) ShowError("数据操作失败：" + error.Message);
         }
         finally
         {
             _storageBusy = false;
-            RenderPage();
+            if (!_closed && _currentPage == "general") RenderPage();
         }
     }
 

@@ -14,10 +14,14 @@ public sealed partial class SettingsWindow
         var native = new JsonObject { ["groups"] = new JsonArray(), ["fields"] = new JsonArray() };
         var media = new JsonObject { ["toolWindowTheme"] = "System", ["showLyricTranslation"] = false };
         var writes = 0;
+        var storageReads = 0;
+        TaskCompletionSource<JsonObject> storage = new();
         var fail = false;
         TaskCompletionSource? release = null;
         window.ProbeRequestHandler = async (action, payload) =>
         {
+            if (action == "getDataStatus") { storageReads++; return await storage.Task; }
+            if (action == "storageCommand") return new JsonObject { ["status"] = new JsonObject { ["layoutVersion"] = 42 } };
             if (action == "getNativeSettings") return (JsonObject)native.DeepClone();
             if (action == "getMediaSettings") return (JsonObject)media.DeepClone();
             if (action != "applyMediaSettings") throw new InvalidOperationException("Unexpected autosync request: " + action);
@@ -33,6 +37,23 @@ public sealed partial class SettingsWindow
             window.LoadValidationData(native, media);
             UiTemplateProbe.ShowOffscreen(window, 1180, 820);
             await Task.Delay(100);
+            window.NavigateTo("general");
+            window.RenderPage();
+            if (storageReads != 1) throw new InvalidOperationException("Rebuilding storage started duplicate reads.");
+            window.NavigateTo("quickCards");
+            var beforeLateRead = window.PageRenderCount;
+            storage.SetException(new IOException("synthetic late read"));
+            await window.DrainDispatcherAsync();
+            if (window.PageRenderCount != beforeLateRead || window._notice.IsOpen)
+                throw new InvalidOperationException("A late storage error leaked onto the next page.");
+
+            storage = new();
+            window.NavigateTo("general");
+            await window.StorageActionAsync("openDataFolder");
+            storage.SetResult(new JsonObject { ["layoutVersion"] = 1 });
+            await window.DrainDispatcherAsync();
+            if (storageReads != 2 || window._serviceEvents["dataStatus"]?["layoutVersion"]?.GetValue<int>() != 42)
+                throw new InvalidOperationException("An earlier storage read replaced a completed operation.");
             window._settingsSyncEnabled = true;
             // Drive the actual resource-mode editor, including its debounce and
             // readback. This probe never connects to an installed backend.
@@ -95,7 +116,7 @@ public sealed partial class SettingsWindow
             await window.CloseWithPendingChangesAsync();
             if (!window._shutdown || media["coverSize"]?.GetValue<double>() != 80)
                 throw new InvalidOperationException("Closing did not flush the last debounced edit.");
-            return new { cardModeRoundTrip = true, coalescedEdits = true, newerEditsPreserved = true, inPlaceReadback = true,
+            return new { storageReadIsolation = true, cardModeRoundTrip = true, coalescedEdits = true, newerEditsPreserved = true, inPlaceReadback = true,
                 failureRetainsDraft = true, closeFlushesChanges = true, realSettingsTouched = false };
         }
         finally { if (!window._closed) window.Shutdown(); }

@@ -120,7 +120,7 @@ foreach ($surface in $ai.providerScreenshots) {
     if (-not (Test-Path -LiteralPath $surface.png)) { throw 'AI provider screenshot was not captured.' }
 }
 $sync = $result.settingsAutoSync
-foreach ($check in @('cardModeRoundTrip','coalescedEdits','newerEditsPreserved','inPlaceReadback','failureRetainsDraft','closeFlushesChanges')) {
+foreach ($check in @('storageReadIsolation','cardModeRoundTrip','coalescedEdits','newerEditsPreserved','inPlaceReadback','failureRetainsDraft','closeFlushesChanges')) {
     if ($sync.$check -ne $true) { throw "Settings autosync check failed: $check" }
 }
 if ($sync.realSettingsTouched -ne $false) { throw 'Settings autosync probe touched real settings.' }

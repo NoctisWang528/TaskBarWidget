@@ -116,7 +116,7 @@ public sealed partial class SettingsWindow
                 if (glass is not null && id == "LiquidGlass")
                 {
                     glass.Value = 72;
-                    await DrainDispatcherAsync();
+                    await window.DrainDispatcherAsync();
                     if (window.DraftCardGlassBlur != 0.72 ||
                         lastPreview?.Preview is not { Material: "LiquidGlass", GlassBlur: 0.72 })
                         throw new InvalidOperationException("Glass slider did not reach native preview state.");
@@ -128,7 +128,7 @@ public sealed partial class SettingsWindow
             // the user's OS setting. Native owns the actual visual fallback.
             window._probeCardHighContrast = true;
             window.OnSettingsHighContrastChanged(window._accessibility, new object());
-            await DrainDispatcherAsync();
+            await window.DrainDispatcherAsync();
             window._root.UpdateLayout();
             foreach (var key in new[] { "cardMicaTintOpacity", "cardMicaLuminosityOpacity", "cardMicaDarkTintOpacity", "cardMicaDarkLuminosityOpacity" })
                 if (Find<Slider>("setting-" + key) is not { IsEnabled: false })
@@ -144,19 +144,19 @@ public sealed partial class SettingsWindow
             var blurInContrast = Find<Slider>("setting-cardGlassBlur")!;
             if (!blurInContrast.IsEnabled) throw new InvalidOperationException("High contrast disabled glass draft editing.");
             blurInContrast.Value = 63;
-            await DrainDispatcherAsync();
+            await window.DrainDispatcherAsync();
             if (lastPreview?.Preview is not { Material: "LiquidGlass", GlassBlur: 0.63 })
                 throw new InvalidOperationException("High contrast suppressed glass adjustment preview.");
 
             window._media.Set("toolWindowTheme", "Dark");
             window.ApplyTheme();
             window.OnConnectionChanged(false);
-            await DrainDispatcherAsync();
+            await window.DrainDispatcherAsync();
             // Simulate Media discarding previews on connection close.
             lastPreview = null;
             lastTheme = null;
             window.OnConnectionChanged(true);
-            await DrainDispatcherAsync();
+            await window.DrainDispatcherAsync();
             if (lastPreview?.Preview is not { Material: "LiquidGlass", GlassBlur: 0.63 } || lastTheme != ElementTheme.Dark ||
                 window.DraftCardMaterial != "LiquidGlass" || window.DraftCardGlassBlur != 0.63)
                 throw new InvalidOperationException("Reconnect did not restore current material and theme drafts.");
@@ -166,7 +166,7 @@ public sealed partial class SettingsWindow
                 throw new InvalidOperationException("Leaving material settings did not reset native preview.");
             lastPreview = null;
             window.OnConnectionChanged(true);
-            await DrainDispatcherAsync();
+            await window.DrainDispatcherAsync();
             if (lastPreview?.Preview is not null || window.ActiveMicaPreview is not null)
                 throw new InvalidOperationException("Reconnect outside card settings activated material preview.");
             window.NavigateTo("quickCards");
@@ -199,13 +199,13 @@ public sealed partial class SettingsWindow
             return true;
         }
 
-        Task DrainDispatcherAsync()
-        {
-            var completion = new TaskCompletionSource<bool>();
-            if (!window.DispatcherQueue.TryEnqueue(() => completion.SetResult(true)))
-                throw new InvalidOperationException("Probe dispatcher is unavailable.");
-            return completion.Task;
-        }
     }
 
+    private Task DrainDispatcherAsync()
+    {
+        var completion = new TaskCompletionSource<bool>();
+        if (!DispatcherQueue.TryEnqueue(() => completion.SetResult(true)))
+            throw new InvalidOperationException("Probe dispatcher is unavailable.");
+        return completion.Task;
+    }
 }

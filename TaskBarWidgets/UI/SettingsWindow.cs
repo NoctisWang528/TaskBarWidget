@@ -207,6 +207,7 @@ public sealed partial class SettingsWindow : Window
             DeactivateCardMicaPreview();
             _settingsSyncTimer?.Stop();
             _settingReadbacks.Clear();
+            _storageStatus = null;
             LeaveAiUsagePage();
             LeavePeripheralBatteryPage();
             _cardMicaPreviewBackdrop.StatusChanged -= OnMicaStatusChanged;
@@ -692,6 +693,7 @@ public sealed partial class SettingsWindow : Window
         }
         PageRenderCount++;
         _settingReadbacks.Clear();
+        _storageStatus = null;
         CancelModulePointerDrag();
         if (_currentPage != "quickCardsWeather") CancelWeatherPage();
         if (_currentPage != "peripheralBattery") _peripheralPage = null;
