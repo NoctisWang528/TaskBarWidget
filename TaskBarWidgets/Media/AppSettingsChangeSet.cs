@@ -1,177 +1,45 @@
 namespace TaskbarLyrics.App;
 
-internal readonly record struct AppSettingsChangeSet(
-    bool IsInitialApplication,
-    bool PlayerRecognitionChanged,
-    bool LocalMediaLibraryChanged,
-    bool LyricSyncServiceChanged,
-    bool WordScanningChanged,
-    bool TranslationDisplayChanged,
-    bool AutoHideWhenNoPlaybackChanged,
-    bool SpectrumDisplayChanged,
-    bool VisualStyleChanged,
-    bool LyricsLayoutChanged,
-    bool WindowLayoutChanged,
-    bool TaskbarEmbeddingChanged)
+// Only services that capture part of a settings snapshot need a rebuild.
+// Presentation and player recognition use the new snapshot on every apply.
+internal readonly record struct AppSettingsChangeSet(bool LocalMediaLibraryChanged, bool LyricSyncServiceChanged)
 {
-    public bool RequiresLyricsWindowApply =>
-        IsInitialApplication ||
-        PlayerRecognitionChanged ||
-        LocalMediaLibraryChanged ||
-        LyricSyncServiceChanged ||
-        WordScanningChanged ||
-        TranslationDisplayChanged ||
-        AutoHideWhenNoPlaybackChanged ||
-        SpectrumDisplayChanged ||
-        VisualStyleChanged ||
-        LyricsLayoutChanged ||
-        WindowLayoutChanged ||
-        TaskbarEmbeddingChanged;
-
-    public static AppSettingsChangeSet Create(
-        AppSettings current,
-        AppSettings next,
-        bool isInitialApplication = false)
+    internal static AppSettingsChangeSet Create(AppSettings current, AppSettings next)
     {
         ArgumentNullException.ThrowIfNull(current);
         ArgumentNullException.ThrowIfNull(next);
 
-        var playerRecognitionChanged = isInitialApplication ||
-            current.EnableNetease != next.EnableNetease ||
-            current.EnableQQMusic != next.EnableQQMusic ||
-            current.EnableKugou != next.EnableKugou ||
-            current.EnableSpotify != next.EnableSpotify ||
-            current.EnableAppleMusic != next.EnableAppleMusic ||
-            current.EnableBrowser != next.EnableBrowser ||
-            !current.CustomPlayerSources.SequenceEqual(next.CustomPlayerSources) ||
-            !AreSameStrings(current.SourceRecognitionOrder, next.SourceRecognitionOrder);
-
-        var localMediaLibraryChanged = isInitialApplication ||
-            current.EnableLocalLyrics != next.EnableLocalLyrics ||
-            !AreSameStrings(current.LocalMusicFolders, next.LocalMusicFolders);
-
-        var lyricSyncServiceChanged = isInitialApplication ||
-            localMediaLibraryChanged ||
-            !AreSamePlayerSourceSettings(current.PlayerSources, next.PlayerSources);
-
-        var wordScanningChanged = isInitialApplication ||
-            current.EnableWordScanning != next.EnableWordScanning;
-
-        var translationDisplayChanged = isInitialApplication ||
-            current.ShowLyricTranslation != next.ShowLyricTranslation;
-
-        var autoHideWhenNoPlaybackChanged = isInitialApplication ||
-            current.AutoHideWhenNoPlayback != next.AutoHideWhenNoPlayback;
-
-        var spectrumDisplayChanged = isInitialApplication ||
-            current.SpectrumDisplayMode != next.SpectrumDisplayMode ||
-            current.SpectrumAudioAccessGranted != next.SpectrumAudioAccessGranted;
-
-        var visualStyleChanged = isInitialApplication ||
-            current.UseFloatingWindow != next.UseFloatingWindow ||
-            current.FontSize != next.FontSize ||
-            current.ShowCover != next.ShowCover ||
-            current.CoverPosition != next.CoverPosition ||
-            current.CoverSize != next.CoverSize ||
-            current.CoverGap != next.CoverGap ||
-            current.CoverCornerRadius != next.CoverCornerRadius ||
-            current.LyricsLayoutScalePercent != next.LyricsLayoutScalePercent ||
-            !string.Equals(current.FontFamily, next.FontFamily, StringComparison.Ordinal) ||
-            !string.Equals(current.FontWeight, next.FontWeight, StringComparison.Ordinal) ||
-            current.ForegroundColorMode != next.ForegroundColorMode ||
-            !string.Equals(current.ForegroundColor, next.ForegroundColor, StringComparison.Ordinal) ||
-            current.ShowBackground != next.ShowBackground ||
-            current.BackgroundOpacity != next.BackgroundOpacity ||
-            current.ShowBorder != next.ShowBorder ||
-            current.ShowTextShadow != next.ShowTextShadow ||
-            current.LyricsTextAlignment != next.LyricsTextAlignment;
-
-        var lyricsLayoutChanged = isInitialApplication ||
-            current.FontSize != next.FontSize ||
-            current.ShowCover != next.ShowCover ||
-            current.CoverPosition != next.CoverPosition ||
-            current.CoverSize != next.CoverSize ||
-            current.CoverGap != next.CoverGap ||
-            current.CoverCornerRadius != next.CoverCornerRadius ||
-            current.LyricsLayoutScalePercent != next.LyricsLayoutScalePercent;
-
-        var windowLayoutChanged = isInitialApplication ||
-            current.WindowWidth != next.WindowWidth ||
-            current.HorizontalAnchor != next.HorizontalAnchor ||
-            current.XOffset != next.XOffset ||
-            current.YOffset != next.YOffset ||
-            current.ForceAlwaysOnTop != next.ForceAlwaysOnTop ||
-            current.UseFloatingWindow != next.UseFloatingWindow ||
-            current.LyricsDisplayMode != next.LyricsDisplayMode ||
-            !AreSameStrings(current.SelectedDisplayIds, next.SelectedDisplayIds);
-
-        var taskbarEmbeddingChanged = isInitialApplication ||
-            current.UseFloatingWindow != next.UseFloatingWindow;
-
-        return new AppSettingsChangeSet(
-            isInitialApplication,
-            playerRecognitionChanged,
-            localMediaLibraryChanged,
-            lyricSyncServiceChanged,
-            wordScanningChanged,
-            translationDisplayChanged,
-            autoHideWhenNoPlaybackChanged,
-            spectrumDisplayChanged,
-            visualStyleChanged,
-            lyricsLayoutChanged,
-            windowLayoutChanged,
-            taskbarEmbeddingChanged);
+        var libraryChanged = current.EnableLocalLyrics != next.EnableLocalLyrics ||
+            !SameFolders(current.LocalMusicFolders, next.LocalMusicFolders);
+        return new(libraryChanged, libraryChanged || !SamePlayers(current.PlayerSources, next.PlayerSources));
     }
 
-    private static bool AreSameStrings(List<string>? current, List<string>? next)
-    {
-        if (ReferenceEquals(current, next))
-        {
-            return true;
-        }
+    private static bool SameFolders(List<string>? current, List<string>? next) =>
+        ReferenceEquals(current, next) ||
+        current is not null && next is not null && current.SequenceEqual(next, StringComparer.OrdinalIgnoreCase);
 
-        if (current is null || next is null || current.Count != next.Count)
-        {
-            return false;
-        }
-
-        for (var index = 0; index < current.Count; index++)
-        {
-            if (!string.Equals(current[index], next[index], StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool AreSamePlayerSourceSettings(
-        Dictionary<string, PlayerSourceSettings>? current,
+    private static bool SamePlayers(Dictionary<string, PlayerSourceSettings>? current,
         Dictionary<string, PlayerSourceSettings>? next)
     {
-        if (ReferenceEquals(current, next))
-        {
-            return true;
-        }
+        if (ReferenceEquals(current, next)) return true;
+        if (current is null || next is null || current.Count != next.Count) return false;
 
-        if (current is null || next is null || current.Count != next.Count)
+        foreach (var (source, before) in current)
         {
-            return false;
+            if (!next.TryGetValue(source, out var after) ||
+                before?.LyricOffsetMilliseconds != after?.LyricOffsetMilliseconds ||
+                !SameProviders(before?.LyricProviders, after?.LyricProviders)) return false;
         }
-
-        foreach (var (source, currentSettings) in current)
-        {
-            if (!next.TryGetValue(source, out var nextSettings) ||
-                currentSettings?.LyricOffsetMilliseconds != nextSettings?.LyricOffsetMilliseconds ||
-                !PlayerSourceSettings.NormalizeLyricProviders(currentSettings?.LyricProviders)
-                    .SequenceEqual(PlayerSourceSettings.NormalizeLyricProviders(nextSettings?.LyricProviders)))
-            {
-                return false;
-            }
-        }
-
         return true;
     }
 
+    private static bool SameProviders(List<LyricProviderPreference>? current, List<LyricProviderPreference>? next)
+    {
+        // Normal snapshots already own equivalent lists. Only different raw
+        // values need the legacy fallback for missing or invalid preferences.
+        if (ReferenceEquals(current, next) ||
+            current is not null && next is not null && current.SequenceEqual(next)) return true;
+        return PlayerSourceSettings.NormalizeLyricProviders(current)
+            .SequenceEqual(PlayerSourceSettings.NormalizeLyricProviders(next));
+    }
 }

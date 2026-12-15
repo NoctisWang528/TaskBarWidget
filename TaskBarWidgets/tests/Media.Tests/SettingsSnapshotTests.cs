@@ -31,6 +31,56 @@ public sealed class SettingsSnapshotTests
     }
 
     [Fact]
+    public void ServiceChangesIgnoreRenderingAndRecognitionButRespectFolderOrder()
+    {
+        var before = new AppSettings { LocalMusicFolders = ["One", "Two"] };
+        var next = before.Clone();
+        next.EnableBrowser = false;
+        next.SourceRecognitionOrder.Reverse();
+        next.FontSize++;
+        next.EnableWordScanning = !before.EnableWordScanning;
+        next.ShowLyricTranslation = !before.ShowLyricTranslation;
+        next.LocalMusicFolders = ["ONE", "two"];
+        var same = AppSettingsChangeSet.Create(before, next);
+        Assert.False(same.LocalMediaLibraryChanged);
+        Assert.False(same.LyricSyncServiceChanged);
+
+        next.LocalMusicFolders.Reverse();
+        var reordered = AppSettingsChangeSet.Create(before, next);
+        Assert.True(reordered.LocalMediaLibraryChanged);
+        Assert.True(reordered.LyricSyncServiceChanged);
+        next.LocalMusicFolders.Reverse();
+        next.EnableLocalLyrics = !before.EnableLocalLyrics;
+        var toggled = AppSettingsChangeSet.Create(before, next);
+        Assert.True(toggled.LocalMediaLibraryChanged);
+        Assert.True(toggled.LyricSyncServiceChanged);
+    }
+
+    [Fact]
+    public void OnlyEffectivePlayerPreferencesRebuildTheLyricService()
+    {
+        var before = new AppSettings();
+        var next = before.Clone();
+        var player = next.PlayerSources["QQMusic"];
+        player.LyricProviders = [];
+        Assert.False(AppSettingsChangeSet.Create(before, next).LyricSyncServiceChanged);
+        player.LyricProviders = PlayerSourceSettings.CreateDefaultLyricProviders();
+        player.LyricProviders.Reverse();
+        Assert.True(AppSettingsChangeSet.Create(before, next).LyricSyncServiceChanged);
+        player.LyricProviders.Reverse();
+        player.LyricOffsetMilliseconds = 100;
+        var offset = AppSettingsChangeSet.Create(before, next);
+        Assert.False(offset.LocalMediaLibraryChanged);
+        Assert.True(offset.LyricSyncServiceChanged);
+        player.LyricOffsetMilliseconds = 0;
+        player.LyricProviders[0] = player.LyricProviders[0] with { Enabled = false };
+        Assert.True(AppSettingsChangeSet.Create(before, next).LyricSyncServiceChanged);
+        next = before.Clone();
+        Assert.True(next.AddCustomPlayerSource("my.player", "Other"));
+        Assert.True(AppSettingsChangeSet.Create(before, next).LyricSyncServiceChanged);
+    }
+
+    [Fact]
     public void CloningOwnsAllMutableSettingsAndPlayerPreferences()
     {
         var source = new AppSettings();
