@@ -1,4 +1,5 @@
 #include "CardPch.h"
+#include "TrafficCalendarFixture.h"
 #include "CardDraw.h"
 #include <filesystem>
 #include <stdexcept>
@@ -205,27 +206,26 @@ void WriteTrafficPreviews(Cards::Graphics& graphics, const wchar_t* directory)
 {
     using Microsoft::WRL::ComPtr;
     Cards::Snapshot snapshot;
+    snapshot.traffic = Cards::Tests::TrafficCalendar();
     auto& traffic = snapshot.traffic;
-    traffic.available = true;
     traffic.today = L"2026-10-24";
     traffic.scopeLabel = L"已记录的监测网卡（上传 + 下载）";
     traffic.peakKiB = 202.1 * 1024 * 1024;
-    for (int i = 0; i < 84; ++i)
+    for (size_t i = 0; i < traffic.days.size(); ++i)
     {
-        const std::chrono::year_month_day date{std::chrono::sys_days{
-            std::chrono::year{2026}/8/3} + std::chrono::days{i}};
-        wchar_t text[16]{};
-        swprintf_s(text, L"%04d-%02u-%02u", int(date.year()), unsigned(date.month()), unsigned(date.day()));
-        Cards::TrafficDay day;
-        day.date = text; day.week = i / 7; day.weekday = i % 7;
-        day.known = true; day.level = (i % 13 == 7) ? 4 : 3;
+        auto& day = traffic.days[i];
+        day.level = (i % 13 == 7) ? 4 : 3;
         if (i < 6 || i == 32 || i == 48 || i == 54 || i == 55 || i == 56 || i == 57 || i == 73)
             day.level = 0;
         if (i == 40) day.level = 5;
-        day.isToday = i == 82; day.isFuture = i == 83;
+        day.isToday = day.date == traffic.today;
+        day.isFuture = day.date > traffic.today;
+        if (day.isToday) day.level = 2;
+        if (day.isFuture) day.level = -1;
         day.known = !day.isFuture && day.level > 0;
-        day.totalKiB = day.isToday ? 30.56 * 1024 * 1024 : traffic.peakKiB * day.level / 5;
-        traffic.days.push_back(day);
+        if (!day.known) day.totalKiB = 0;
+        else if (day.isToday) day.totalKiB = 30.56 * 1024 * 1024;
+        else day.totalKiB = traffic.peakKiB * (day.level == 5 ? 1.0 : (day.level - 2) * .25);
     }
     const auto folder = std::filesystem::path(directory);
     std::filesystem::create_directories(folder);
@@ -359,7 +359,7 @@ void WriteTrafficPreviews(Cards::Graphics& graphics, const wchar_t* directory)
         else
         {
             Cards::Paint::Interaction interaction;
-            if (variant == 1) interaction.hover[340] = 1.0f;
+            if (variant == 1) interaction.hover[traffic.CellId(traffic.days.at(40))] = 1.0f;
             Cards::Paint::Traffic(context, painted, environment, regions, 384, heightDip, interaction);
         }
         Cards::Draw::StrokeRound(context, rect, Cards::Layout::CornerRadius,

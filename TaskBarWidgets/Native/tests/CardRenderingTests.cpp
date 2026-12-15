@@ -1,4 +1,5 @@
 #include "CardPch.h"
+#include "TrafficCalendarFixture.h"
 #include "CardDraw.h"
 
 #include <climits>
@@ -351,24 +352,8 @@ namespace
         endpoint.id = L"fixture-input";
         endpoint.name = L"固定输入设备";
         snapshot.audio.inputs.push_back(endpoint);
-        snapshot.traffic.available = true;
+        snapshot.traffic = Tests::TrafficCalendar();
         snapshot.traffic.scopeLabel = L"上传 + 下载";
-
-        for (int i = 0; i < 84; ++i)
-        {
-            TrafficDay day;
-            day.week = i / 7;
-            day.weekday = i % 7;
-            const std::chrono::year_month_day date{std::chrono::sys_days{
-                std::chrono::year{2026}/8/3} + std::chrono::days{i}};
-            wchar_t text[16]{};
-            swprintf_s(text, L"%04d-%02u-%02u", int(date.year()), unsigned(date.month()), unsigned(date.day()));
-            day.date = text;
-            day.known = true;
-            day.level = 3;
-            snapshot.traffic.days.push_back(day);
-        }
-        snapshot.traffic.today = snapshot.traffic.days.back().date;
         snapshot.aiUsage.providerId = L"codex";
         snapshot.aiUsage.providerName = L"ChatGPT";
         snapshot.aiUsage.enabledServices[L"openai"] = true;
@@ -533,26 +518,15 @@ namespace
         }
 
         auto& traffic = snapshot.traffic;
-        traffic.weeks = Layout::TrafficWeeks;
         traffic.maxWeeksBack = 90;
-        traffic.days.resize(7 * traffic.weeks);
-        int nextDay = 0;
+        traffic.peakKiB = 0;
         for (auto& day : traffic.days)
         {
-            const auto date = std::chrono::year_month_day{std::chrono::sys_days{
-                std::chrono::year{2026}/7/20} + std::chrono::days{ nextDay }};
-            wchar_t key[16]{};
-            swprintf_s(key, L"%04d-%02u-%02u", int(date.year()), unsigned(date.month()), unsigned(date.day()));
-            day.date = key;
-            day.week = nextDay / 7;
-            day.weekday = nextDay % 7;
-            day.isToday = day.date == traffic.today;
             day.level = (day.week * 5 + day.weekday * 3 + day.week * day.weekday) % 6;
             if (day.isToday) day.level = 4;
             day.known = day.level != 0;
             day.totalKiB = day.level < 2 ? 0 : (day.level - 1) * 826.0 * 1024;
             traffic.peakKiB = std::max(traffic.peakKiB, day.totalKiB);
-            ++nextDay;
         }
         traffic.Select(traffic.days.at(65).date);
 
@@ -1236,6 +1210,10 @@ void TestCardRenderingStability(Cards::Graphics& graphics)
     ++revised.weather.revision; ++revised.traffic.revision; ++revised.audio.revision;
     ++revised.media.revision; ++revised.lyrics.revision; ++revised.update.revision; ++revised.peripheralBattery.revision;
     ++revised.aiUsage.revision;
+    constexpr size_t hoverIndex = 42;
+    const auto& hoverDay = snapshot.traffic.days.at(hoverIndex);
+    Require(hoverDay.known && hoverDay.totalKiB > 0 && hoverDay.level == 3, "expected a populated halo target");
+    const int trafficTarget = snapshot.traffic.CellId(hoverDay);
     const Kind kinds[] = {Kind::Weather, Kind::Device, Kind::Media, Kind::Traffic, Kind::Update, Kind::PeripheralBattery, Kind::AiUsage};
     for (bool dark : {false, true})
     for (float dpi : {1.0f, 1.25f, 1.5f, 2.0f})
@@ -1285,7 +1263,7 @@ void TestCardRenderingStability(Cards::Graphics& graphics)
             }
 
             const std::vector<int> ids = kind == Kind::Device ? std::vector<int>{200, 201, 202} :
-                kind == Kind::Media ? std::vector<int>{100} : kind == Kind::Traffic ? std::vector<int>{340} :
+                kind == Kind::Media ? std::vector<int>{100} : kind == Kind::Traffic ? std::vector<int>{trafficTarget} :
                 kind == Kind::Weather ? std::vector<int>{400} : kind == Kind::PeripheralBattery ? std::vector<int>{600, 601, 603} :
                 kind == Kind::AiUsage ? std::vector<int>{700, 701} : std::vector<int>{500};
             for (int id : ids)
@@ -1342,21 +1320,26 @@ void TestCardRenderingStability(Cards::Graphics& graphics)
     for (const bool dark : {false, true})
     {
         auto low = snapshot;
-        low.traffic.days[40].level = level;
+        auto& day = low.traffic.days.at(hoverIndex);
+        day.level = level;
+        day.known = level != 0;
+        day.totalKiB = 0;
         constexpr float scale = 1.25f;
         const auto label = "low traffic level=" + std::to_string(level);
         const auto zero = Render(graphics, Kind::Traffic, low, dark, scale, {});
         Paint::Interaction interaction;
-        interaction.hover[340] = 0.001f;
+        interaction.hover[trafficTarget] = 0.001f;
         const auto nearZero = Render(graphics, Kind::Traffic, low, dark, scale, {}, interaction);
         for (size_t i = 0; i < zero.pixels.size(); ++i)
             if (std::abs(int(zero.pixels[i]) - int(nearZero.pixels[i])) > 1)
                 Require(false, label + ": first hover frame jumps in brightness");
-        interaction.hover[340] = 0.5f;
+        interaction.hover[trafficTarget] = 0.5f;
         const auto half = Render(graphics, Kind::Traffic, low, dark, scale, {}, interaction);
-        interaction.hover[340] = 1.0f;
+        interaction.hover[trafficTarget] = 1.0f;
         const auto full = Render(graphics, Kind::Traffic, low, dark, scale, {}, interaction);
-        CheckHalo(zero, half, full, *zero.regions.Find(340), scale, label);
+        const auto* target = zero.regions.Find(trafficTarget);
+        Require(target && target->enabled, label + ": day must remain selectable");
+        CheckHalo(zero, half, full, *target, scale, label);
     }
     std::cout << "Card pixel stability and Chinese line metrics passed: 100/125/150/200% DPI, "
         "100/93% fit, light/dark, three atlas origins, cache eviction, control shapes and low-level halos.\n";

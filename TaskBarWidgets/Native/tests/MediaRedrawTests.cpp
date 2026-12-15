@@ -1,4 +1,5 @@
 #include "CardPch.h"
+#include "TrafficCalendarFixture.h"
 #include "CardWindow.h"
 
 #include <stdexcept>
@@ -84,7 +85,7 @@ void TestCardSnapshotOwnership()
     input.media.sources.emplace_back().iconDataUrl.assign(4096, L'Z');
     input.lyrics.current = L"lyrics";
     input.audio.outputs.resize(3);
-    input.traffic.days.resize(84);
+    input.traffic = Tests::TrafficCalendar();
     input.weather.forecast.resize(7);
     input.peripheralBattery.devices.resize(2);
     input.aiUsage.providerName = L"fixture provider";
@@ -100,7 +101,7 @@ void TestCardSnapshotOwnership()
             !actual.media.sources.empty() == (kind == Kind::Media) &&
             !actual.lyrics.current.empty() == (kind == Kind::Media), "only media retains cover, icons and lyrics");
         Require(!actual.audio.outputs.empty() == (kind == Kind::Device) &&
-            !actual.traffic.days.empty() == (kind == Kind::Traffic) &&
+            actual.traffic.days.size() == (kind == Kind::Traffic ? input.traffic.days.size() : 0) &&
             !actual.weather.forecast.empty() == (kind == Kind::Weather) &&
             !actual.peripheralBattery.devices.empty() == (kind == Kind::PeripheralBattery) &&
             (actual.aiUsage.providerName == input.aiUsage.providerName) == (kind == Kind::AiUsage) &&

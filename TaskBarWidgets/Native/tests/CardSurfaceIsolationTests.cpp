@@ -1,4 +1,5 @@
 #include "CardPch.h"
+#include "TrafficCalendarFixture.h"
 #include "CardWindow.h"
 #include "CardDraw.h"
 #include "CardMaterial.h"
@@ -385,18 +386,7 @@ void TestCardSurfaceIsolation(Cards::Graphics& graphics,
     snapshot.media.canPlayPause = true;
     // Static playback/lyrics: only explicit revisions below repaint media. A timer
     // could repair corruption before capture, hiding traffic-to-media contamination.
-    snapshot.traffic.available = true;
-    for (int i = 0; i < 84; ++i)
-    {
-        Cards::TrafficDay day;
-        const std::chrono::year_month_day date{std::chrono::sys_days{std::chrono::year{2026}/8/3} + std::chrono::days{i}};
-        wchar_t text[16]{};
-        swprintf_s(text, L"%04d-%02u-%02u", int(date.year()), unsigned(date.month()), unsigned(date.day()));
-        day.date = text; day.week = i / 7; day.weekday = i % 7;
-        day.known = true; day.level = i % 5; day.totalKiB = 1024 * (i + 1);
-        snapshot.traffic.days.push_back(day);
-    }
-    snapshot.traffic.today = snapshot.traffic.days.back().date;
+    snapshot.traffic = Cards::Tests::TrafficCalendar();
     snapshot.peripheralBattery.revision = 1;
     for (int i = 0; i < 5; ++i)
     {
@@ -441,7 +431,7 @@ void TestCardSurfaceIsolation(Cards::Graphics& graphics,
         mediaPixels = updatedMedia;
         RequireIsolation(ChangedPixels(peripheralPixels, capture.Pixels(peripheral, compositor)) == 0,
             "ISOLATION FAILURE: media mutation changed committed peripheral pixels");
-        const auto* cell = traffic.Regions().Find(300 + round);
+        const auto* cell = traffic.Regions().Find(snapshot.traffic.CellId(snapshot.traffic.days.at(round)));
         RequireIsolation(cell && cell->enabled, "synthetic heatmap cell missing");
         const auto bounds = cell->bounds;
         traffic.OnPointer(WM_MOUSEMOVE, {x + (bounds.left + bounds.right) / 2,

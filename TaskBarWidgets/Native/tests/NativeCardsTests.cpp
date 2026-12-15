@@ -1,4 +1,5 @@
 ﻿#include "CardPch.h"
+#include "TrafficCalendarFixture.h"
 #include "CardRuntime.h"
 #include "../include/Runtime/WinUiDependencyCheck.h"
 #include <filesystem>
@@ -976,9 +977,15 @@ static void CheckHoverTransitions(Cards::CardWindow& card, const Cards::Snapshot
 {
     const auto scale = card.DpiScale();
     const auto bounds = card.Bounds();
-    const auto regions = card.Regions().All();
+    const auto& regions = card.Regions();
+    const auto cell = [&](int index) -> const Cards::Layout::Region& {
+        const auto& traffic = snapshot.traffic;
+        const auto* region = regions.Find(traffic.CellId(traffic.days.at(index)));
+        Require(region && region->enabled, "missing hover target in calendar");
+        return *region;
+    };
     const auto point = [&](int index) {
-        const auto& r = regions[index].bounds;
+        const auto& r = cell(index).bounds;
         return POINT{ bounds.left + static_cast<LONG>((r.left + r.right) * scale / 2),
             bounds.top + static_cast<LONG>((r.top + r.bottom) * scale / 2) };
     };
@@ -999,7 +1006,7 @@ static void CheckHoverTransitions(Cards::CardWindow& card, const Cards::Snapshot
         // Account for real time spent painting: the greatest easing slope is
         // 3/140 per millisecond. Switching targets itself must not add a jump.
         const float tolerance = 0.01f + 3.0f * (GetTickCount64() - started) / 140.0f;
-        for (const auto& region : regions)
+        for (const auto& region : regions.All())
             Require(std::abs(after.Hover(region.id) - before.Hover(region.id)) <= tolerance,
                 "interrupted hover continues from the current opacity for every region");
     };
@@ -1035,7 +1042,7 @@ static void CheckHoverTransitions(Cards::CardWindow& card, const Cards::Snapshot
         instant.reducedMotion = !highContrast;
         card.ApplyEnvironment(instant);
         Require(card.CurrentInteraction().hover.size() == 1 &&
-            card.CurrentInteraction().Hover(regions[1].id) == 1.0f,
+            card.CurrentInteraction().Hover(cell(1).id) == 1.0f,
             "high contrast and reduced motion settle active feedback immediately");
         const auto stopped = card.ContentPaintCount();
         PumpFor(100);
@@ -1376,11 +1383,7 @@ int wmain(int argc, wchar_t** argv)
             snapshot.weather.city = L"Test city";
             snapshot.weather.conditionKind = L"clear";
             snapshot.update.phase = L"ready";
-            for (int i = 0; i < 84; ++i)
-            {
-                Cards::TrafficDay day; day.week = i / 7; day.weekday = i % 7; day.level = 3;
-                day.known = true; day.date = L"2026-10-01"; snapshot.traffic.days.push_back(day);
-            }
+            snapshot.traffic = Cards::Tests::TrafficCalendar();
             Cards::CardEnvironment environment;
             environment.graphics = &graphics; environment.compositor = compositor; environment.device = device;
             environment.reducedMotion = true;
@@ -1539,9 +1542,25 @@ int wmain(int argc, wchar_t** argv)
                     Require(card.HasRenderedContent() && card.Regions().Empty(), "loading grid commits without fabricated records");
                     const auto firstPaints = card.ContentPaintCount();
                     card.SetSnapshot(snapshot);
-                    Require(card.Visible() && card.Regions().All().size() == 84 &&
+                    Require(card.Visible() && card.Regions().All().size() == snapshot.traffic.days.size() + 3 &&
+                        card.Regions().Find(Cards::Layout::TrafficToday) &&
                         card.ContentPaintCount() > firstPaints && card.HasRenderedContent(),
-                        "first history reply paints all 84 days without reopening");
+                        "first history reply paints every day and paging control without reopening");
+                    if (scale == 1.f)
+                    {
+                        auto legacy = snapshot;
+                        auto& old = legacy.traffic;
+                        old.weeks = 12;
+                        old.maxWeeksBack = 0;
+                        old.days.resize(84);
+                        old.today = old.days.back().date;
+                        old.days.back().isToday = true;
+                        card.SetSnapshot(legacy);
+                        Require(card.Regions().All().size() == 84 && card.Regions().Find(383) &&
+                            !card.Regions().Find(Cards::Layout::TrafficToday),
+                            "legacy twelve-week reply still paints slot IDs and no paging controls");
+                        card.SetSnapshot(snapshot);
+                    }
                     const auto paints = card.ContentPaintCount();
                     for (int refresh = 0; refresh < 20; ++refresh)
                     {
@@ -1553,10 +1572,12 @@ int wmain(int argc, wchar_t** argv)
                     animated.reducedMotion = false;
                     card.ApplyEnvironment(animated);
                     if (scale == 1.25f) CheckHoverTransitions(card, snapshot);
-                    const auto firstCell = card.Regions().All().front();
+                    const auto* first = card.Regions().Find(snapshot.traffic.CellId(snapshot.traffic.days.front()));
+                    Require(first && first->enabled, "first date is available for hover");
+                    const auto cellBounds = first->bounds;
                     const auto bounds = card.Bounds();
-                    const POINT hover{bounds.left + static_cast<LONG>((firstCell.bounds.left + firstCell.bounds.right) * scale / 2),
-                        bounds.top + static_cast<LONG>((firstCell.bounds.top + firstCell.bounds.bottom) * scale / 2)};
+                    const POINT hover{bounds.left + static_cast<LONG>((cellBounds.left + cellBounds.right) * scale / 2),
+                        bounds.top + static_cast<LONG>((cellBounds.top + cellBounds.bottom) * scale / 2)};
                     card.OnPointer(WM_MOUSEMOVE, hover, false);
                     const auto hoverPaints = card.ContentPaintCount();
                     PumpFor(200);

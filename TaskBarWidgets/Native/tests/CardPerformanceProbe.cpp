@@ -1,4 +1,5 @@
 #include "CardPch.h"
+#include "TrafficCalendarFixture.h"
 #include "CardRuntime.h"
 #include "CardWindow.h"
 #include "CardHost.h"
@@ -125,6 +126,7 @@ void MeasureCardPerformance(const wchar_t* outputPath)
     uint64_t totalPaints{};
     bool glassMeasurement = false;
     double cardPreparationMs{};
+    size_t trafficDays{};
     {
         Cards::Runtime runtime;
         winrt::check_hresult(runtime.Initialize());
@@ -168,22 +170,8 @@ void MeasureCardPerformance(const wchar_t* outputPath)
         snapshot.weather.city = L"Fixture city";
         snapshot.weather.temperature = L"23";
         snapshot.weather.conditionKind = L"clear";
-        snapshot.traffic.available = true;
+        snapshot.traffic = Cards::Tests::TrafficCalendar();
         snapshot.traffic.revision = 1;
-        for (int i = 0; i < 84; ++i)
-        {
-            const std::chrono::year_month_day date{std::chrono::sys_days{
-                std::chrono::year{2026}/8/3} + std::chrono::days{i}};
-            wchar_t text[16]{};
-            swprintf_s(text, L"%04d-%02u-%02u", static_cast<int>(date.year()),
-                static_cast<unsigned>(date.month()), static_cast<unsigned>(date.day()));
-            Cards::TrafficDay day;
-            day.week = i / 7; day.weekday = i % 7; day.date = text;
-            day.known = true; day.level = i % 5; day.totalKiB = (i % 5) * 1024;
-            snapshot.traffic.days.push_back(day);
-        }
-        snapshot.traffic.today = snapshot.traffic.days.back().date;
-        snapshot.traffic.days.back().isToday = true;
         CardList cards;
         // Keep every HWND above and left of the entire virtual desktop.
         const LONG x = GetSystemMetrics(SM_XVIRTUALSCREEN) - 4096;
@@ -202,6 +190,16 @@ void MeasureCardPerformance(const wchar_t* outputPath)
             cards.push_back(std::move(card));
         }
         cardPreparationMs = Milliseconds(preparationStarted);
+        for (const auto& card : cards)
+        {
+            if (card->CardKind() != Cards::Kind::Traffic) continue;
+            const auto& regions = card->Regions().All();
+            trafficDays = std::count_if(regions.begin(), regions.end(),
+                [](const auto& region) { return region.type == Cards::Layout::RegionType::Cell; });
+            Require(card->Regions().Find(Cards::Layout::TrafficPrevious) != nullptr,
+                "Card measurement requires the current scrollable traffic calendar");
+        }
+        Require(trafficDays == Cards::Layout::TrafficWeeks * 7, "Expected a full calendar in the card measurement");
         bool first = true;
         const auto stage = [&](const char* name, auto action) {
             const auto before = ReadSample();
@@ -258,6 +256,7 @@ void MeasureCardPerformance(const wchar_t* outputPath)
         << "\"dwellMs\":2000,\"toggleCount\":20,\"toggleIntervalMs\":80,"
         << "\"scale\":1,\"dark\":true,\"reducedMotion\":false,\"highContrast\":false,"
         << "\"material\":\"" << (glassMeasurement ? "LiquidGlass" : "Mica") << "\","
+        << "\"trafficDays\":" << trafficDays << ','
         << "\"cardPreparationMs\":" << cardPreparationMs << ','
         << "\"elapsedMs\":" << elapsed << ",\"baseline\":";
     WriteSample(output, baseline);
