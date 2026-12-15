@@ -22,9 +22,7 @@ internal static class Program
             if (host.HasExited || host.SessionId != Process.GetCurrentProcess().SessionId) return 2;
             var applicationRoot = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.FullName;
             DataStartup.Prepare(dataRoot ?? AppDataPaths.ResolveForApplicationRoot(applicationRoot), applicationRoot);
-            var app = new App(host, pipeName, dataRoot);
-            var exitCode = app.Run();
-            return exitCode;
+            return new App(host, pipeName, applicationRoot).Run();
         }
         catch (ArgumentException) { return 2; }
         catch (Exception error)

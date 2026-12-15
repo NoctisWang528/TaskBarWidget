@@ -755,9 +755,12 @@ internal sealed class MediaCoordinator : IDisposable
         }
     }
 
-    internal bool TryApplyResolvedLyrics(TrackInfo track, ResolvedLyrics resolved)
+    internal async Task<bool> TryApplyResolvedLyricsAsync(TrackInfo track, ResolvedLyrics resolved, CancellationToken token)
     {
-        var applied = !MediaSourcePolicy.IsNonLyrics(_playback) &&
+        if (_disposed || MediaSourcePolicy.IsNonLyrics(_playback)) return false;
+        await Offsets.PrepareAsync(token);
+        token.ThrowIfCancellationRequested();
+        var applied = !_disposed && !MediaSourcePolicy.IsNonLyrics(_playback) &&
             Lyrics.TryApplyResolvedLyrics(track, resolved);
         if (applied) InvalidateAfterCommand();
         return applied;

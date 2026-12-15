@@ -11,19 +11,12 @@ public class SongSearchMapDbContext : DbContext
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
-        var dbDirectory = AppDataPaths.LyricsDirectory;
-
-        try
+        var directory = AppDataPaths.LyricsDirectory;
+        Directory.CreateDirectory(directory);
+        optionsBuilder.UseSqlite(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
         {
-            Directory.CreateDirectory(dbDirectory);
-        }
-        catch
-        {
-            // Ignore folder creation errors, EF will throw during use if directory is inaccessible.
-        }
-
-        var dbPath = Path.Combine(dbDirectory, "song_maps.db");
-        optionsBuilder.UseSqlite($"Data Source={dbPath}");
+            DataSource = Path.Combine(directory, "song_maps.db")
+        }.ConnectionString);
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -36,12 +29,22 @@ public class SongSearchMapDbContext : DbContext
             .IsUnique();
     }
 
+    private static readonly SemaphoreSlim SchemaGate = new(1, 1);
+
+    internal void EnsureSchema(CancellationToken cancellationToken = default)
+    {
+        // Diagnostics and playback can open an empty database concurrently.
+        SchemaGate.Wait(cancellationToken);
+        try { Database.EnsureCreated(); }
+        finally { SchemaGate.Release(); }
+    }
+
     public static void InitializeDatabase()
     {
         try
         {
             using var context = new SongSearchMapDbContext();
-            context.Database.EnsureCreated();
+            context.EnsureSchema();
         }
         catch
         {

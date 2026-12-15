@@ -42,7 +42,8 @@ internal sealed class AppCompositionRoot : IDisposable
             coordinator,
             sourceApp => TimeSpan.FromMilliseconds(settings.GetPlayerLyricOffsetMilliseconds(sourceApp)),
             (track, lyricSource) => TimeSpan.FromMilliseconds(
-                trackLyricOffsetStore.GetOffsetMilliseconds(track, lyricSource)));
+                trackLyricOffsetStore.GetOffsetMilliseconds(track, lyricSource)),
+            prepareTrackOffsets: trackLyricOffsetStore.PrepareAsync);
     }
 
     public LyricDiagnosticRunner CreateLyricDiagnosticRunner(AppSettings settings)

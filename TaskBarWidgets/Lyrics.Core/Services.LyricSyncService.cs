@@ -15,6 +15,7 @@ public sealed class LyricSyncService : IDisposable
     private readonly ILyricResolutionCoordinator _coordinator;
     private readonly Func<string?, TimeSpan> _getPlayerLeadTime;
     private readonly Func<TrackInfo?, string?, TimeSpan> _getTrackLeadTime;
+    private readonly Func<CancellationToken, Task>? _prepareTrackOffsets;
     private readonly TimeSpan _metadataStabilizationDelay;
     private readonly TimeProvider _timeProvider;
     private TrackInfo? _currentTrack;
@@ -44,13 +45,15 @@ public sealed class LyricSyncService : IDisposable
         Func<string?, TimeSpan>? getPlayerLeadTime = null,
         Func<TrackInfo?, string?, TimeSpan>? getTrackLeadTime = null,
         TimeSpan? metadataStabilizationDelay = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        Func<CancellationToken, Task>? prepareTrackOffsets = null)
     {
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
         _getPlayerLeadTime = getPlayerLeadTime ?? (_ => TimeSpan.Zero);
         _getTrackLeadTime = getTrackLeadTime ?? ((_, _) => TimeSpan.Zero);
         _metadataStabilizationDelay = metadataStabilizationDelay ?? DefaultMetadataStabilizationDelay;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _prepareTrackOffsets = prepareTrackOffsets;
         if (_metadataStabilizationDelay < TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(
@@ -286,6 +289,13 @@ public sealed class LyricSyncService : IDisposable
                 : ResolvedLyricsCompatibilityProjector.ToLyricDocument(
                     resolved,
                     includeInformationLines: false);
+            // First-frame offset lookup must be a memory read. Only prepare
+            // after finding displayable lyrics, including a resolved-cache hit.
+            if (document is { Lines.Count: > 0 } && _prepareTrackOffsets is not null)
+            {
+                await _prepareTrackOffsets(cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
+            }
             if (resolved is not null &&
                 document is { Lines.Count: > 0 } &&
                 ReferenceEquals(_searchCts, cts) &&

@@ -15,20 +15,36 @@ public sealed class TrackLyricOffsetStore : IDisposable
 
     private readonly object _syncRoot = new();
     private readonly object _lifetimeGate = new();
-    private readonly Func<UserDataDbContext> _createContext;
-    private readonly Dictionary<TrackLyricOffsetKey, TrackLyricOffsetSnapshot> _offsets = new();
+    private readonly Func<UserDataDbContext>? _contextFactory;
+    private volatile Dictionary<TrackLyricOffsetRecordKey, CachedOffset>? _offsets;
+    private bool _schemaReady;
+    private volatile bool _loadFailed;
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private int _activeWrites;
-    private bool _disposed;
+    private volatile bool _disposed;
 
-    public TrackLyricOffsetStore() : this(() => new UserDataDbContext())
+    public TrackLyricOffsetStore()
     {
     }
 
     internal TrackLyricOffsetStore(Func<UserDataDbContext> createContext)
     {
-        _createContext = createContext;
-        Load();
+        _contextFactory = createContext;
+    }
+
+    private UserDataDbContext CreateContext() => _contextFactory?.Invoke() ?? new UserDataDbContext();
+
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromCanceled(cancellationToken);
+        }
+
+        return _offsets is not null
+            ? Task.CompletedTask
+            : Task.Run(() => Prepare(cancellationToken), cancellationToken);
     }
 
     public int GetOffsetMilliseconds(TrackInfo? track, string? lyricSource)
@@ -43,37 +59,47 @@ public sealed class TrackLyricOffsetStore : IDisposable
             return TrackLyricOffsetResolution.None;
         }
 
+        if (_offsets is null && !_loadFailed)
+        {
+            Prepare(CancellationToken.None);
+        }
+
         lock (_syncRoot)
         {
-            if (_offsets.TryGetValue(identity.Key, out var exact))
+            return _offsets is null
+                ? TrackLyricOffsetResolution.None
+                : ResolveBucket(_offsets, identity.Key);
+        }
+    }
+
+    private void Prepare(CancellationToken cancellationToken)
+    {
+        lock (_syncRoot)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_disposed || _offsets is not null)
             {
-                return CreateResolution(exact, TrackLyricOffsetMatchKind.Exact);
+                return;
             }
 
-            if (identity.DurationBucketSeconds > 0)
+            try
             {
-                var nearby = _offsets
-                    .Where(pair => IsSameTrackAndSource(pair.Key, identity.Key) &&
-                        pair.Key.DurationBucketSeconds > 0 &&
-                        Math.Abs(pair.Key.DurationBucketSeconds - identity.DurationBucketSeconds) <= DurationToleranceSeconds)
-                    .OrderBy(pair => Math.Abs(pair.Key.DurationBucketSeconds - identity.DurationBucketSeconds))
-                    .ThenByDescending(pair => pair.Value.UpdatedAtUtc)
-                    .Select(pair => pair.Value)
-                    .FirstOrDefault();
-
-                if (nearby is not null)
-                {
-                    return CreateResolution(nearby, TrackLyricOffsetMatchKind.NearbyDuration);
-                }
-
-                var unknownDurationKey = identity.Key with { DurationBucketSeconds = 0 };
-                if (_offsets.TryGetValue(unknownDurationKey, out var unknownDuration))
-                {
-                    return CreateResolution(unknownDuration, TrackLyricOffsetMatchKind.UnknownDurationFallback);
-                }
+                using var context = CreateContext();
+                EnsureSchema(context, cancellationToken);
+                _offsets = LoadIndex(context, cancellationToken);
+                _loadFailed = false;
             }
-
-            return TrackLyricOffsetResolution.None;
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // Don't retry a failed database open on every playback frame.
+                _loadFailed = true;
+                _schemaReady = false;
+                Log.Error($"加载单曲歌词偏移失败: {ex.Message}");
+            }
         }
     }
 
@@ -85,11 +111,15 @@ public sealed class TrackLyricOffsetStore : IDisposable
         TrackLyricOffsetSort sort,
         CancellationToken cancellationToken = default)
     {
+        // SQLite can complete its async methods synchronously on the caller's thread.
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        cancellationToken.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(_disposed, this);
         pageSize = Math.Clamp(pageSize, 1, 100);
         page = Math.Max(1, page);
 
-        await using var context = _createContext();
+        await using var context = CreateContext();
+        EnsureSchema(context, cancellationToken);
         var allEntries = context.TrackLyricOffsets.AsNoTracking();
         var unfilteredCount = await allEntries.CountAsync(cancellationToken).ConfigureAwait(false);
         var sources = await allEntries
@@ -157,6 +187,10 @@ public sealed class TrackLyricOffsetStore : IDisposable
                 record.UpdatedAtUtc))
             .ToArray();
 
+        // A successful page read is an explicit recovery opportunity. Avoid
+        // reopening the database on each playback frame after a transient fault.
+        if (_loadFailed) Prepare(cancellationToken);
+
         return new TrackLyricOffsetPage(
             entries,
             sources,
@@ -173,22 +207,13 @@ public sealed class TrackLyricOffsetStore : IDisposable
         int offsetMilliseconds,
         CancellationToken cancellationToken = default)
     {
-        if (!TryCreateIdentity(track, lyricSource, out var identity))
+        if (track is null || !TryCreateIdentity(track, lyricSource, out var identity))
         {
             return Task.FromResult(new TrackLyricOffsetSaveResult(false, "当前歌曲或歌词源尚不可用。"));
         }
 
-        var snapshot = new TrackLyricOffsetSnapshot(
-            identity.Key,
-            track.Title.Trim(),
-            track.Artist.Trim(),
-            track.Album?.Trim() ?? string.Empty,
-            track.SourceApp?.Trim() ?? string.Empty,
-            lyricSource.Trim(),
-            track.SongId?.Trim() ?? string.Empty,
-            NormalizeOffset(offsetMilliseconds),
-            DateTimeOffset.UtcNow);
-        return SetSnapshotAsync(snapshot, cancellationToken);
+        return WriteAsync(context => SetOffsetCoreAsync(
+            context, identity.Key, track, lyricSource, offsetMilliseconds, cancellationToken), cancellationToken);
     }
 
     public Task<TrackLyricOffsetSaveResult> SetOffsetAsync(
@@ -196,100 +221,62 @@ public sealed class TrackLyricOffsetStore : IDisposable
         int offsetMilliseconds,
         CancellationToken cancellationToken = default)
     {
-        TrackLyricOffsetSnapshot? existing;
-        lock (_syncRoot)
-        {
-            _offsets.TryGetValue(ToInternalKey(recordKey), out existing);
-        }
-
-        if (existing is null)
+        if (!IsValidKey(recordKey))
         {
             return Task.FromResult(new TrackLyricOffsetSaveResult(false, "没有找到要修改的单曲偏移记录。"));
         }
 
-        return SetSnapshotAsync(
-            existing with
-            {
-                OffsetMilliseconds = NormalizeOffset(offsetMilliseconds),
-                UpdatedAtUtc = DateTimeOffset.UtcNow
-            },
-            cancellationToken,
-            requireExisting: true);
+        return WriteAsync(context => SetOffsetCoreAsync(
+            context, recordKey, null, null, offsetMilliseconds, cancellationToken), cancellationToken);
     }
 
-    public async Task<TrackLyricOffsetSaveResult> DeleteAsync(
+    public Task<TrackLyricOffsetSaveResult> DeleteAsync(
         TrackLyricOffsetRecordKey recordKey,
         CancellationToken cancellationToken = default)
     {
-        var key = ToInternalKey(recordKey);
-        BeginWrite();
-        try
+        if (!IsValidKey(recordKey))
         {
-            await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                var result = await PersistAsync(null, new[] { key }, cancellationToken).ConfigureAwait(false);
-                if (result.IsSaved)
-                {
-                    lock (_syncRoot)
-                    {
-                        _offsets.Remove(key);
-                    }
-                }
+            return Task.FromResult(new TrackLyricOffsetSaveResult(false, "偏移记录无效。"));
+        }
 
-                return result;
-            }
-            finally
-            {
-                _writeGate.Release();
-            }
-        }
-        finally
+        return WriteAsync(async context =>
         {
-            EndWrite();
-        }
+            var existing = await FindEntityAsync(context, recordKey, cancellationToken).ConfigureAwait(false);
+            if (existing is not null)
+            {
+                context.TrackLyricOffsets.Remove(existing);
+                await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            lock (_syncRoot)
+            {
+                _offsets?.Remove(recordKey);
+            }
+
+            return new TrackLyricOffsetSaveResult(true, null);
+        }, cancellationToken);
     }
 
-    public async Task<TrackLyricOffsetSaveResult> ClearAsync(CancellationToken cancellationToken = default)
+    public Task<TrackLyricOffsetSaveResult> ClearAsync(CancellationToken cancellationToken = default)
     {
-        BeginWrite();
-        try
+        return WriteAsync(async context =>
         {
-            await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
+            await context.TrackLyricOffsets.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+            lock (_syncRoot)
             {
-                try
-                {
-                    await using var context = _createContext();
-                    await context.Database.EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
-                    await context.TrackLyricOffsets.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
-                    lock (_syncRoot)
-                    {
-                        _offsets.Clear();
-                    }
+                _offsets = new();
+                _loadFailed = false;
+            }
 
-                    return new TrackLyricOffsetSaveResult(true, null);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    Log.Error($"清除单曲歌词偏移失败: {ex.Message}");
-                    return new TrackLyricOffsetSaveResult(false, ex.Message);
-                }
-            }
-            finally
-            {
-                _writeGate.Release();
-            }
-        }
-        finally
-        {
-            EndWrite();
-        }
+            return new TrackLyricOffsetSaveResult(true, null);
+        }, cancellationToken, "清除单曲歌词偏移失败");
     }
+
+    private static bool IsValidKey(TrackLyricOffsetRecordKey key) =>
+        !string.IsNullOrWhiteSpace(key.NormalizedTitle) &&
+        key.NormalizedArtist is not null &&
+        !string.IsNullOrWhiteSpace(key.NormalizedLyricSource) &&
+        key.DurationBucketSeconds >= 0;
 
     public static bool TryCreateIdentity(
         TrackInfo track,
@@ -386,58 +373,32 @@ public sealed class TrackLyricOffsetStore : IDisposable
         }
     }
 
-    private async Task<TrackLyricOffsetSaveResult> SetSnapshotAsync(
-        TrackLyricOffsetSnapshot snapshot,
+    private async Task<TrackLyricOffsetSaveResult> WriteAsync(
+        Func<UserDataDbContext, Task<TrackLyricOffsetSaveResult>> write,
         CancellationToken cancellationToken,
-        bool requireExisting = false)
+        string operation = "保存单曲歌词偏移失败")
     {
         BeginWrite();
-        TrackLyricOffsetSnapshot? snapshotToSave = snapshot.OffsetMilliseconds == 0 ? null : snapshot;
         try
         {
-            await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            // Queue writes in call order before moving even an uncontended write off the Dispatcher.
+            await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             try
             {
-                List<TrackLyricOffsetKey> keysToDelete;
-                lock (_syncRoot)
-                {
-                    if (requireExisting)
-                    {
-                        if (!_offsets.TryGetValue(snapshot.Key, out var latest))
-                        {
-                            return new TrackLyricOffsetSaveResult(false, "没有找到要修改的单曲偏移记录。");
-                        }
-
-                        snapshot = latest with
-                        {
-                            OffsetMilliseconds = snapshot.OffsetMilliseconds,
-                            UpdatedAtUtc = snapshot.UpdatedAtUtc
-                        };
-                        snapshotToSave = snapshot.OffsetMilliseconds == 0 ? null : snapshot;
-                    }
-
-                    keysToDelete = ResolveKeysToReplace(snapshot.Key);
-                }
-
-                var result = await PersistAsync(snapshotToSave, keysToDelete, cancellationToken)
-                    .ConfigureAwait(false);
-                if (result.IsSaved)
-                {
-                    lock (_syncRoot)
-                    {
-                        foreach (var key in keysToDelete)
-                        {
-                            _offsets.Remove(key);
-                        }
-
-                        if (snapshotToSave is not null)
-                        {
-                            _offsets[snapshotToSave.Key] = snapshotToSave;
-                        }
-                    }
-                }
-
-                return result;
+                cancellationToken.ThrowIfCancellationRequested();
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                await using var context = CreateContext();
+                EnsureSchema(context, cancellationToken);
+                return await write(context).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"{operation}: {ex.Message}");
+                return new TrackLyricOffsetSaveResult(false, ex.Message);
             }
             finally
             {
@@ -450,139 +411,207 @@ public sealed class TrackLyricOffsetStore : IDisposable
         }
     }
 
-    private async Task<TrackLyricOffsetSaveResult> PersistAsync(
-        TrackLyricOffsetSnapshot? snapshot,
-        IReadOnlyCollection<TrackLyricOffsetKey> keysToDelete,
+    private async Task<TrackLyricOffsetSaveResult> SetOffsetCoreAsync(
+        UserDataDbContext context,
+        TrackLyricOffsetRecordKey key,
+        TrackInfo? track,
+        string? lyricSource,
+        int offsetMilliseconds,
         CancellationToken cancellationToken)
     {
-        try
+        List<TrackLyricOffsetRecordKey> keysToDelete;
+        lock (_syncRoot)
         {
-            await using var context = _createContext();
-            await context.Database.EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
+            _offsets ??= LoadIndex(context, cancellationToken);
+            _loadFailed = false;
+            keysToDelete = ResolveKeysToReplace(_offsets, key);
+        }
 
-            var persistentDeletes = snapshot is null
-                ? keysToDelete
-                : keysToDelete.Where(key => key != snapshot.Key).ToArray();
-            foreach (var key in persistentDeletes.Distinct())
+        var entity = await FindEntityAsync(context, key, cancellationToken).ConfigureAwait(false);
+        if (entity is null && track is null)
+        {
+            return new TrackLyricOffsetSaveResult(false, "没有找到要修改的单曲偏移记录。");
+        }
+
+        foreach (var otherKey in keysToDelete)
+        {
+            var other = await FindEntityAsync(context, otherKey, cancellationToken).ConfigureAwait(false);
+            if (other is not null)
             {
-                var existing = await FindEntityAsync(context, key, cancellationToken).ConfigureAwait(false);
-                if (existing is not null)
+                context.TrackLyricOffsets.Remove(other);
+            }
+        }
+
+        var offset = new CachedOffset(NormalizeOffset(offsetMilliseconds), DateTimeOffset.UtcNow);
+        if (offset.Milliseconds == 0)
+        {
+            if (entity is not null)
+            {
+                context.TrackLyricOffsets.Remove(entity);
+            }
+        }
+        else
+        {
+            if (entity is null)
+            {
+                entity = new TrackLyricOffset
                 {
-                    context.TrackLyricOffsets.Remove(existing);
-                }
+                    NormalizedTitle = key.NormalizedTitle,
+                    NormalizedArtist = key.NormalizedArtist,
+                    NormalizedLyricSource = key.NormalizedLyricSource,
+                    DurationBucketSeconds = key.DurationBucketSeconds
+                };
+                context.TrackLyricOffsets.Add(entity);
             }
 
-            if (snapshot is not null)
+            // Edits from the settings list keep the latest persisted display metadata.
+            if (track is not null)
             {
-                var existing = await FindEntityAsync(context, snapshot.Key, cancellationToken).ConfigureAwait(false);
-                if (existing is null)
-                {
-                    existing = new TrackLyricOffset();
-                    context.TrackLyricOffsets.Add(existing);
-                }
+                entity.DisplayTitle = track.Title.Trim();
+                entity.DisplayArtist = track.Artist.Trim();
+                entity.Album = track.Album?.Trim() ?? string.Empty;
+                entity.SourceApp = track.SourceApp?.Trim() ?? string.Empty;
+                entity.LyricSource = lyricSource!.Trim();
+                entity.SongId = track.SongId?.Trim() ?? string.Empty;
+            }
+            entity.OffsetMilliseconds = offset.Milliseconds;
+            entity.UpdatedAtUtc = offset.UpdatedAtUtc;
+        }
 
-                ApplySnapshot(existing, snapshot);
+        await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        lock (_syncRoot)
+        {
+            foreach (var otherKey in keysToDelete)
+            {
+                _offsets.Remove(otherKey);
             }
 
-            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            return new TrackLyricOffsetSaveResult(true, null);
+            if (offset.Milliseconds == 0)
+            {
+                _offsets.Remove(key);
+            }
+            else
+            {
+                _offsets[key] = offset;
+            }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            Log.Error($"保存单曲歌词偏移失败: {ex.Message}");
-            return new TrackLyricOffsetSaveResult(false, ex.Message);
-        }
+
+        return new TrackLyricOffsetSaveResult(true, null);
     }
 
-    private void Load()
+    private void EnsureSchema(UserDataDbContext context, CancellationToken cancellationToken)
     {
-        try
+        lock (_syncRoot)
         {
-            using var context = _createContext();
+            cancellationToken.ThrowIfCancellationRequested();
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_schemaReady)
+            {
+                return;
+            }
+
             context.Database.EnsureCreated();
             context.Database.ExecuteSqlRaw(
                 "CREATE INDEX IF NOT EXISTS IX_TrackLyricOffsets_UpdatedAtUtc ON TrackLyricOffsets (UpdatedAtUtc)");
             context.Database.ExecuteSqlRaw(
                 "CREATE INDEX IF NOT EXISTS IX_TrackLyricOffsets_LyricSource_UpdatedAtUtc ON TrackLyricOffsets (LyricSource, UpdatedAtUtc)");
-            var records = context.TrackLyricOffsets.AsNoTracking().ToList();
-            lock (_syncRoot)
-            {
-                _offsets.Clear();
-                foreach (var record in records)
-                {
-                    var key = new TrackLyricOffsetKey(
-                        record.NormalizedTitle,
-                        record.NormalizedArtist,
-                        record.NormalizedLyricSource,
-                        record.DurationBucketSeconds);
-                    _offsets[key] = new TrackLyricOffsetSnapshot(
-                        key,
-                        record.DisplayTitle,
-                        record.DisplayArtist,
-                        record.Album,
-                        record.SourceApp,
-                        record.LyricSource,
-                        record.SongId,
-                        NormalizeOffset(record.OffsetMilliseconds),
-                        record.UpdatedAtUtc);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Error($"加载单曲歌词偏移失败: {ex.Message}");
+            _schemaReady = true;
         }
     }
 
-    private List<TrackLyricOffsetKey> ResolveKeysToReplace(TrackLyricOffsetKey targetKey)
+    // Build and publish under _syncRoot, the same lock used to publish successful writes.
+    private static Dictionary<TrackLyricOffsetRecordKey, CachedOffset> LoadIndex(
+        UserDataDbContext context, CancellationToken cancellationToken)
     {
-        var keys = new List<TrackLyricOffsetKey>();
-        if (_offsets.ContainsKey(targetKey))
+        cancellationToken.ThrowIfCancellationRequested();
+        var records = context.TrackLyricOffsets.AsNoTracking().Select(row => new TrackLyricOffset
         {
-            keys.Add(targetKey);
+            NormalizedTitle = row.NormalizedTitle,
+            NormalizedArtist = row.NormalizedArtist,
+            NormalizedLyricSource = row.NormalizedLyricSource,
+            DurationBucketSeconds = row.DurationBucketSeconds,
+            OffsetMilliseconds = row.OffsetMilliseconds,
+            UpdatedAtUtcStorage = row.UpdatedAtUtcStorage
+        });
+
+        var index = new Dictionary<TrackLyricOffsetRecordKey, CachedOffset>();
+        foreach (var row in records)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var key = new TrackLyricOffsetRecordKey(row.NormalizedTitle, row.NormalizedArtist,
+                row.NormalizedLyricSource, row.DurationBucketSeconds);
+            index[key] = new CachedOffset(NormalizeOffset(row.OffsetMilliseconds), row.UpdatedAtUtc);
         }
 
-        if (targetKey.DurationBucketSeconds <= 0)
+        cancellationToken.ThrowIfCancellationRequested();
+        return index;
+    }
+
+    private static TrackLyricOffsetResolution ResolveBucket(
+        Dictionary<TrackLyricOffsetRecordKey, CachedOffset> offsets, TrackLyricOffsetRecordKey key)
+    {
+        var seconds = key.DurationBucketSeconds;
+        if (offsets.TryGetValue(key, out var exact))
         {
-            return keys;
+            return new(exact.Milliseconds, TrackLyricOffsetMatchKind.Exact, seconds, exact.UpdatedAtUtc);
         }
 
-        var nearby = _offsets
-            .Where(pair => IsSameTrackAndSource(pair.Key, targetKey) &&
-                pair.Key.DurationBucketSeconds > 0 &&
-                Math.Abs(pair.Key.DurationBucketSeconds - targetKey.DurationBucketSeconds) <= DurationToleranceSeconds)
-            .OrderBy(pair => Math.Abs(pair.Key.DurationBucketSeconds - targetKey.DurationBucketSeconds))
-            .ThenByDescending(pair => pair.Value.UpdatedAtUtc)
-            .Select(pair => pair.Key)
-            .FirstOrDefault();
-        if (nearby != default && !keys.Contains(nearby))
+        if (seconds <= 0)
         {
-            keys.Add(nearby);
+            return TrackLyricOffsetResolution.None;
         }
 
-        var unknownDurationKey = targetKey with { DurationBucketSeconds = 0 };
-        if (_offsets.ContainsKey(unknownDurationKey) && !keys.Contains(unknownDurationKey))
+        // Legacy records may use odd seconds. Only compare timestamps within the same distance.
+        for (var distance = 1; distance <= DurationToleranceSeconds; distance++)
         {
-            keys.Add(unknownDurationKey);
+            var lower = key with { DurationBucketSeconds = seconds - distance };
+            var upper = key with { DurationBucketSeconds = seconds + distance };
+            var hasUpper = offsets.TryGetValue(upper, out var after);
+            if (lower.DurationBucketSeconds > 0 && offsets.TryGetValue(lower, out var before) &&
+                (!hasUpper || before.UpdatedAtUtc >= after.UpdatedAtUtc))
+            {
+                return new(before.Milliseconds, TrackLyricOffsetMatchKind.NearbyDuration,
+                    lower.DurationBucketSeconds, before.UpdatedAtUtc);
+            }
+
+            if (hasUpper)
+            {
+                return new(after.Milliseconds, TrackLyricOffsetMatchKind.NearbyDuration,
+                    upper.DurationBucketSeconds, after.UpdatedAtUtc);
+            }
+        }
+
+        return offsets.TryGetValue(key with { DurationBucketSeconds = 0 }, out var unknown)
+            ? new(unknown.Milliseconds, TrackLyricOffsetMatchKind.UnknownDurationFallback, 0, unknown.UpdatedAtUtc)
+            : TrackLyricOffsetResolution.None;
+    }
+
+    private static List<TrackLyricOffsetRecordKey> ResolveKeysToReplace(
+        Dictionary<TrackLyricOffsetRecordKey, CachedOffset> offsets, TrackLyricOffsetRecordKey key)
+    {
+        // The exact row is updated or removed separately. Never remove a second nearby row.
+        var keys = new List<TrackLyricOffsetRecordKey>(2);
+        if (key.DurationBucketSeconds > 0)
+        {
+            var match = ResolveBucket(offsets, key);
+            if (match.MatchKind == TrackLyricOffsetMatchKind.NearbyDuration)
+            {
+                keys.Add(key with { DurationBucketSeconds = match.MatchedDurationBucketSeconds });
+            }
+
+            var unknown = key with { DurationBucketSeconds = 0 };
+            if (offsets.ContainsKey(unknown))
+            {
+                keys.Add(unknown);
+            }
         }
 
         return keys;
     }
 
-    private static bool IsSameTrackAndSource(TrackLyricOffsetKey left, TrackLyricOffsetKey right)
-    {
-        return left.NormalizedTitle == right.NormalizedTitle &&
-            left.NormalizedArtist == right.NormalizedArtist &&
-            left.NormalizedLyricSource == right.NormalizedLyricSource;
-    }
-
     private static async Task<TrackLyricOffset?> FindEntityAsync(
         UserDataDbContext context,
-        TrackLyricOffsetKey key,
+        TrackLyricOffsetRecordKey key,
         CancellationToken cancellationToken)
     {
         return await context.TrackLyricOffsets.FirstOrDefaultAsync(
@@ -592,33 +621,6 @@ public sealed class TrackLyricOffsetStore : IDisposable
                 offset.NormalizedLyricSource == key.NormalizedLyricSource &&
                 offset.DurationBucketSeconds == key.DurationBucketSeconds,
             cancellationToken).ConfigureAwait(false);
-    }
-
-    private static void ApplySnapshot(TrackLyricOffset target, TrackLyricOffsetSnapshot snapshot)
-    {
-        target.NormalizedTitle = snapshot.Key.NormalizedTitle;
-        target.NormalizedArtist = snapshot.Key.NormalizedArtist;
-        target.NormalizedLyricSource = snapshot.Key.NormalizedLyricSource;
-        target.DurationBucketSeconds = snapshot.Key.DurationBucketSeconds;
-        target.DisplayTitle = snapshot.DisplayTitle;
-        target.DisplayArtist = snapshot.DisplayArtist;
-        target.Album = snapshot.Album;
-        target.SourceApp = snapshot.SourceApp;
-        target.LyricSource = snapshot.LyricSource;
-        target.SongId = snapshot.SongId;
-        target.OffsetMilliseconds = snapshot.OffsetMilliseconds;
-        target.UpdatedAtUtc = snapshot.UpdatedAtUtc;
-    }
-
-    private static TrackLyricOffsetResolution CreateResolution(
-        TrackLyricOffsetSnapshot snapshot,
-        TrackLyricOffsetMatchKind matchKind)
-    {
-        return new TrackLyricOffsetResolution(
-            snapshot.OffsetMilliseconds,
-            matchKind,
-            snapshot.Key.DurationBucketSeconds,
-            snapshot.UpdatedAtUtc);
     }
 
     private static int NormalizeOffset(int value)
@@ -633,25 +635,7 @@ public sealed class TrackLyricOffsetStore : IDisposable
             : search.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
-    private static TrackLyricOffsetKey ToInternalKey(TrackLyricOffsetRecordKey key)
-    {
-        return new TrackLyricOffsetKey(
-            key.NormalizedTitle,
-            key.NormalizedArtist,
-            key.NormalizedLyricSource,
-            key.DurationBucketSeconds);
-    }
-
-    private sealed record TrackLyricOffsetSnapshot(
-        TrackLyricOffsetKey Key,
-        string DisplayTitle,
-        string DisplayArtist,
-        string Album,
-        string SourceApp,
-        string LyricSource,
-        string SongId,
-        int OffsetMilliseconds,
-        DateTimeOffset UpdatedAtUtc);
+    private readonly record struct CachedOffset(int Milliseconds, DateTimeOffset UpdatedAtUtc);
 }
 
 public readonly record struct TrackLyricOffsetIdentity(
@@ -660,7 +644,7 @@ public readonly record struct TrackLyricOffsetIdentity(
     string NormalizedLyricSource,
     int DurationBucketSeconds)
 {
-    internal TrackLyricOffsetKey Key => new(
+    internal TrackLyricOffsetRecordKey Key => new(
         NormalizedTitle,
         NormalizedArtist,
         NormalizedLyricSource,
@@ -668,12 +652,6 @@ public readonly record struct TrackLyricOffsetIdentity(
 }
 
 public readonly record struct TrackLyricOffsetRecordKey(
-    string NormalizedTitle,
-    string NormalizedArtist,
-    string NormalizedLyricSource,
-    int DurationBucketSeconds);
-
-internal readonly record struct TrackLyricOffsetKey(
     string NormalizedTitle,
     string NormalizedArtist,
     string NormalizedLyricSource,

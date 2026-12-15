@@ -23,7 +23,10 @@ public sealed class UserDataDbContext : DbContext
         var databasePath = _databasePath ?? Path.Combine(AppDataPaths.LyricsDirectory, "user_data.db");
         var dbDirectory = Path.GetDirectoryName(databasePath)!;
         Directory.CreateDirectory(dbDirectory);
-        optionsBuilder.UseSqlite($"Data Source={databasePath}");
+        optionsBuilder.UseSqlite(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath
+        }.ConnectionString);
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

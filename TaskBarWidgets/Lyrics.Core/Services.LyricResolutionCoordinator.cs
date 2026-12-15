@@ -139,7 +139,8 @@ public sealed class LyricResolutionCoordinator : ILyricResolutionCoordinator
                 return LyricResolutionResult.FromLyrics(cachedLyrics);
             }
 
-            var mapping = _mappingResolver.Resolve(track);
+            var mapping = await _mappingResolver.ResolveAsync(track, token);
+            token.ThrowIfCancellationRequested();
             var mappedTrack = track with
             {
                 Title = mapping.Title,

@@ -5,6 +5,12 @@ namespace TaskbarLyrics.Core.Abstractions;
 public interface ILyricMappingResolver
 {
     LyricMapping Resolve(TrackInfo track);
+
+    ValueTask<LyricMapping> ResolveAsync(TrackInfo track, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(Resolve(track));
+    }
 }
 
 public sealed record LyricMapping(

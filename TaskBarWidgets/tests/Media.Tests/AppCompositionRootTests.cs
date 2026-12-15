@@ -1,5 +1,6 @@
 using System.IO;
 using TaskbarLyrics.App;
+using TaskBarWidgets.Media.Integration;
 using TaskbarLyrics.Core.Models;
 using TaskbarLyrics.Core.Services;
 using TaskbarLyrics.Core.Utilities;
@@ -16,6 +17,19 @@ public sealed class AppCompositionRootTests : IDisposable
     {
         AppDataPaths.ResetForTests();
         AppDataPaths.ConfigureForApplicationRoot(_root.FullName);
+    }
+
+    [Fact]
+    public void IdleCoordinatorNeverCreatesLyricDatabases()
+    {
+        using (var media = new MediaCoordinator())
+        {
+            media.ApplySettings(new AppSettings());
+            Assert.Null(media.CurrentTrackContext);
+            Assert.NotNull(media.Snapshot());
+        }
+        Assert.False(File.Exists(Path.Combine(AppDataPaths.LyricsDirectory, "song_maps.db")));
+        Assert.False(File.Exists(Path.Combine(AppDataPaths.LyricsDirectory, "user_data.db")));
     }
 
     [Fact]

@@ -58,21 +58,24 @@ public sealed class LyricDiagnosticRunner : IDisposable
             throw new InvalidOperationException("A lyric diagnostic runner can only be used once.");
         }
 
-        var mapping = (_mappingResolver ?? new SongSearchMapResolver()).Resolve(track);
+        var mapping = await (_mappingResolver ?? new SongSearchMapResolver()).ResolveAsync(track, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         var trace = new CollectingTraceSink();
-        var coordinator = new LyricResolutionCoordinator(
-            _sources,
-            _decoders,
-            _parsers,
-            NoOpLyricPipelineCache.Instance,
-            mappingResolver: new DiagnosticMappingResolver(mapping),
-            trustPolicy: _trustPolicy,
-            sourceTimeout: _sourceTimeout,
-            traceSink: trace,
-            completeAllSourcesForTrace: true,
-            sourceSelectionResolver: _sourceSelectionResolver);
+        LyricResolutionCoordinator coordinator;
         lock (_stateGate)
         {
+            if (_isDisposed) throw new OperationCanceledException();
+            coordinator = new LyricResolutionCoordinator(
+                _sources,
+                _decoders,
+                _parsers,
+                NoOpLyricPipelineCache.Instance,
+                mappingResolver: new DiagnosticMappingResolver(mapping),
+                trustPolicy: _trustPolicy,
+                sourceTimeout: _sourceTimeout,
+                traceSink: trace,
+                completeAllSourcesForTrace: true,
+                sourceSelectionResolver: _sourceSelectionResolver);
             _coordinator = coordinator;
             _diagnosticTrack = track;
         }

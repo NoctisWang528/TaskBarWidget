@@ -6,7 +6,6 @@ using System.Windows;
 using Microsoft.Win32;
 using TaskBarWidgets.Media.Diagnostics;
 using TaskBarWidgets.Media.Integration;
-using TaskbarLyrics.Core.Database;
 using TaskbarLyrics.Core.Utilities;
 using TaskBarWidgets.Media.Updates;
 using TaskBarWidgets.Media.Peripherals;
@@ -19,7 +18,7 @@ public partial class App : System.Windows.Application
     public App() => throw new InvalidOperationException("The media helper requires its native host launch arguments.");
     private readonly Process _host;
     private readonly string _pipeName;
-    private readonly string? _dataRoot;
+    private readonly string _applicationRoot;
     private SettingsStore? _store;
     private MediaCoordinator? _media;
     private MediaPipeServer? _pipe;
@@ -50,9 +49,9 @@ public partial class App : System.Windows.Application
     private readonly ArtworkDeltaState _artwork = new();
     internal AppSettings Settings { get; private set; } = new();
 
-    internal App(Process host, string pipeName, string? dataRoot = null)
+    internal App(Process host, string pipeName, string applicationRoot)
     {
-        _host = host; _pipeName = pipeName; _dataRoot = dataRoot;
+        _host = host; _pipeName = pipeName; _applicationRoot = applicationRoot;
         _trafficHistory = new CardTrafficHistory(GetTrafficHistoryAsync);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
     }
@@ -62,12 +61,7 @@ public partial class App : System.Windows.Application
         base.OnStartup(args);
         try
         {
-            var applicationRoot = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.FullName;
-            DataStartup.Prepare(_dataRoot ?? AppDataPaths.ResolveForApplicationRoot(applicationRoot), applicationRoot);
-            _storage = new StorageCommandService(applicationRoot, AppDataPaths.RootDirectory);
-            // The startup probe above owns legacy migration; here only refresh
-            // the in-memory status after migration/restore completed.
-            _ = _storage.Status();
+            _storage = new StorageCommandService(_applicationRoot, AppDataPaths.RootDirectory);
             var settingsPath = AppDataPaths.MediaSettingsPath;
             FactoryDefaults.EnsureSeeded(settingsPath);
             _store = new SettingsStore(settingsPath);
@@ -79,7 +73,6 @@ public partial class App : System.Windows.Application
             Settings.AutoCheckUpdates = false;
             ApplyStartupForegroundColor(Settings);
             NativeWindowTheme.SetMode(Settings.ToolWindowTheme);
-            SongSearchMapDbContext.InitializeDatabase();
             _media = new MediaCoordinator();
             _media.ApplySettings(Settings);
             _media.ApplyTuning(Settings.SpectrumTuning ?? SpectrumTuningSettings.CreateDefault());
@@ -121,15 +114,15 @@ public partial class App : System.Windows.Application
             });
             try
             {
-                _updates = new UpdateCoordinator(applicationRoot, currentVersion,
+                _updates = new UpdateCoordinator(_applicationRoot, currentVersion,
                     Settings.ProductAutomaticUpdatesEnabled,
                     snapshot =>
                     {
                         _cards?.PublishSnapshot();
                         _ui?.PublishUpdateState(snapshot);
-                    }, debugEnabled: () => UpdateDebugServer.IsEnabled(applicationRoot));
+                    }, debugEnabled: () => UpdateDebugServer.IsEnabled(_applicationRoot));
                 _updateDebug = new UpdateDebugServer($"TaskBarWidgets.UpdateDebug.{_host.Id}", _updates);
-                _updateInstaller = new UpdateInstallBridge(_updates, _nativeSettings, _ui, _host, applicationRoot, AppDataPaths.RootDirectory);
+                _updateInstaller = new UpdateInstallBridge(_updates, _nativeSettings, _ui, _host, _applicationRoot, AppDataPaths.RootDirectory);
             }
             catch (Exception error)
             {
@@ -146,10 +139,10 @@ public partial class App : System.Windows.Application
             };
             _pipe.Start();
             var peripheralCatalog = new WindowsPeripheralCatalog();
-            _hidPeripherals = new HidPeripheralBatteryProvider(applicationRoot);
+            _hidPeripherals = new HidPeripheralBatteryProvider(_applicationRoot);
             _peripherals = new PeripheralBatteryService(
                 [_hidPeripherals, new WindowsPeripheralBatteryProvider(peripheralCatalog, useControllers: true),
-                    new HeadsetControlProvider(applicationRoot, () => _hidPeripherals?.OwnedPaths ?? []), new AirPodsAdvertisementProvider(peripheralCatalog)],
+                    new HeadsetControlProvider(_applicationRoot, () => _hidPeripherals?.OwnedPaths ?? []), new AirPodsAdvertisementProvider(peripheralCatalog)],
                 Path.Combine(AppDataPaths.RootDirectory, "cache", "peripheral-batteries.json"));
             _peripherals.Changed += QueuePeripheralSnapshot;
             ApplyPeripheralDemand();
@@ -628,7 +621,7 @@ public partial class App : System.Windows.Application
                 _media.Offsets,
                 () => Task.FromResult(_media.CurrentTrackContext),
                 () => _media.Composition.CreateLyricDiagnosticRunner(Settings),
-                (track, resolved, token) => { token.ThrowIfCancellationRequested(); return Task.FromResult(_media.TryApplyResolvedLyrics(track, resolved)); },
+                _media.TryApplyResolvedLyricsAsync,
                 (track, resolved, token) => _media.Composition.RememberResolvedLyricsAsync(track, resolved, token).AsTask(),
                 _media.Composition.ClearLyricCache,
                 SaveSettings,

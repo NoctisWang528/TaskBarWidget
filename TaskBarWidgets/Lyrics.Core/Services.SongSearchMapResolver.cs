@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using TaskbarLyrics.Core.Abstractions;
 using TaskbarLyrics.Core.Database;
 using TaskbarLyrics.Core.Models;
@@ -7,14 +8,30 @@ namespace TaskbarLyrics.Core.Services;
 
 public sealed class SongSearchMapResolver : ILyricMappingResolver
 {
-    public LyricMapping Resolve(TrackInfo track)
+    private volatile bool _schemaReady;
+
+    // Microsoft.Data.Sqlite executes commands synchronously. The cold model
+    // build and first query must not stall the playback dispatcher.
+    public ValueTask<LyricMapping> ResolveAsync(TrackInfo track, CancellationToken cancellationToken) =>
+        new(Task.Run(() => Read(track, cancellationToken), cancellationToken));
+
+    public LyricMapping Resolve(TrackInfo track) => Read(track, CancellationToken.None);
+
+    private LyricMapping Read(TrackInfo track, CancellationToken cancellationToken)
     {
         try
         {
             using var db = new SongSearchMapDbContext();
-            var candidates = db.SongSearchMaps.Where(candidate =>
+            if (!_schemaReady)
+            {
+                db.EnsureSchema(cancellationToken);
+                _schemaReady = true;
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            var candidates = db.SongSearchMaps.AsNoTracking().Where(candidate =>
                 candidate.OriginalTitle == track.Title &&
                 candidate.OriginalArtist == track.Artist).ToArray();
+            cancellationToken.ThrowIfCancellationRequested();
             var map = SelectBestMapping(candidates, track.Album);
             if (map is null)
             {
@@ -29,6 +46,10 @@ public sealed class SongSearchMapResolver : ILyricMappingResolver
                 map.IsMarkedAsPureMusic,
                 string.IsNullOrWhiteSpace(map.MappedAlbum) ? track.Album : map.MappedAlbum);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception exception)
         {
             Log.Error($"查询 SQLite 映射库失败: {exception.Message}");
@@ -41,7 +62,7 @@ public sealed class SongSearchMapResolver : ILyricMappingResolver
         string album)
     {
         ArgumentNullException.ThrowIfNull(candidates);
-        var matches = candidates.ToArray();
+        var matches = candidates as SongSearchMap[] ?? candidates.ToArray();
         var exact = matches.FirstOrDefault(candidate => candidate.OriginalAlbum == album);
         if (exact is not null)
         {
