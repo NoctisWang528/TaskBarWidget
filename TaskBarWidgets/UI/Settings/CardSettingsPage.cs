@@ -483,6 +483,7 @@ public sealed partial class SettingsWindow
 
     private void MoveQuickCardWithinColumn(string id, int column, int direction)
     {
+        CancelReorder();
         var (left, right) = QuickCardLayout();
         var list = column == 0 ? left : right;
         var index = list.IndexOf(id);
@@ -523,7 +524,7 @@ public sealed partial class SettingsWindow
 
     private void MoveQuickCardDrag(string id, Windows.Foundation.Point point)
     {
-        if (_busy) { CancelModulePointerDrag(); return; }
+        if (_busy) { CancelReorder(); return; }
         var target = FindQuickCardDropTarget(point);
         foreach (var (cell, _, _) in _cardOrderCells)
         {

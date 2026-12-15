@@ -18,7 +18,12 @@ public sealed partial class SettingsWindow
     private readonly Canvas _dragOverlay = new() { IsHitTestVisible = false };
     private Border? _previewFrame;
     private readonly List<ModuleDropTarget> _moduleDropTargets = [];
-    private sealed record ModuleDropTarget(Border Surface, int? Row, StackPanel? Chips);
+    private sealed record ModuleDropTarget(Border Surface, int? Row, StackPanel? Chips)
+    {
+        // Drag previews only translate chips. The order stays fixed until the next layout readback.
+        public PointerDragButton[] Items { get; set; } = [];
+        public IEnumerable<PointerDragButton> Buttons => Surface.Child is GridView pool ? pool.Items.OfType<PointerDragButton>() : Items;
+    }
     private void InitializeModuleGestures()
     {
         if (!_root.Children.Contains(_titleBar)) _root.Children.Add(_titleBar);
@@ -53,29 +58,69 @@ public sealed partial class SettingsWindow
         pool.Children.Add(poolSurface);
         void RefreshLayout()
         {
-            var focused = _root.XamlRoot is null ? null : FocusManager.GetFocusedElement(_root.XamlRoot) as Button;
-            var focusId = focused?.Tag as string;
-            var restoreFocus = focused is not null && (_moduleDropTargets.Any(target => target.Chips?.Children.Contains(focused) == true) || available.Items.Contains(focused));
-            _moduleDropTargets.Clear(); lanes.Children.Clear(); available.Items.Clear();
-            if (_layout is not null) {
-                for (var row = 0; row < (_layout.SingleRow ? 1 : 2); row++) {
-                    lanes.Children.Add(Copy(_layout.SingleRow ? "单行组合" : row == 0 ? "上行组合" : "下行组合"));
+            var focused = _root.XamlRoot is null ? null : FocusManager.GetFocusedElement(_root.XamlRoot) as PointerDragButton;
+            var restoreFocus = _pendingModuleFocus is null && focused is not null &&
+                _moduleDropTargets.Any(target => target.Buttons.Contains(focused));
+            var rowCount = _layout is null ? 0 : _layout.SingleRow ? 1 : 2;
+            if (_moduleDropTargets.Count != rowCount + 1)
+            {
+                _moduleDropTargets.Clear();
+                lanes.Children.Clear();
+                for (var row = 0; row < rowCount; row++)
+                {
+                    lanes.Children.Add(Copy(rowCount == 1 ? "单行组合" : row == 0 ? "上行组合" : "下行组合"));
                     var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, MinHeight = 38 };
-                    foreach (var module in _layout.InRow(row)) chips.Children.Add(ModuleChip(module));
-                    var drop = UiThemeStyles.Apply(new Border { Tag = "ModuleLane:" + row, Child = new ScrollViewer { Content = chips, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled }, MinHeight = 52, Padding = new Thickness(8), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1) }, "SettingsStroke");
-                    if (chips.Children.Count == 0) chips.Children.Add(Copy("将模块拖到此处，或在模块属性中点击添加。"));
+                    var viewer = new ScrollViewer { Content = chips, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+                    var drop = UiThemeStyles.Apply(new Border { Tag = "ModuleLane:" + row, Child = viewer, MinHeight = 52, Padding = new Thickness(8), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1) }, "SettingsStroke");
                     _moduleDropTargets.Add(new ModuleDropTarget(drop, row, chips));
                     lanes.Children.Add(drop);
                 }
-                foreach (var module in _layout.Ordered().Where(module => !_layout.Enabled(module.Id))) available.Items.Add(ModuleChip(module));
+                _moduleDropTargets.Add(new ModuleDropTarget(poolSurface, null, null));
+            }
+
+            var modules = _layout?.Ordered().ToLookup(module => _layout.Enabled(module.Id) ? _layout.Row(module.Id) : -1);
+            var existing = _moduleDropTargets.SelectMany(target => target.Items)
+                .ToDictionary(button => ((string)button.Tag, button.DragLabel));
+            for (var row = 0; row < rowCount; row++)
+            {
+                var buttons = modules![row].Select(module => existing.GetValueOrDefault((module.Id, module.Name)) ?? ModuleChip(module));
+                UpdateModuleLane(_moduleDropTargets[row], buttons.ToArray());
+            }
+            var unused = modules?[-1] ?? [];
+            if (!available.Items.OfType<PointerDragButton>().Select(button => ((string)button.Tag, button.DragLabel))
+                .SequenceEqual(unused.Select(module => (module.Id, module.Name))))
+            {
+                available.Items.Clear();
+                foreach (var module in unused) available.Items.Add(ModuleChip(module));
             }
             allAdded.Visibility = available.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            _moduleDropTargets.Add(new ModuleDropTarget(poolSurface, null, null));
-            if (restoreFocus && focusId is not null) FocusModule(focusId);
+            if (restoreFocus && focused!.FocusState == FocusState.Unfocused && focused.Tag is string id) FocusModule(id);
         }
         RefreshLayout();
         RegisterReadback(lanes, TaskbarLayoutSignature, RefreshLayout);
         RenderNativeGroups("taskbar");
+    }
+    private static void UpdateModuleLane(ModuleDropTarget lane, PointerDragButton[] buttons)
+    {
+        var children = lane.Chips!.Children;
+        if (children.Count > 0 && lane.Items.SequenceEqual(buttons)) return;
+        if (lane.Items.Length == 0) children.Clear(); // Empty lane hint.
+        lane.Items = buttons;
+        for (var i = 0; i < buttons.Length; i++)
+        {
+            var button = buttons[i];
+            if (i < children.Count && ReferenceEquals(children[i], button)) continue;
+            // A removal or forward move shifts the suffix left. Leave those neighbors attached.
+            if (i + 1 < children.Count && ReferenceEquals(children[i + 1], button))
+            {
+                children.RemoveAt(i);
+                continue;
+            }
+            if (button.Parent is Panel previous) previous.Children.Remove(button);
+            children.Insert(i, button);
+        }
+        while (children.Count > buttons.Length) children.RemoveAt(children.Count - 1);
+        if (buttons.Length == 0) children.Add(Copy("将模块拖到此处，或在模块属性中点击添加。"));
     }
     private string TaskbarLayoutSignature() => System.Text.Json.JsonSerializer.Serialize(new {
         SingleRow = _layout?.SingleRow,
@@ -87,7 +132,7 @@ public sealed partial class SettingsWindow
         return _pointerReorder?.Begin(source, args, () => OpenModule(id), point => MoveModulePointerDrag(source, point), point => FinishModulePointerDrag(id, point)) == true;
     }
     private static FrameworkElement[] LaneItems(ModuleDropTarget? target) =>
-        target?.Chips?.Children.OfType<Button>().ToArray() ?? [];
+        target?.Items ?? [];
 
     private (int Gap, double X) ModuleGap(ModuleDropTarget target, FrameworkElement[] chips, double pointerX)
     {
@@ -105,10 +150,11 @@ public sealed partial class SettingsWindow
 
     private void MoveModulePointerDrag(Button source, Windows.Foundation.Point point)
     {
-        if (_busy || _pointerReorder is null) { CancelModulePointerDrag(); return; }
+        if (_busy || _pointerReorder is null) { CancelReorder(); return; }
         _split.IsPaneOpen = false;
         var destination = FindModuleDropTarget(point);
-        var from = _moduleDropTargets.FirstOrDefault(item => item.Chips?.Children.Contains(source) == true);
+        var parent = source.Parent;
+        var from = _moduleDropTargets.FirstOrDefault(item => item.Chips is not null && item.Chips == parent);
         var sourceItems = LaneItems(from);
         var index = Array.IndexOf(sourceItems, source);
         if (destination?.Chips is { } lane)
@@ -173,9 +219,13 @@ public sealed partial class SettingsWindow
             _layout.Move(id, target.Row.Value, insertion);
             _pointerReorder?.Record("module-applied", $"target=row{target.Row.Value} index={insertion}");
         }
-        Changed(layoutChanged: true); FocusModule(id);
+        CommitModuleChange(id);
     }
-    private void CancelModulePointerDrag() => _pointerReorder?.Cancel();
+    private void CancelReorder()
+    {
+        if (_pointerReorder is { IsActive: true } or { GhostVisible: true } or { InsertionVisibility: Visibility.Visible })
+            _pointerReorder.Cancel();
+    }
     private bool AutoScrollDrag(Windows.Foundation.Point point, double seconds)
     {
         if (_pageScroll is null || !ContainsPoint(_pageScroll, point)) return false;
@@ -204,11 +254,17 @@ public sealed partial class SettingsWindow
             cell.ClearValue(Border.BorderBrushProperty); cell.BorderThickness = new Thickness(1);
             if (cell.Tag is string tag && tag.StartsWith("quick-card-empty:", StringComparison.Ordinal)) cell.Opacity = 1;
         }
-        _sourceDragId = null;
+        // Reset runs before a drop callback. Let the callback rebase its gap
+        // first. A canceled gesture also needs to release deferred inventory.
+        if (_peripheralPage is { RowsPending: true } pending)
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (pending.RowsPending && CanReorderPeripheral(pending)) UpdatePeripheralRows(pending);
+            });
         UpdateSaveStatus();
     }
     private static Color AccentColor() => Application.Current.Resources.TryGetValue("SystemAccentColor", out var accent) && accent is Color color ? color : Color.FromArgb(255, 0, 120, 212);
-    private Button ModuleChip(Settings.DisplayModule module)
+    private PointerDragButton ModuleChip(Settings.DisplayModule module)
     {
         var button = new PointerDragButton { Content = module.Name, DragLabel = module.Name, Height = 32, MinHeight = 32, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(2), Tag = module.Id };
         AutomationProperties.SetName(button, module.Name + "，单击编辑属性；Alt 加方向键移动，Delete 移除，Enter 打开属性");
@@ -217,26 +273,52 @@ public sealed partial class SettingsWindow
         // Elevated WinUI processes cannot safely use OLE/DataPackage drag/drop. Keep the gesture inside this HWND.
         button.StartPointerDrag = (source, args) => StartModulePointerDrag(source, module.Id, args);
         button.KeyDown += (_, args) => {
-            if (_layout is null) return;
             var alt = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
-            if (args.Key == VirtualKey.Delete && _layout.Enabled(module.Id)) { _layout.Remove(module.Id); Changed(layoutChanged: true); FocusModule(module.Id); args.Handled = true; }
-            else if (alt && args.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down) {
-                var row = _layout.Row(module.Id); var items = _layout.InRow(row); var position = items.FindIndex(item => item.Id == module.Id);
-                if (args.Key is VirtualKey.Up or VirtualKey.Down) row = _layout.SingleRow ? 0 : args.Key == VirtualKey.Up ? 0 : 1;
-                else position += args.Key == VirtualKey.Left ? -1 : 1;
-                _layout.Move(module.Id, row, Math.Max(0, position)); Changed(layoutChanged: true); FocusModule(module.Id); args.Handled = true;
-            }
+            if (HandleModuleKey(module.Id, args.Key, alt)) args.Handled = true;
         };
         return button;
     }
+    private bool HandleModuleKey(string id, VirtualKey key, bool alt)
+    {
+        if (_layout is null) return false;
+        var remove = key == VirtualKey.Delete && _layout.Enabled(id);
+        if (!remove && (!alt || key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down))) return false;
+
+        // Release capture before changing the draft so readback runs and a late release cannot commit again.
+        CancelReorder();
+        if (!_layout.Modules.Any(module => module.Id == id)) return false;
+        if (remove) _layout.Remove(id);
+        else
+        {
+            var row = _layout.Row(id);
+            var position = _layout.InRow(row).FindIndex(item => item.Id == id);
+            if (key is VirtualKey.Up or VirtualKey.Down) row = _layout.SingleRow || key == VirtualKey.Up ? 0 : 1;
+            else position += key == VirtualKey.Left ? -1 : 1;
+            _layout.Move(id, row, Math.Max(0, position));
+        }
+        CommitModuleChange(id);
+        return true;
+    }
+    private void CommitModuleChange(string id)
+    {
+        // Reserve the keyboard/drop target before readback can request restoration of the old focus.
+        FocusModule(id);
+        Changed(layoutChanged: true);
+    }
+    private (int Page, string Id)? _pendingModuleFocus;
     private void FocusModule(string id)
     {
-        DispatcherQueue.TryEnqueue(() =>
+        var queued = _pendingModuleFocus.HasValue;
+        _pendingModuleFocus = (PageRenderCount, id);
+        if (queued) return;
+        if (!DispatcherQueue.TryEnqueue(() =>
         {
-            if (_closed || _page.Children.Count == 0) return;
-            VisualTree.Walk(_page).OfType<Button>().FirstOrDefault(button => button.Tag is string key && key == id)
-                ?.Focus(FocusState.Keyboard);
-        });
+            var request = _pendingModuleFocus;
+            _pendingModuleFocus = null;
+            if (_closed || request is not { } target || target.Page != PageRenderCount || _pointerReorder?.IsActive == true) return;
+            var button = _moduleDropTargets.SelectMany(lane => lane.Buttons).FirstOrDefault(chip => Equals(chip.Tag, target.Id));
+            if (button is not null && button.FocusState != FocusState.Keyboard) button.Focus(FocusState.Keyboard);
+        })) _pendingModuleFocus = null;
     }
     private void OpenModule(string id)
     {

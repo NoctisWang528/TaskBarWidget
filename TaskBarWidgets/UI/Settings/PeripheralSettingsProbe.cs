@@ -160,7 +160,8 @@ public sealed partial class SettingsWindow
             page.Rows[mouse].Visible.IsOn = false;
             page.Rows[earbuds].Visible.IsOn = true;
             window.ReorderPeripheral(page, earbuds, 0);
-            if (window.PeripheralVisibleOrder(page)[0] != earbuds || window.PeripheralDraft.Visible(mouse, true) ||
+            if (page.Order[0] != earbuds || !page.Devices.Children.SequenceEqual(page.Order.Select(id => page.Rows[id].Surface)) ||
+                window.PeripheralDraft.Visible(mouse, true) ||
                 !window.PeripheralDraft.Visible(earbuds, false) || window.PeripheralDraft.Mode != "detailed" || applyCount != 0)
                 throw new InvalidOperationException("Peripheral mode, visibility or reorder bypassed the ordinary settings draft.");
             var sections = window._page.Children.ToArray();

@@ -92,6 +92,7 @@ public sealed partial class SettingsWindow
             if (rows.Where((row, index) => row.Translation != baselineOffsets[index]).Any())
                 throw new InvalidOperationException("A canceled preview retained an animation or displaced the next gesture.");
 
+            await window.ProbeSourceCommitAsync();
             window.ShowPage("quickCards");
             await Task.Delay(120);
             var speed = VisualTree.Walk(window._page, includeRoot: false).OfType<Slider>().Single(control =>
@@ -195,8 +196,12 @@ public sealed partial class SettingsWindow
             if (!ReferenceEquals(sameRow, originalCell) || window.QuickCardLayout().Right[0] != id ||
                 !VisualTree.Walk(sameRow).OfType<TextBlock>().Any(block => block.Text == "右列 · 第 1 位"))
                 throw new InvalidOperationException("Cross-column drop replaced controls or left stale position labels.");
+            pointer.StartPreview(sameRow, new Windows.Foundation.Point(first.X + 8, first.Y + 8),
+                new TextBlock { Text = id });
+            window.MoveQuickCardDrag(id, new Windows.Foundation.Point(end.X + 5, end.Y + 4));
             window.MoveQuickCardWithinColumn(id, 1, 1);
-            if (window.QuickCardLayout().Right[1] != id || window.PageRenderCount != beforeDrop)
+            if (pointer.GhostVisible || pointer.InsertionVisibility == Visibility.Visible ||
+                window.QuickCardLayout().Right[1] != id || window.PageRenderCount != beforeDrop)
                 throw new InvalidOperationException("Keyboard moves after a column change must preserve the editor.");
 
             return new
@@ -209,7 +214,8 @@ public sealed partial class SettingsWindow
                 cancelRestoresRows = true,
                 dropCommitsOnce = true, inPlaceReorder = true,
                 overlayCoordinates = true, landingCleanup = true, moduleMotion = true,
-                stableAnimatedTargets = true,
+                stableAnimatedTargets = true, horizontalScroll = true, keyboardInterrupt = true,
+                sourceCommit = true, sourceRollback = true,
                 outsideReleaseCanceled = true,
                 animationSettingsDraft = true
             };
@@ -220,6 +226,70 @@ public sealed partial class SettingsWindow
             window._media.Readback(original);
             window.ShowPage("taskbar");
         }
+    }
+
+    private async Task ProbeSourceCommitAsync()
+    {
+        var rows = (StackPanel)_sourceOrderSurface!.Child;
+        var originals = _sourceRows.ToArray();
+        var initial = originals.Select(row => row.Id).ToArray();
+        var intended = ReorderSequence.MoveToGap(initial, initial[0], 3);
+        var renders = PageRenderCount;
+        var handler = ProbeRequestHandler;
+        var sync = _settingsSyncEnabled;
+        _settingsSyncEnabled = false;
+        try
+        {
+            foreach (var succeed in new[] { false, true })
+            {
+                var calls = 0;
+                var reply = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+                ProbeRequestHandler = (request, payload) =>
+                {
+                    if (request != "settingsCommand" || Text(payload?["action"]) != "reorderSources" ||
+                        !JsonNode.DeepEquals(payload?["value"], JsonSerializerNode(intended)))
+                        throw new InvalidOperationException("Unexpected source reorder request.");
+                    ++calls;
+                    return reply.Task;
+                };
+                originals[0].Handle.Focus(FocusState.Keyboard);
+                var pending = ReorderSourceAsync(initial[0], 3);
+                await ReorderSourceAsync(initial[0], 0);
+                if (pending.IsCompleted || calls != 1 || !Matches(intended) ||
+                    !AutomationProperties.GetName(originals[0].Handle).Contains("优先级 3", StringComparison.Ordinal))
+                    throw new InvalidOperationException("The list must immediately reflect one in-flight move.");
+
+                var changedFocus = originals[1].Handle.Focus(FocusState.Keyboard);
+                if (succeed)
+                {
+                    var settings = new JsonObject();
+                    foreach (var key in _media.Keys) settings[key] = _media.Get(key)?.DeepClone();
+                    settings["sourceRecognitionOrder"] = JsonSerializerNode(intended);
+                    reply.SetResult(new JsonObject { ["settings"] = settings });
+                }
+                else reply.SetException(new IOException("synthetic source write failure"));
+                try
+                {
+                    await pending;
+                    if (!succeed) throw new InvalidOperationException("Source write failure was swallowed.");
+                }
+                catch (IOException) when (!succeed) { }
+                await Task.Delay(40);
+                _root.UpdateLayout();
+                if (PageRenderCount != renders || !Matches(succeed ? intended : initial) || IsReorderingSources ||
+                    calls != 1 || (changedFocus && originals[1].Handle.FocusState == FocusState.Unfocused))
+                    throw new InvalidOperationException("Source confirmation or rollback replaced rows, moved focus or sent twice.");
+            }
+        }
+        finally
+        {
+            ProbeRequestHandler = handler;
+            _settingsSyncEnabled = sync;
+        }
+
+        bool Matches(IEnumerable<string> order) =>
+            _sourceRows.Select(row => row.Id).SequenceEqual(order) &&
+            rows.Children.SequenceEqual(order.Select(id => originals.Single(row => row.Id == id).Surface));
     }
 
     private async Task ProbeModuleMotionAsync()
@@ -260,6 +330,35 @@ public sealed partial class SettingsWindow
                 throw new InvalidOperationException("Drop did not move a single module in place.");
             if (chips[1].Translation.X != 0 || target[0].Translation.X != 0)
                 throw new InvalidOperationException("A drop left row offsets on the next gesture.");
+
+            await Task.Delay(160);
+            var viewer = (ScrollViewer)lower.Surface.Child;
+            // Make a narrow lane in the actual UI regardless of fixture window size.
+            foreach (var item in _layout.Modules.Where(item => !_layout.Enabled(item.Id)).Take(6))
+                _layout.Move(item.Id, 1, _layout.InRow(1).Count);
+            Changed(layoutChanged: true);
+            viewer.Width = 172;
+            _root.UpdateLayout();
+            viewer.ChangeView(32, null, null, true);
+            await Task.Delay(90);
+            _root.UpdateLayout();
+            var offset = viewer.HorizontalOffset;
+            if (offset < 8 || !ReferenceEquals(button, lower.Items[0]))
+                throw new InvalidOperationException("Expected a scrolled, live lane with the original module control.");
+            var local = PointerReorder.LayoutBounds(button, _navigation);
+            pointer.StartPreview(button, new Windows.Foundation.Point(local.X + 40, local.Y + 10),
+                new TextBlock { Text = button.DragLabel });
+            MoveModulePointerDrag(button, new Windows.Foundation.Point(local.X + 120, local.Y + 12));
+            if (!HandleModuleKey(id, Windows.System.VirtualKey.Right, true))
+                throw new InvalidOperationException("Alt + Right was not handled during a reorder.");
+            await Task.Delay(170);
+            _root.UpdateLayout();
+            if (_layout.InRow(1)[1].Id != id || !ReferenceEquals(button, lower.Items[1]) ||
+                !ReferenceEquals(viewer, _moduleDropTargets.Single(item => item.Row == 1).Surface.Child) ||
+                PageRenderCount != before || pointer.GhostVisible || pointer.InsertionVisibility == Visibility.Visible ||
+                lower.Items.Any(item => item.Translation.X != 0) || Math.Abs(viewer.HorizontalOffset - offset) > 1)
+                throw new InvalidOperationException($"Keyboard takeover displaced the lane or left a preview. Scroll {offset} → {viewer.HorizontalOffset}.");
+
         }
         finally
         {

@@ -375,10 +375,15 @@ public sealed partial class SettingsWindow
             else if (custom.FirstOrDefault(item => Text(item["sourceAppUserModelId"]) == id) is { } item) yield return (id, Text(item["displayName"], id), "customPlayerEnabled:" + id, true);
         }
     }
-    private readonly List<(string Id, Border Surface, Button Handle)> _sourceRows = [];
+    private sealed record SourceRow((string Id, string Label, string Key, bool Custom) Source,
+        Border Surface, Button Handle, ToggleSwitch Enabled, Action<int> SetPosition)
+    {
+        public string Id => Source.Id;
+    }
+    private readonly List<SourceRow> _sourceRows = [];
     private Border? _sourceOrderSurface;
-    private bool _sourceReorderBusy;
-    private string? _sourceDragId;
+    private StackPanel? _reorderingSources;
+    private bool IsReorderingSources => _reorderingSources is not null;
     private void RenderSources()
     {
         _sourceRows.Clear();
@@ -388,26 +393,33 @@ public sealed partial class SettingsWindow
         sources.Children.Add(_sourceOrderSurface);
         void RefreshSources()
         {
+            var list = SourceList().ToList();
+            if (list.Count == _sourceRows.Count && list.ToHashSet().SetEquals(_sourceRows.Select(row => row.Source))) {
+                foreach (var row in _sourceRows)
+                    row.Enabled.IsOn = _media.Bool(row.Source.Key, row.Id == "AppleMusic");
+                if (!ReferenceEquals(_reorderingSources, rows))
+                    ApplySourceOrder(rows, list.Select(source => source.Id).ToArray());
+                return;
+            }
             var focused = _root.XamlRoot is null ? null : FocusManager.GetFocusedElement(_root.XamlRoot) as Control;
             var focusId = focused is not null && _sourceRows.Any(item => item.Surface.Child is Grid row && row.Children.Contains(focused))
                 ? AutomationProperties.GetAutomationId(focused) : "";
             _sourceRows.Clear(); rows.Children.Clear();
-            var list = SourceList().ToList();
             for (var index = 0; index < list.Count; index++) {
                 var source = list[index];
-                var position = index;
                 var row = new Grid { ColumnSpacing = 8, Padding = new Thickness(8, 10, 8, 10), MinHeight = 64, HorizontalAlignment = HorizontalAlignment.Stretch, Tag = "SourcePriorityRowContent" };
                 foreach (var width in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) row.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
                 Border? surface = null;
                 var handle = new PointerDragButton { Content = ReorderDots(), DragLabel = source.Label, Width = 32, Height = 36, Padding = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Tag = "source:" + source.Id };
                 AutomationProperties.SetAutomationId(handle, "source-handle-" + source.Id);
-                AutomationProperties.SetName(handle, source.Label + "，优先级 " + (position + 1) + "；拖动排序，Alt 加上下方向键调整，Enter 打开设置");
                 ToolTipService.SetToolTip(handle, "拖动调整优先级；Alt + ↑ / ↓ 调整，Enter 打开设置");
                 handle.StartPointerDrag = (button, args) => {
-                    if (_busy || _sourceReorderBusy) return false;
-                    _sourceDragId = source.Id;
-                    return _pointerReorder?.Begin(button, args, null, MoveSourcePointerDrag, point => {
-                        if (SourceDropGap(point) is { } gap) { _pointerReorder.Record("source-drop", $"gap={gap}"); _ = GuardAsync(() => ReorderSourceAsync(source.Id, gap)); }
+                    if (_busy || IsReorderingSources || !IsCurrentSourceList(rows)) return false;
+                    var dragRows = _sourceRows.Select(item => item.Surface).ToArray();
+                    var sourceIndex = Array.IndexOf(dragRows, surface);
+                    if (sourceIndex < 0) return false;
+                    return _pointerReorder?.Begin(button, args, null, point => MoveSourcePointerDrag(dragRows, sourceIndex, point), point => {
+                        if (IsCurrentSourceList(rows) && SourceDropGap(point) is { } gap) { _pointerReorder.Record("source-drop", $"gap={gap}"); _ = GuardAsync(() => ReorderSourceAsync(source.Id, gap)); }
                         else _pointerReorder?.Record("source-drop-rejected", "no-target");
                     }, surface, () => PointerReorder.CreateDragGhost("\uE8D6", source.Label, source.Custom ? "自定义播放器" : "内置播放器")) == true;
                 };
@@ -416,31 +428,45 @@ public sealed partial class SettingsWindow
                     var alt = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
                     if (!alt || args.Key is not (VirtualKey.Up or VirtualKey.Down)) return;
                     args.Handled = true;
+                    if (!IsCurrentSourceList(rows) || handle.FocusState == FocusState.Unfocused) return;
                     await GuardAsync(() => MoveSourceAsync(source.Id, args.Key == VirtualKey.Up ? -1 : 1));
                 };
                 row.Children.Add(handle);
                 var labels = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
                 labels.Children.Add(new TextBlock { Text = source.Label, FontSize = 14, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 });
-                labels.Children.Add(new TextBlock
+                var priority = new TextBlock
                 {
-                    Text = $"优先级 {position + 1} · " + (source.Custom ? "自定义播放器" : "内置播放器"),
                     FontSize = 12,
                     Opacity = .72,
                     TextWrapping = TextWrapping.NoWrap,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     MaxLines = 1
-                });
+                };
+                labels.Children.Add(priority);
                 Grid.SetColumn(labels, 1); row.Children.Add(labels);
                 var enabled = SettingsToggle.Compact(_media.Bool(source.Key, source.Id == "AppleMusic"), "启用" + source.Label,
                     "source-enabled-" + source.Id,
                     changed: value => { _media.Set(source.Key, value); Changed(); });
-                RegisterSettingReadback(enabled, _media, source.Key, () => enabled.IsOn = _media.Bool(source.Key, source.Id == "AppleMusic"));
                 Grid.SetColumn(enabled, 2); row.Children.Add(enabled);
                 var menu = ThemeFlyout(new MenuFlyout());
                 var settings = new MenuFlyoutItem { Text = "设置" }; settings.Click += (_, _) => OpenSource(source.Id); menu.Items.Add(settings);
-                foreach (var (text, delta) in new[] { ("提高优先级", -1), ("降低优先级", 1) }) {
-                    var move = new MenuFlyoutItem { Text = text, IsEnabled = position + delta >= 0 && position + delta < list.Count };
-                    move.Click += async (_, _) => await GuardAsync(() => MoveSourceAsync(source.Id, delta)); menu.Items.Add(move);
+                MenuFlyoutItem AddMove(string text, int delta)
+                {
+                    var move = new MenuFlyoutItem { Text = text };
+                    move.Click += async (_, _) => {
+                        if (IsCurrentSourceList(rows)) await GuardAsync(() => MoveSourceAsync(source.Id, delta));
+                    };
+                    menu.Items.Add(move);
+                    return move;
+                }
+                var up = AddMove("提高优先级", -1);
+                var down = AddMove("降低优先级", 1);
+                void SetPosition(int position)
+                {
+                    priority.Text = $"优先级 {position + 1} · " + (source.Custom ? "自定义播放器" : "内置播放器");
+                    AutomationProperties.SetName(handle, source.Label + "，优先级 " + (position + 1) + "；拖动排序，Alt 加上下方向键调整，Enter 打开设置");
+                    up.IsEnabled = position > 0;
+                    down.IsEnabled = position + 1 < list.Count;
                 }
                 var more = new Button { Content = new FontIcon { Glyph = "\uE712", FontSize = 16 }, Width = 36, Height = 36, Padding = new Thickness(0), Flyout = menu, VerticalAlignment = VerticalAlignment.Center };
                 AutomationProperties.SetAutomationId(more, "source-more-" + source.Id);
@@ -448,18 +474,21 @@ public sealed partial class SettingsWindow
                 Grid.SetColumn(more, 3); row.Children.Add(more);
                 surface = UiThemeStyles.Apply(new Border { Child = row, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Stretch, Tag = "SourcePriorityRow" }, "SettingsSourceSurface");
                 surface.ContextFlyout = menu;
-                _sourceRows.Add((source.Id, surface, handle)); rows.Children.Add(surface);
+                SetPosition(index);
+                _sourceRows.Add(new SourceRow(source, surface, handle, enabled, SetPosition));
+                rows.Children.Add(surface);
             }
             if (focusId.Length > 0) {
                 var control = rows.Children.OfType<Border>().Select(item => item.Child).OfType<Grid>()
                     .SelectMany(row => row.Children.OfType<Control>()).FirstOrDefault(item => AutomationProperties.GetAutomationId(item) == focusId);
-                DispatcherQueue.TryEnqueue(() => control?.Focus(FocusState.Programmatic));
+                if (IsCurrentSourceList(rows)) control?.Focus(FocusState.Programmatic);
             }
         }
         RefreshSources();
-        RegisterReadback(rows, () => System.Text.Json.JsonSerializer.Serialize(new {
-            Sources = SourceList().Select(source => new { source.Id, source.Label, source.Key, source.Custom }).ToArray(),
-        }), RefreshSources);
+        // Reordering can unload a row. Keep toggle readback on the stable list.
+        RegisterReadback(rows, () => JsonSerializer.Serialize(SourceList().Select(source => new {
+            source.Id, source.Label, source.Key, source.Custom, Enabled = _media.Bool(source.Key, source.Id == "AppleMusic")
+        })), RefreshSources);
         sources.Children.Add(ActionButton("发现正在运行的播放器", () => ServiceCommandAsync("discoverPlayerSessions")));
         var discovery = new StackPanel { Spacing = 8 }; sources.Children.Add(discovery);
         void RefreshDiscovery()
@@ -499,9 +528,9 @@ public sealed partial class SettingsWindow
         }
         return _sourceRows.Count;
     }
-    private void MoveSourcePointerDrag(Point point)
+    private void MoveSourcePointerDrag(Border[] rows, int sourceIndex, Point point)
     {
-        if (_busy || _sourceReorderBusy) { CancelModulePointerDrag(); return; }
+        if (_busy || IsReorderingSources) { CancelReorder(); return; }
         _split.IsPaneOpen = false;
         if (SourceDropGap(point) is not { } gap)
         {
@@ -510,28 +539,67 @@ public sealed partial class SettingsWindow
             _saveStatus.Text = "将来源拖到播放器列表内后释放；Esc 取消。";
             return;
         }
-        var rows = _sourceRows.Select(item => (FrameworkElement)item.Surface).ToArray();
-        var sourceIndex = _sourceDragId is null ? -1 : _sourceRows.FindIndex(item => item.Id == _sourceDragId);
         _pointerReorder?.PreviewList(rows, sourceIndex, gap, 8);
         _saveStatus.Text = "释放后调整播放器优先级；Esc 取消。";
     }
+    private bool IsCurrentSourceList(StackPanel rows) => !_closed && !_shutdown && _currentPage == "sources" &&
+        ReferenceEquals(_sourceOrderSurface?.Child, rows) && rows.IsLoaded;
+
+    private void ApplySourceOrder(StackPanel rows, string[] order)
+    {
+        if (order.Length != _sourceRows.Count || order.SequenceEqual(_sourceRows.Select(row => row.Id))) return;
+        var byId = _sourceRows.ToDictionary(row => row.Id);
+        if (!order.ToHashSet().SetEquals(byId.Keys)) return;
+        var focused = rows.XamlRoot is null ? null : FocusManager.GetFocusedElement(rows.XamlRoot) as DependencyObject;
+        while (focused is not null && VisualTreeHelper.GetParent(focused) is { } parent && !ReferenceEquals(parent, rows))
+            focused = parent;
+        var anchor = Array.FindIndex(order, id => ReferenceEquals(byId[id].Surface, focused));
+
+        // Keep the focused row attached. Place its neighbors from the outside in.
+        void Place(int index)
+        {
+            var surface = byId[order[index]].Surface;
+            if (ReferenceEquals(rows.Children[index], surface)) return;
+            rows.Children.Remove(surface);
+            rows.Children.Insert(index, surface);
+        }
+        for (var i = 0; i < anchor; i++) Place(i);
+        for (var i = order.Length - 1; i > anchor; i--) Place(i);
+        for (var i = 0; i < order.Length; i++) {
+            if (_sourceRows[i].Id == order[i]) continue;
+            _sourceRows[i] = byId[order[i]];
+            _sourceRows[i].SetPosition(i);
+        }
+    }
+
     private Task MoveSourceAsync(string id, int delta)
     {
-        var order = SourceList().Select(source => source.Id).ToList();
-        var index = order.IndexOf(id);
-        if (index < 0 || index + delta < 0 || index + delta >= order.Count) return Task.CompletedTask;
+        if (_sourceOrderSurface?.Child is not StackPanel rows || !IsCurrentSourceList(rows)) return Task.CompletedTask;
+        CancelReorder();
+        var index = _sourceRows.FindIndex(row => row.Id == id);
+        if (index < 0 || index + delta < 0 || index + delta >= _sourceRows.Count) return Task.CompletedTask;
         return ReorderSourceAsync(id, index + delta + (delta > 0 ? 1 : 0));
     }
     private async Task ReorderSourceAsync(string id, int gap)
     {
-        if (_busy || _sourceReorderBusy) return;
-        var order = SourceList().Select(source => source.Id).ToArray();
+        if (_busy || IsReorderingSources || _sourceOrderSurface?.Child is not StackPanel rows || !IsCurrentSourceList(rows)) return;
+        var order = _sourceRows.Select(row => row.Id).ToArray();
         var updated = ReorderSequence.MoveToGap(order, id, gap);
         if (order.SequenceEqual(updated)) return;
-        _sourceReorderBusy = true;
-        _saveStatus.Text = "正在保存播放器优先级…";
-        try { await ServiceCommandAsync("reorderSources", JsonSerializerNode(updated)); }
-        finally { _sourceReorderBusy = false; if (_currentPage == "sources") { RefreshSettingControls(); FocusModule("source:" + id); } UpdateSaveStatus(); }
+        _reorderingSources = rows;
+        try {
+            ApplySourceOrder(rows, updated);
+            _saveStatus.Text = "正在保存播放器优先级…";
+            await ServiceCommandAsync("reorderSources", JsonSerializerNode(updated));
+        }
+        finally {
+            _reorderingSources = null;
+            // Only the visual order was speculative. A failed command leaves the saved order intact.
+            if (IsCurrentSourceList(rows)) {
+                ApplySourceOrder(rows, SourceList().Select(source => source.Id).ToArray());
+                UpdateSaveStatus();
+            }
+        }
     }
     private void OpenSource(string id)
     {
@@ -542,7 +610,8 @@ public sealed partial class SettingsWindow
         _properties.Children.Add(title);
         RegisterReadback(title, () => SourceList().FirstOrDefault(item => item.Id == id).Label ?? "", () => title.Text = SourceList().FirstOrDefault(item => item.Id == id).Label ?? source.Label);
         var ordering = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var (label, delta) in new[] { ("优先", -1), ("靠后", 1) }) ordering.Children.Add(ActionButton(label, async () => { await MoveSourceAsync(id, delta); OpenSource(id); }));
+        foreach (var (label, delta) in new[] { ("优先", -1), ("靠后", 1) })
+            ordering.Children.Add(ActionButton(label, () => ordering.IsLoaded && _split.IsPaneOpen ? MoveSourceAsync(id, delta) : Task.CompletedTask));
         _properties.Children.Add(ordering);
         _properties.Children.Add(MediaEditor("playerLyricOffset:" + id, "歌词同步偏移（毫秒）", "number", -5000, 5000));
         _properties.Children.Add(Copy("歌词源按优先顺序尝试，关闭某个歌词源会保留其位置。浏览器媒体仅显示元数据，不查找歌词。"));

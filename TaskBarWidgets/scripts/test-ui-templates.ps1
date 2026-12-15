@@ -56,7 +56,9 @@ if (-not $result.reorderControls.sameColumn -or -not $result.reorderControls.cro
     -not $result.reorderControls.emptyColumn -or -not $result.reorderControls.pointerGapPresentation -or
     -not $result.reorderControls.reducedMotionFallback -or -not $result.reorderControls.cancelRestoresRows -or
     -not $result.reorderControls.moduleMotion -or -not $result.reorderControls.landingCleanup -or -not $result.reorderControls.inPlaceReorder -or -not $result.reorderControls.overlayCoordinates -or
-    -not $result.reorderControls.stableAnimatedTargets -or -not $result.reorderControls.outsideReleaseCanceled -or
+    -not $result.reorderControls.stableAnimatedTargets -or
+    -not $result.reorderControls.horizontalScroll -or -not $result.reorderControls.keyboardInterrupt -or
+    -not $result.reorderControls.sourceCommit -or -not $result.reorderControls.sourceRollback -or -not $result.reorderControls.outsideReleaseCanceled -or
     -not $result.reorderControls.animationSettingsDraft -or -not $result.reorderControls.dropCommitsOnce) {
     throw 'Reorder interaction checks did not complete.'
 }

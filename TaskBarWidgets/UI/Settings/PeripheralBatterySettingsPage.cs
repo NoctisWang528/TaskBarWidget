@@ -44,6 +44,8 @@ public sealed partial class SettingsWindow
         public JsonObject Snapshot { get; set; } = new();
         public Button? Refresh { get; set; }
         public Button? Export { get; set; }
+        public string[] Order = [];
+        public bool RowsPending;
         public bool Updating;
     }
 
@@ -336,7 +338,8 @@ public sealed partial class SettingsWindow
             : page.Snapshot["refreshing"]?.ToString() == "true" ? "正在刷新设备…"
             : devices.Count == 0 ? "未发现外设。连接设备后可刷新。" : $"{devices.Count} 个设备";
         // Keep realized rows and focus stable; inventory changes wait until a drag ends.
-        if (_pointerReorder?.IsActive == true) return;
+        page.RowsPending = _pointerReorder?.IsActive == true;
+        if (page.RowsPending) return;
         foreach (var id in page.Rows.Keys.Where(id => !devices.ContainsKey(id)).ToArray())
         {
             page.Devices.Children.Remove(page.Rows[id].Surface);
@@ -365,10 +368,11 @@ public sealed partial class SettingsWindow
                 AutomationProperties.SetName(row.Visible, "在外设电量卡片中显示 " + row.Name.Text);
                 AutomationProperties.SetName(row.Handle, row.Name.Text + "，拖动排序，Alt 加上下方向键调整");
                 ToolTipService.SetToolTip(row.Surface, PeripheralEvidence(device));
-                if (page.Devices.Children.IndexOf(row.Surface) == index) continue;
+                if (index < page.Devices.Children.Count && ReferenceEquals(page.Devices.Children[index], row.Surface)) continue;
                 page.Devices.Children.Remove(row.Surface);
                 page.Devices.Children.Insert(index, row.Surface);
             }
+            page.Order = order;
         }
         finally { page.Updating = false; }
     }
@@ -405,38 +409,65 @@ public sealed partial class SettingsWindow
             MovePeripheralBy(page, id, args.Key == VirtualKey.Up ? -1 : 1);
             args.Handled = true;
         };
-        handle.StartPointerDrag = (button, args) => !_busy && _pointerReorder?.Begin(button, args, null,
-            point => MovePeripheralDrag(page, id, point), point => {
-                if (PeripheralDropGap(page, point) is { } gap) ReorderPeripheral(page, id, gap);
-            }, surface, () => PointerReorder.CreateDragGhost(icon.Glyph, name.Text, "外设电量")) == true;
+        handle.StartPointerDrag = (button, args) => {
+            if (!CanReorderPeripheral(page) || _pointerReorder is not { } reorder ||
+                !page.Rows.TryGetValue(id, out var current) || !ReferenceEquals(current.Surface, surface)) return false;
+            var order = page.Order;
+            var source = Array.IndexOf(order, id);
+            if (source < 0) return false;
+            var rows = order.Select(key => page.Rows[key].Surface).ToArray();
+            return reorder.Begin(button, args, null,
+                point => MovePeripheralDrag(page, rows, source, point), point => {
+                    if (!CanReorderPeripheral(page) || !ReferenceEquals(order, page.Order)) return;
+                    if (PeripheralDropGap(page, rows, point) is { } gap) ReorderPeripheral(page, id, gap);
+                    else if (page.RowsPending) UpdatePeripheralRows(page);
+                }, surface, () => PointerReorder.CreateDragGhost(icon.Glyph, name.Text, "外设电量"));
+        };
         return new PeripheralBatteryRow { Surface = surface, Icon = icon, Name = name, Details = details, Battery = battery, Visible = visible, Handle = handle, Up = up, Down = down };
     }
 
-    private string[] PeripheralVisibleOrder(PeripheralBatteryPage page) =>
-        page.Devices.Children.OfType<Border>().Select(surface => page.Rows.First(pair => ReferenceEquals(pair.Value.Surface, surface)).Key).ToArray();
+    private bool CanReorderPeripheral(PeripheralBatteryPage page) =>
+        !_closed && !_busy && !page.Updating && ReferenceEquals(page, _peripheralPage) && _pointerReorder?.IsActive != true;
 
     private void MovePeripheralBy(PeripheralBatteryPage page, string id, int delta)
     {
-        var order = PeripheralVisibleOrder(page);
-        var source = Array.IndexOf(order, id);
-        if (source < 0 || source + delta < 0 || source + delta >= order.Length) return;
+        if (!ReferenceEquals(page, _peripheralPage)) return;
+        CancelReorder();
+        if (!CanReorderPeripheral(page)) return;
+        var source = Array.IndexOf(page.Order, id);
+        if (source < 0 || source + delta < 0 || source + delta >= page.Order.Length) return;
         ReorderPeripheral(page, id, source + (delta > 0 ? 2 : -1));
-        page.Rows[id].Handle.Focus(FocusState.Programmatic);
+        if (CanReorderPeripheral(page) && page.Rows.TryGetValue(_media.PeripheralId(id), out var row))
+            row.Handle.Focus(FocusState.Programmatic);
     }
 
     private void ReorderPeripheral(PeripheralBatteryPage page, string id, int gap)
     {
-        if (_busy || !ReferenceEquals(page, _peripheralPage)) return;
-        if (_pointerReorder?.IsActive == true) CancelModulePointerDrag();
-        PeripheralDraft.Reorder(PeripheralVisibleOrder(page), id, gap);
+        if (!CanReorderPeripheral(page)) return;
+        var order = page.Order;
+        var source = Array.IndexOf(order, id);
+        if (source < 0 || gap < 0 || gap > order.Length) return;
+        if (page.RowsPending)
+        {
+            // Refresh only after capture ends. Keep the gap relative to the row crossed.
+            UpdatePeripheralRows(page);
+            if (!CanReorderPeripheral(page) || gap == source || gap == source + 1) return;
+            id = _media.PeripheralId(id);
+            var after = gap > source;
+            var anchor = _media.PeripheralId(order[after ? gap - 1 : gap]);
+            order = page.Order;
+            var target = Array.IndexOf(order, anchor);
+            if (target < 0 || anchor == id || !page.Rows.ContainsKey(id)) return;
+            gap = after ? target + 1 : target;
+        }
+        PeripheralDraft.Reorder(order, id, gap);
         Changed();
-        UpdatePeripheralRows(page);
+        if (CanReorderPeripheral(page)) UpdatePeripheralRows(page);
     }
 
-    private int? PeripheralDropGap(PeripheralBatteryPage page, Point point)
+    private int? PeripheralDropGap(PeripheralBatteryPage page, Border[] rows, Point point)
     {
         if (_pageScroll is null || !ContainsPoint(_pageScroll, point) || !ContainsPoint(page.Devices, point)) return null;
-        var rows = page.Devices.Children.OfType<Border>().ToArray();
         for (var index = 0; index < rows.Length; index++)
         {
             var bounds = PointerReorder.LayoutBounds(rows[index], _navigation);
@@ -445,18 +476,15 @@ public sealed partial class SettingsWindow
         return rows.Length;
     }
 
-    private void MovePeripheralDrag(PeripheralBatteryPage page, string id, Point point)
+    private void MovePeripheralDrag(PeripheralBatteryPage page, Border[] rows, int source, Point point)
     {
-        if (_busy) { CancelModulePointerDrag(); return; }
-        if (PeripheralDropGap(page, point) is not { } gap)
+        if (_closed || _busy || !ReferenceEquals(page, _peripheralPage)) { CancelReorder(); return; }
+        if (PeripheralDropGap(page, rows, point) is not { } gap)
         {
             _pointerReorder?.HideInsertion();
             _pointerReorder?.ClearRowPreview();
             return;
         }
-        var rows = page.Devices.Children.OfType<FrameworkElement>().ToArray();
-        var source = Array.IndexOf(PeripheralVisibleOrder(page), id);
-        if (source < 0) return;
         _pointerReorder?.PreviewList(rows, source, gap, page.Devices.Spacing);
     }
 

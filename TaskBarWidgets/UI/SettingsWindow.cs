@@ -195,7 +195,7 @@ public sealed partial class SettingsWindow : Window
         };
         _connection.ConnectionChanged += OnConnectionChanged;
         AppWindow.Closing += (_, args) => {
-            CancelModulePointerDrag();
+            CancelReorder();
             if (_shutdown || _closed) return;
             args.Cancel = true;
             CloseDeferred();
@@ -362,7 +362,7 @@ public sealed partial class SettingsWindow : Window
     private void CloseConfirmed()
     {
         CancelWeatherPage();
-        CancelModulePointerDrag();
+        CancelReorder();
         DeactivateCardMicaPreview();
         _shutdown = true; // Bypass only the already-completed close confirmation.
         Dismissed?.Invoke();
@@ -699,7 +699,7 @@ public sealed partial class SettingsWindow : Window
         PageRenderCount++;
         _settingReadbacks.Clear();
         _storageStatus = null;
-        CancelModulePointerDrag();
+        CancelReorder();
         if (_currentPage != "quickCardsWeather") CancelWeatherPage();
         if (_currentPage != "peripheralBattery") _peripheralPage = null;
         _moduleDropTargets.Clear();
