@@ -63,6 +63,8 @@ namespace Cards
         constexpr UINT_PTR IdleTimer = 0xCD03;
         constexpr UINT_PTR WarmupTimer = 0xCD04;
         constexpr UINT_PTR AiUsageTimer = 0xCD05;
+        constexpr UINT_PTR BackdropIdleTimer = 0xCD06;
+        constexpr UINT BackdropIdleMilliseconds = 30 * 1000;
         constexpr UINT IdleMilliseconds = 10 * 60 * 1000;
         constexpr UINT WarmupMilliseconds = 250;
 
@@ -193,6 +195,7 @@ namespace Cards
         ULONGLONG errorUntil{};
         std::chrono::steady_clock::time_point lastInteraction{};
         bool idleArmed{};
+        ULONGLONG backdropIdleDeadline{};
         bool warmupPending{};
         bool startupWarmup{ true };
         bool warmupConfigReady{};
@@ -401,6 +404,7 @@ namespace Cards
         void CancelWarmup();
         void WarmHiddenCards();
         void UpdateIdleTimer();
+        void UpdateBackdropIdleTimer();
         void RequestInitialState();
         std::wstring RequestTraffic(bool browse = false);
         void BrowseTraffic(int weeks, bool today = false);
@@ -607,6 +611,7 @@ namespace Cards
         RestoreBackdropWindows(preserveGlass);
         // Drop renderer effect inputs before the final D3D destruction flush.
         if (releaseResources) backdrop.ReleaseResources();
+        UpdateBackdropIdleTimer();
         const bool resourcesReleased = backdrop.TakeResourcesReleased();
         // Configuring an ordinary Mica or solid card should not flush the D3D
         // immediate context and evict the device caches on every single open.
@@ -1314,9 +1319,28 @@ namespace Cards
         ScheduleWarmup();
     }
 
+    void CardHost::Impl::UpdateBackdropIdleTimer()
+    {
+        // Reuse the stopped WGC pool for a quick reopen. Its full-monitor
+        // textures need not stay resident as long as the much smaller cards.
+        if (!window) return;
+        const bool pending = !visible && !groupMoving && !shuttingDown && backdrop.ResourcesRetained();
+        if (pending && !backdropIdleDeadline)
+        {
+            if (SetTimer(window, BackdropIdleTimer, BackdropIdleMilliseconds, nullptr))
+                backdropIdleDeadline = GetTickCount64() + BackdropIdleMilliseconds;
+        }
+        else if (!pending && backdropIdleDeadline)
+        {
+            KillTimer(window, BackdropIdleTimer);
+            backdropIdleDeadline = 0;
+        }
+    }
+
     void CardHost::Impl::UpdateIdleTimer()
     {
         if (!window) return;
+        UpdateBackdropIdleTimer();
         // AI refreshes and repeated config messages are not user activity.
         // Resetting an existing Win32 timer here would postpone release forever.
         // Even a fully disabled group can own the graphics device created
@@ -2311,6 +2335,13 @@ namespace Cards
                 if (keys == IdleTimer)
                 {
                     self->OnIdle();
+                }
+                else if (keys == BackdropIdleTimer)
+                {
+                    // Ignore a stale queued timer after a reopen or a new hide.
+                    if (self->backdropIdleDeadline && GetTickCount64() >= self->backdropIdleDeadline &&
+                        !self->visible && !self->groupMoving && !self->backdrop.Running())
+                        self->StopBackdrop(false, false, true);
                 }
                 else if (keys == WarmupTimer) self->WarmHiddenCards();
                 else if (keys == AiUsageTimer)

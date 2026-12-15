@@ -1472,7 +1472,11 @@ int wmain(int argc, wchar_t** argv)
                 PumpFor(200);
                 Require(popup.Visible() && IsWindowVisible(popupWindow), "reopen cancels pending popup hide");
                 popup.Hide();
-                PumpFor(200);
+                // Completion is dispatched by the compositor, independently of
+                // the animation clock. Wait for that notification with a bound.
+                const auto hideDeadline = GetTickCount64() + 1000;
+                while (IsWindowVisible(popupWindow) && GetTickCount64() < hideDeadline)
+                    Require(PumpFor(10, popupWindow) == 0, "popup exit has no window frame timer");
                 Require(!IsWindowVisible(popupWindow), "animated popup eventually hides");
                 popup.Show(L"output", items, RECT{0, 0, 100, 30}, true);
                 PumpFor(200);
@@ -1688,6 +1692,11 @@ int wmain(int argc, wchar_t** argv)
             host.Toggle(firstAnchor);
             WaitForCards(host, 4);
             auto shownWindows = ProbeWindows(L"TaskBarWidgetsCardWindow");
+            const auto runningHost = ProbeWindows(L"TaskBarWidgetsCardHost");
+            Require(runningHost.size() == 1, "single diagnostic host");
+            PostMessageW(runningHost.front(), WM_TIMER, 0xCD06, 0);
+            PumpFor(40);
+            Require(host.Visible() && VisibleProbeCards() == 4, "stale backdrop timeout cannot close the reopened group");
             std::sort(preparedWindows.begin(), preparedWindows.end());
             std::sort(shownWindows.begin(), shownWindows.end());
             Require(preparedWindows == shownWindows, "first open must reuse startup windows");
