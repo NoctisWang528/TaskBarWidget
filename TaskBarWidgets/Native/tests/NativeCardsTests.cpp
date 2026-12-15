@@ -410,6 +410,7 @@ void WriteTrafficPreviews(Cards::Graphics& graphics, const wchar_t* directory);
 void WritePeripheralPreviews(Cards::Graphics& graphics, const wchar_t* directory);
 void TestCardRenderingStability(Cards::Graphics& graphics);
 void TestPeripheralAliasesAndLayout(Cards::Graphics& graphics);
+void TestCardSnapshotOwnership();
 void TestMediaRedraw(Cards::CardEnvironment environment);
 void TestCardMaterials(Cards::CardEnvironment environment, const Cards::Snapshot& snapshot);
 void TestLiquidGlassRendering(Cards::Graphics& graphics,
@@ -991,6 +992,7 @@ int wmain(int argc, wchar_t** argv)
         }
         if (argc == 2 && wcscmp(argv[1], L"--host-contract") == 0)
         {
+            TestCardSnapshotOwnership();
             {
                 using namespace Cards;
                 Snapshot state;
@@ -1225,6 +1227,7 @@ int wmain(int argc, wchar_t** argv)
             CheckPeripheralBattery(environment);
             CheckAiUsage(environment);
             CheckCardMotion(environment, snapshot);
+            TestCardSnapshotOwnership();
             TestMediaRedraw(environment);
             TestCardRenderingStability(graphics);
             {

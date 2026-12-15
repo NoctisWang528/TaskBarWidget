@@ -671,27 +671,53 @@ namespace Cards
             if (modeChanged || valuesChanged) CapturePage();
             else if (changed) ResetPageAnimation();
             const bool statusChanged = snapshot.statusText != value.statusText;
-            snapshot = value;
+            snapshot.peripheralBattery = incoming;
+            snapshot.statusText = value.statusText;
             peripheralPage = snapshot.peripheralBattery.ClampPage(modeChanged ? 0 : peripheralPage);
             impl->dirty |= changed || statusChanged;
             if (visible) Paint();
             if (modeChanged || valuesChanged) AnimatePageContent(0);
             return;
         }
+        // The host owns the complete snapshot. Only retain data drawn by
+        // this window, especially when other cards carry large image URIs.
+        if (kind != Kind::Media)
+        {
+            switch (kind)
+            {
+            case Kind::Weather:
+            {
+                const bool forecast = snapshot.weather.forecastView;
+                const int offset = snapshot.weather.forecastOffset;
+                snapshot.weather = value.weather;
+                snapshot.weather.forecastView = forecast;
+                snapshot.weather.forecastOffset = snapshot.weather.ClampOffset(offset);
+                break;
+            }
+            case Kind::Device: snapshot.audio = value.audio; break;
+            case Kind::Traffic: snapshot.traffic = value.traffic; break;
+            case Kind::AiUsage: snapshot.aiUsage = value.aiUsage; break;
+            case Kind::Update: snapshot.update = value.update; break;
+            default: return;
+            }
+            snapshot.statusText = value.statusText;
+            UpdateTimer();
+            impl->dirty = true;
+            if (visible) Paint();
+            return;
+        }
         const auto now = GetTickCount64();
-        const bool stableChanged = kind == Kind::Media &&
-            (StableMedia(value.media) != StableMedia(snapshot.media) || !SameSources(value.media, snapshot.media));
-        const bool regionsChanged = kind == Kind::Media &&
-            (value.media.canSeek != snapshot.media.canSeek || value.media.canPrevious != snapshot.media.canPrevious ||
-                value.media.canNext != snapshot.media.canNext || value.media.canPlayPause != snapshot.media.canPlayPause ||
-                value.media.sources.empty() != snapshot.media.sources.empty());
-        const bool lyricsChanged = kind == Kind::Media && VisibleLyrics(value.lyrics) != VisibleLyrics(snapshot.lyrics);
-        const bool mediaChanged = stableChanged || (kind == Kind::Media &&
-            (lyricsChanged ||
-                value.lyrics.wordScan != impl->scanProgress ||
-                value.media.coverDataUrl != snapshot.media.coverDataUrl || value.media.coverKey != snapshot.media.coverKey ||
-                value.media.position != impl->mediaPosition || value.media.duration != snapshot.media.duration ||
-                value.media.canSeek != snapshot.media.canSeek || value.statusText != snapshot.statusText));
+        const bool sourcesChanged = !SameSources(value.media, snapshot.media);
+        const bool stableChanged = sourcesChanged || StableMedia(value.media) != StableMedia(snapshot.media);
+        const bool regionsChanged = value.media.canSeek != snapshot.media.canSeek ||
+            value.media.canPrevious != snapshot.media.canPrevious || value.media.canNext != snapshot.media.canNext ||
+            value.media.canPlayPause != snapshot.media.canPlayPause ||
+            value.media.sources.empty() != snapshot.media.sources.empty();
+        const bool lyricsChanged = VisibleLyrics(value.lyrics) != VisibleLyrics(snapshot.lyrics);
+        const bool mediaChanged = stableChanged || lyricsChanged || value.lyrics.wordScan != impl->scanProgress ||
+            value.media.coverDataUrl != snapshot.media.coverDataUrl || value.media.coverKey != snapshot.media.coverKey ||
+            value.media.position != impl->mediaPosition || value.media.duration != snapshot.media.duration ||
+            value.media.canSeek != snapshot.media.canSeek || value.statusText != snapshot.statusText;
         // Snapshots also carry lyrics, audio and icons. Repeated positions must
         // not rewind the local clock between real timeline updates.
         const bool newPosition = !impl->mediaPositionTick || value.media.position != impl->mediaPosition ||
@@ -707,7 +733,7 @@ namespace Cards
         const double previousPaintedScan = snapshot.lyrics.wordScan;
         const bool newLyrics = value.lyrics.revision != impl->lyricsRevision || !sameLine || !samePlayback ||
             value.lyrics.wordScan != impl->scanProgress;
-        if (visible && kind == Kind::Media && !sameLine && value.lyrics.animateTransition && !environment.reducedMotion &&
+        if (visible && !sameLine && value.lyrics.animateTransition && !environment.reducedMotion &&
             !snapshot.lyrics.current.empty())
         {
             impl->lyricPrevious = snapshot.lyrics.current;
@@ -744,7 +770,7 @@ namespace Cards
         if (!sameLine)
             impl->lyricLineStarted = GetTickCount64();
         impl->lyricLineIndex = value.lyrics.currentLineIndex;
-        if (kind == Kind::Media && value.media.coverKey != impl->coverKey)
+        if (value.media.coverKey != impl->coverKey)
         {
             if (environment.graphics && impl->previousCoverData != value.media.coverDataUrl)
                 environment.graphics->ForgetImage(impl->previousCoverData);
@@ -757,56 +783,43 @@ namespace Cards
             impl->coverKey = value.media.coverKey;
             impl->coverFadeStart = fade ? now : 0;
         }
-        if (kind == Kind::Media)
+        if (stableChanged)
         {
-            // Other cards' history, weather and audio lists never enter the media display copy.
-            if (stableChanged)
-            {
-                snapshot.media.title = value.media.title;
-                snapshot.media.artist = value.media.artist;
-                snapshot.media.source = value.media.source;
-                snapshot.media.selectedSourceId = value.media.selectedSourceId;
-                if (!SameSources(value.media, snapshot.media)) snapshot.media.sources = value.media.sources;
-                snapshot.media.isPlaying = value.media.isPlaying;
-                snapshot.media.canPrevious = value.media.canPrevious;
-                snapshot.media.canNext = value.media.canNext;
-                snapshot.media.canPlayPause = value.media.canPlayPause;
-            }
-            if (snapshot.media.coverDataUrl != value.media.coverDataUrl) snapshot.media.coverDataUrl = value.media.coverDataUrl;
-            if (snapshot.media.coverKey != value.media.coverKey) snapshot.media.coverKey = value.media.coverKey;
-            snapshot.media.position = value.media.position;
-            snapshot.media.duration = value.media.duration;
-            snapshot.media.canSeek = value.media.canSeek;
-            snapshot.media.revision = value.media.revision;
-            if (lyricsChanged) snapshot.lyrics = value.lyrics;
-            snapshot.lyrics.revision = value.lyrics.revision;
-            snapshot.lyrics.progress = value.lyrics.progress;
-            snapshot.lyrics.wordScan = value.lyrics.wordScan;
-            if (snapshot.statusText != value.statusText) snapshot.statusText = value.statusText;
-            impl->mediaStaticDirty |= stableChanged || regionsChanged;
-            impl->mediaRegionsDirty |= regionsChanged;
+            snapshot.media.title = value.media.title;
+            snapshot.media.artist = value.media.artist;
+            snapshot.media.source = value.media.source;
+            snapshot.media.selectedSourceId = value.media.selectedSourceId;
+            if (sourcesChanged) snapshot.media.sources = value.media.sources;
+            snapshot.media.isPlaying = value.media.isPlaying;
+            snapshot.media.canPrevious = value.media.canPrevious;
+            snapshot.media.canNext = value.media.canNext;
+            snapshot.media.canPlayPause = value.media.canPlayPause;
         }
-        else if (kind == Kind::Weather)
-        {
-            const bool forecast = snapshot.weather.forecastView;
-            const int offset = snapshot.weather.forecastOffset;
-            snapshot = value;
-            snapshot.weather.forecastView = forecast;
-            snapshot.weather.forecastOffset = snapshot.weather.ClampOffset(offset);
-        }
-        else snapshot = value;
+        if (snapshot.media.coverDataUrl != value.media.coverDataUrl) snapshot.media.coverDataUrl = value.media.coverDataUrl;
+        if (snapshot.media.coverKey != value.media.coverKey) snapshot.media.coverKey = value.media.coverKey;
+        snapshot.media.position = value.media.position;
+        snapshot.media.duration = value.media.duration;
+        snapshot.media.canSeek = value.media.canSeek;
+        snapshot.media.revision = value.media.revision;
+        if (lyricsChanged) snapshot.lyrics = value.lyrics;
+        snapshot.lyrics.revision = value.lyrics.revision;
+        snapshot.lyrics.progress = value.lyrics.progress;
+        snapshot.lyrics.wordScan = value.lyrics.wordScan;
+        if (snapshot.statusText != value.statusText) snapshot.statusText = value.statusText;
+        impl->mediaStaticDirty |= stableChanged || regionsChanged;
+        impl->mediaRegionsDirty |= regionsChanged;
         if (forwardScan) snapshot.lyrics.wordScan = std::max(snapshot.lyrics.wordScan, previousPaintedScan);
         if (newPosition)
         {
             impl->mediaPosition = value.media.position;
             impl->mediaPositionTick = now;
         }
-        else if (kind == Kind::Media && snapshot.media.isPlaying)
+        else if (snapshot.media.isPlaying)
             snapshot.media.position = previousPaintedPosition;
-        if (kind == Kind::Media && impl->sliderId && impl->sliderSeeking && snapshot.media.canSeek)
+        if (impl->sliderId && impl->sliderSeeking && snapshot.media.canSeek)
             snapshot.media.position = impl->sliderRatio * snapshot.media.duration;
         UpdateTimer();
-        impl->dirty |= kind != Kind::Media || mediaChanged;
+        impl->dirty |= mediaChanged;
         if (visible) Paint();
     }
 

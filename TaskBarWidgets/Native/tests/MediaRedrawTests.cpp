@@ -73,6 +73,41 @@ namespace
     }
 }
 
+// No HWND, device or real user data. Each painter reads only its own payload.
+void TestCardSnapshotOwnership()
+{
+    using namespace Cards;
+    MediaServices services;
+    Snapshot input;
+    input.statusText = L"fixture";
+    input.media.coverDataUrl.assign(512 * 1024, L'X');
+    input.media.sources.emplace_back().iconDataUrl.assign(4096, L'Z');
+    input.lyrics.current = L"lyrics";
+    input.audio.outputs.resize(3);
+    input.traffic.days.resize(84);
+    input.weather.forecast.resize(7);
+    input.peripheralBattery.devices.resize(2);
+    input.aiUsage.providerName = L"fixture provider";
+    input.update.phase = L"ready";
+    for (Kind kind : AllKinds)
+    {
+        CardWindow card(kind, services);
+        card.SetSnapshot(input);
+        card.SetSnapshot(input);
+        const auto& actual = card.CurrentSnapshot();
+        Require(actual.statusText == input.statusText, "card status is shared");
+        Require((actual.media.coverDataUrl.size() == input.media.coverDataUrl.size()) == (kind == Kind::Media) &&
+            !actual.media.sources.empty() == (kind == Kind::Media) &&
+            !actual.lyrics.current.empty() == (kind == Kind::Media), "only media retains cover, icons and lyrics");
+        Require(!actual.audio.outputs.empty() == (kind == Kind::Device) &&
+            !actual.traffic.days.empty() == (kind == Kind::Traffic) &&
+            !actual.weather.forecast.empty() == (kind == Kind::Weather) &&
+            !actual.peripheralBattery.devices.empty() == (kind == Kind::PeripheralBattery) &&
+            (actual.aiUsage.providerName == input.aiUsage.providerName) == (kind == Kind::AiUsage) &&
+            actual.update.Visible() == (kind == Kind::Update), "window retains only its own card data");
+    }
+}
+
 // Link into the isolated native-card diagnostic and call after its shared
 // compositor/device setup. No pipe, player, audio device or weather HTTP is used.
 void TestMediaRedraw(Cards::CardEnvironment environment)
