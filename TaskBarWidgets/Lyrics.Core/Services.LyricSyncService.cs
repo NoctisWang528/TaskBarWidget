@@ -12,7 +12,7 @@ public sealed class LyricSyncService : IDisposable
     private static readonly TimeSpan DefaultMetadataStabilizationDelay = TimeSpan.FromMilliseconds(750);
     private static readonly TimeSpan[] NetworkRetryDelays = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5)];
 
-    private readonly ILyricResolutionCoordinator _coordinator;
+    private readonly Lazy<ILyricResolutionCoordinator> _coordinator;
     private readonly Func<string?, TimeSpan> _getPlayerLeadTime;
     private readonly Func<TrackInfo?, string?, TimeSpan> _getTrackLeadTime;
     private readonly Func<CancellationToken, Task>? _prepareTrackOffsets;
@@ -47,6 +47,18 @@ public sealed class LyricSyncService : IDisposable
         TimeSpan? metadataStabilizationDelay = null,
         TimeProvider? timeProvider = null,
         Func<CancellationToken, Task>? prepareTrackOffsets = null)
+        : this(new Lazy<ILyricResolutionCoordinator>(coordinator ?? throw new ArgumentNullException(nameof(coordinator))),
+            getPlayerLeadTime, getTrackLeadTime, metadataStabilizationDelay, timeProvider, prepareTrackOffsets)
+    {
+    }
+
+    public LyricSyncService(
+        Lazy<ILyricResolutionCoordinator> coordinator,
+        Func<string?, TimeSpan>? getPlayerLeadTime = null,
+        Func<TrackInfo?, string?, TimeSpan>? getTrackLeadTime = null,
+        TimeSpan? metadataStabilizationDelay = null,
+        TimeProvider? timeProvider = null,
+        Func<CancellationToken, Task>? prepareTrackOffsets = null)
     {
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
         _getPlayerLeadTime = getPlayerLeadTime ?? (_ => TimeSpan.Zero);
@@ -64,6 +76,7 @@ public sealed class LyricSyncService : IDisposable
 
     public Task<LyricDisplayFrame> GetDisplayFrameAsync(PlaybackSnapshot snapshot)
     {
+        ObjectDisposedException.ThrowIf(_isDisposed, this);
         if (snapshot.Track == null)
         {
             CancelPendingSearch();
@@ -264,7 +277,8 @@ public sealed class LyricSyncService : IDisposable
 
             searchTrack = track;
             _lastSearchDuration = NormalizeDuration(track.Duration);
-            var result = await _coordinator.ResolveWithResultAsync(track, cts.Token);
+            var coordinator = _coordinator.Value;
+            var result = await coordinator.ResolveWithResultAsync(track, cts.Token);
             for (var retry = 0; result.Lyrics is null &&
                 result.Status == LyricResolutionStatus.TransientFailure && retry < NetworkRetryDelays.Length; retry++)
             {
@@ -277,7 +291,7 @@ public sealed class LyricSyncService : IDisposable
                 if (_currentTrack is not { } retryTrack) return;
                 track = retryTrack;
                 _lastSearchDuration = NormalizeDuration(track.Duration);
-                result = await _coordinator.ResolveWithResultAsync(track, cts.Token);
+                result = await coordinator.ResolveWithResultAsync(track, cts.Token);
             }
             var resolved = result.Lyrics;
             if (resolved is null)
@@ -515,7 +529,7 @@ public sealed class LyricSyncService : IDisposable
 
         _isDisposed = true;
         CancelPendingSearch();
-        _coordinator.Dispose();
+        if (_coordinator.IsValueCreated) _coordinator.Value.Dispose();
     }
 
 }

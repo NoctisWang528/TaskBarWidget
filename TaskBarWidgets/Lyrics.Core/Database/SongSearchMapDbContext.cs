@@ -11,11 +11,10 @@ public class SongSearchMapDbContext : DbContext
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
-        var directory = AppDataPaths.LyricsDirectory;
-        Directory.CreateDirectory(directory);
+        Directory.CreateDirectory(AppDataPaths.LyricsDirectory);
         optionsBuilder.UseSqlite(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
         {
-            DataSource = Path.Combine(directory, "song_maps.db")
+            DataSource = AppDataPaths.SongMappingsPath
         }.ConnectionString);
     }
 

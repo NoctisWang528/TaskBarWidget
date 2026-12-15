@@ -19,6 +19,9 @@ public static class AppDataPaths
     public static string ConfigDirectory => Path.Combine(RootDirectory, "config");
     public static string HistoryDirectory => Path.Combine(RootDirectory, "history");
     public static string LyricsDirectory => Path.Combine(RootDirectory, "lyrics");
+    internal static string TrackOffsetsPath => Path.Combine(LyricsDirectory, "user_data.db");
+    internal static string SongMappingsPath => Path.Combine(LyricsDirectory, "song_maps.db");
+
     public static string CacheDirectory => Path.Combine(RootDirectory, "cache");
     public static string LyricCacheDirectory => Path.Combine(CacheDirectory, "lyrics");
     public static string SecretsDirectory => Path.Combine(RootDirectory, "secrets");

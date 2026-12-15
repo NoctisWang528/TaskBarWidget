@@ -26,11 +26,21 @@ internal sealed class AppCompositionRoot : IDisposable
         AppSettings settings,
         TrackLyricOffsetStore trackLyricOffsetStore)
     {
+        return new LyricSyncService(
+            new Lazy<ILyricResolutionCoordinator>(() => CreatePlaybackCoordinator(settings)),
+            sourceApp => TimeSpan.FromMilliseconds(settings.GetPlayerLyricOffsetMilliseconds(sourceApp)),
+            (track, lyricSource) => TimeSpan.FromMilliseconds(
+                trackLyricOffsetStore.GetOffsetMilliseconds(track, lyricSource)),
+            prepareTrackOffsets: trackLyricOffsetStore.PrepareAsync);
+    }
+
+    private ILyricResolutionCoordinator CreatePlaybackCoordinator(AppSettings settings)
+    {
         var pipeline = CreateLyricPipeline(settings);
         var localProvider = settings.EnableLocalLyrics && settings.LocalMusicFolders.Count > 0
             ? new LocalLyricProvider(settings.LocalMusicFolders)
             : null;
-        var coordinator = new LyricResolutionCoordinator(
+        return new LyricResolutionCoordinator(
             pipeline.Sources,
             pipeline.Decoders,
             pipeline.Parsers,
@@ -38,12 +48,6 @@ internal sealed class AppCompositionRoot : IDisposable
             localProvider: localProvider,
             resolvedLyricCache: _resolvedLyricCache,
             sourceSelectionResolver: pipeline.SelectSources);
-        return new LyricSyncService(
-            coordinator,
-            sourceApp => TimeSpan.FromMilliseconds(settings.GetPlayerLyricOffsetMilliseconds(sourceApp)),
-            (track, lyricSource) => TimeSpan.FromMilliseconds(
-                trackLyricOffsetStore.GetOffsetMilliseconds(track, lyricSource)),
-            prepareTrackOffsets: trackLyricOffsetStore.PrepareAsync);
     }
 
     public LyricDiagnosticRunner CreateLyricDiagnosticRunner(AppSettings settings)

@@ -87,12 +87,14 @@ public sealed class DeferredDatabaseTests : IDisposable
     }
 
     [Fact]
-    public void FirstMapReadCreatesASchemaAndPreservesExistingMappings()
+    public void MissingMappingIsAReadOnlyMissAndNewMappingsArePickedUp()
     {
         var path = Path.Combine(AppDataPaths.LyricsDirectory, "song_maps.db");
         var resolver = new SongSearchMapResolver();
         Assert.False(File.Exists(path));
         Assert.Equal(Track.Title, resolver.Resolve(Track).Title);
+        Assert.False(File.Exists(path));
+        SongSearchMapDbContext.InitializeDatabase();
         using (var context = new SongSearchMapDbContext())
         {
             context.SongSearchMaps.Add(new SongSearchMap {
@@ -101,7 +103,7 @@ public sealed class DeferredDatabaseTests : IDisposable
             });
             context.SaveChanges();
         }
-        var result = new SongSearchMapResolver().Resolve(Track);
+        var result = resolver.Resolve(Track);
         Assert.Equal("Mapped", result.Title);
         Assert.Equal("Alternate", result.Artist);
     }
@@ -114,12 +116,77 @@ public sealed class DeferredDatabaseTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             resolver.ResolveAsync(Track, new CancellationToken(true)).AsTask());
         Assert.False(File.Exists(path));
+        Directory.CreateDirectory(AppDataPaths.LyricsDirectory);
+        File.WriteAllBytes(path, []);
         var results = await Task.WhenAll(Enumerable.Range(0, 6).Select(i =>
             (i % 2 == 0 ? resolver : new SongSearchMapResolver()).ResolveAsync(Track, default).AsTask()));
         Assert.All(results, result => Assert.Equal(Track.Title, result.Title));
         Assert.True(File.Exists(path));
         using var context = new SongSearchMapDbContext();
         Assert.Empty(context.SongSearchMaps);
+    }
+
+    [Fact]
+    public async Task ExistingEmptyTablesStayColdAndFirstWriteMakesDataDiscoverable()
+    {
+        using (var context = new UserDataDbContext()) context.Database.EnsureCreated();
+        SongSearchMapDbContext.InitializeDatabase();
+        Assert.False(LyricDatabase.HasOffsets());
+        Assert.False(LyricDatabase.HasMappings());
+        using var store = new TrackLyricOffsetStore();
+        await store.PrepareAsync();
+        Assert.Equal(0, store.GetOffsetMilliseconds(Track, "QQMusic"));
+        Assert.True((await store.SetOffsetAsync(Track, "QQMusic", 105)).IsSaved);
+        Assert.True(LyricDatabase.HasOffsets());
+        using var reloaded = new TrackLyricOffsetStore();
+        Assert.Equal(105, reloaded.GetOffsetMilliseconds(Track, "QQMusic"));
+        Assert.False(LyricDatabase.HasMappings());
+    }
+
+    [Fact]
+    public async Task FreshPlaybackSkipsTheMissingOffsetDatabaseUntilTheFirstWrite()
+    {
+        var path = Path.Combine(AppDataPaths.LyricsDirectory, "user_data.db");
+        using var store = new TrackLyricOffsetStore();
+        await store.PrepareAsync();
+        Assert.Equal(0, store.GetOffsetMilliseconds(Track, "QQMusic"));
+        Assert.False(File.Exists(path));
+        Assert.True((await store.SetOffsetAsync(Track, "QQMusic", 155)).IsSaved);
+        Assert.True(File.Exists(path));
+        Assert.Equal(155, store.GetOffsetMilliseconds(Track, "QQMusic"));
+        Assert.Equal(0, store.GetOffsetMilliseconds(Track with { Artist = "Changed" }, "QQMusic"));
+        Assert.Equal(155, store.GetOffsetMilliseconds(Track, "QQMusic"));
+        Assert.Equal(0, store.GetOffsetMilliseconds(Track, "Other"));
+        Assert.Equal(155, store.GetOffsetMilliseconds(Track, "QQMusic"));
+        Assert.True((await store.SetOffsetAsync(Track, "QQMusic", 185)).IsSaved);
+        Assert.Equal(185, store.GetOffsetMilliseconds(Track, "QQMusic"));
+    }
+
+    [Fact]
+    public async Task NoPlaybackOrEarlyCancellationDoesNotConstructTheProviderPipeline()
+    {
+        var lazy = new Lazy<ILyricResolutionCoordinator>(() => new ImmediateLyrics());
+        using (var service = new LyricSyncService(lazy, metadataStabilizationDelay: TimeSpan.FromSeconds(30)))
+        {
+            await service.GetDisplayFrameAsync(new PlaybackSnapshot(true, TimeSpan.Zero, null));
+            await service.GetDisplayFrameAsync(new PlaybackSnapshot(true, TimeSpan.Zero, Track));
+            await service.GetDisplayFrameAsync(new PlaybackSnapshot(false, TimeSpan.Zero, null));
+        }
+        Assert.False(lazy.IsValueCreated);
+        var closed = new LyricSyncService(lazy, metadataStabilizationDelay: TimeSpan.Zero);
+        closed.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            closed.GetDisplayFrameAsync(new PlaybackSnapshot(true, TimeSpan.Zero, Track)));
+        Assert.False(lazy.IsValueCreated);
+        using (var service = new LyricSyncService(lazy, metadataStabilizationDelay: TimeSpan.Zero))
+        {
+            await service.GetDisplayFrameAsync(new PlaybackSnapshot(true, TimeSpan.Zero, Track));
+            Assert.True(lazy.IsValueCreated);
+        }
+        Assert.True(((ImmediateLyrics)lazy.Value).Disposed);
+        var installed = new ImmediateLyrics();
+        new LyricSyncService(installed).Dispose();
+        Assert.True(installed.Disposed);
     }
 
     [Fact]
@@ -204,7 +271,8 @@ public sealed class DeferredDatabaseTests : IDisposable
                     LyricTimingKind.LineTimed, LyricTimingProvenance.Synthetic, LyricPayloadFormat.Lrc),
                 KnownLyricProviders.Netease, "candidate", LyricAcquisitionKind.Remote, new Dictionary<string, string>()));
 
-        public void Dispose() { }
+        public bool Disposed { get; private set; }
+        public void Dispose() => Disposed = true;
     }
 
     public void Dispose()

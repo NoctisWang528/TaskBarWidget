@@ -17,6 +17,10 @@ public sealed class TrackLyricOffsetStore : IDisposable
     private readonly object _lifetimeGate = new();
     private readonly Func<UserDataDbContext>? _contextFactory;
     private volatile Dictionary<TrackLyricOffsetRecordKey, CachedOffset>? _offsets;
+    // Cache only the normalized lookup key. Every frame still sees committed edits.
+    private TrackInfo? _lastTrack;
+    private string? _lastSource;
+    private TrackLyricOffsetRecordKey _lastKey;
     private bool _schemaReady;
     private volatile bool _loadFailed;
     private readonly SemaphoreSlim _writeGate = new(1, 1);
@@ -54,21 +58,22 @@ public sealed class TrackLyricOffsetStore : IDisposable
 
     public TrackLyricOffsetResolution Resolve(TrackInfo? track, string? lyricSource)
     {
-        if (track is null || !TryCreateIdentity(track, lyricSource, out var identity))
-        {
+        if (track is null || string.IsNullOrWhiteSpace(lyricSource) || string.IsNullOrWhiteSpace(track.Title))
             return TrackLyricOffsetResolution.None;
-        }
-
-        if (_offsets is null && !_loadFailed)
-        {
-            Prepare(CancellationToken.None);
-        }
 
         lock (_syncRoot)
         {
-            return _offsets is null
-                ? TrackLyricOffsetResolution.None
-                : ResolveBucket(_offsets, identity.Key);
+            if (_offsets is { Count: 0 }) return TrackLyricOffsetResolution.None;
+            if (track != _lastTrack || _lastSource != lyricSource)
+            {
+                if (!TryCreateIdentity(track, lyricSource, out var identity))
+                    return TrackLyricOffsetResolution.None;
+                _lastTrack = track;
+                _lastSource = lyricSource;
+                _lastKey = identity.Key;
+            }
+            if (_offsets is null && !_loadFailed) Prepare(CancellationToken.None);
+            return _offsets is null ? TrackLyricOffsetResolution.None : ResolveBucket(_offsets, _lastKey);
         }
     }
 
@@ -84,9 +89,11 @@ public sealed class TrackLyricOffsetStore : IDisposable
 
             try
             {
-                using var context = CreateContext();
-                EnsureSchema(context, cancellationToken);
-                _offsets = LoadIndex(context, cancellationToken);
+                // A custom context can point at a different database. Only the
+                // standard context has a known path before it is constructed.
+                _offsets = _contextFactory is null && !LyricDatabase.HasOffsets()
+                    ? new()
+                    : ReadIndex(cancellationToken);
                 _loadFailed = false;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -101,6 +108,13 @@ public sealed class TrackLyricOffsetStore : IDisposable
                 Log.Error($"加载单曲歌词偏移失败: {ex.Message}");
             }
         }
+    }
+
+    private Dictionary<TrackLyricOffsetRecordKey, CachedOffset> ReadIndex(CancellationToken cancellationToken)
+    {
+        using var context = CreateContext();
+        EnsureSchema(context, cancellationToken);
+        return LoadIndex(context, cancellationToken);
     }
 
     public async Task<TrackLyricOffsetPage> QueryEntriesAsync(
@@ -551,6 +565,7 @@ public sealed class TrackLyricOffsetStore : IDisposable
         Dictionary<TrackLyricOffsetRecordKey, CachedOffset> offsets, TrackLyricOffsetRecordKey key)
     {
         var seconds = key.DurationBucketSeconds;
+        if (offsets.Count == 0) return TrackLyricOffsetResolution.None;
         if (offsets.TryGetValue(key, out var exact))
         {
             return new(exact.Milliseconds, TrackLyricOffsetMatchKind.Exact, seconds, exact.UpdatedAtUtc);
