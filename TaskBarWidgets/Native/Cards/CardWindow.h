@@ -154,6 +154,8 @@ namespace Cards
 
     private:
         void UpdateMaterial();
+        bool PreparePlacement(const RECT& targetBounds, float targetScale);
+        void PrepareShow(bool animate);
         friend class CardHost;
         struct Impl;
 

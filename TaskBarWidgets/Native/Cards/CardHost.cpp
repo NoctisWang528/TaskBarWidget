@@ -983,10 +983,38 @@ namespace Cards
         }
     }
 
+    // Initial placement, showing and topmost ordering are one transaction.
+    // Motion only changes bounds, without touching focus or popup z-order.
+    using GroupMoves = std::vector<std::pair<CardWindow*, RECT>>;
+
+    static void CommitPositions(const GroupMoves& moves, UINT flags)
+    {
+        if (moves.empty()) return;
+        const HWND after = (flags & SWP_NOZORDER) ? nullptr : HWND_TOPMOST;
+        flags |= SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        HDWP transaction = BeginDeferWindowPos(static_cast<int>(moves.size()));
+        for (const auto& [card, bounds] : moves)
+        {
+            if (!transaction) break;
+            transaction = DeferWindowPos(transaction, card->Handle(), after,
+                bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top, flags);
+        }
+        const bool committed = transaction && EndDeferWindowPos(transaction);
+        for (const auto& [card, bounds] : moves)
+        {
+            if (committed || SetWindowPos(card->Handle(), after, bounds.left, bounds.top,
+                bounds.right - bounds.left, bounds.bottom - bounds.top, flags))
+                card->CommitGroupBounds(bounds);
+            else if (flags & SWP_SHOWWINDOW)
+                card->Hide(false);
+        }
+    }
+
     void CardHost::Impl::MoveGroup(float offset)
     {
         groupOffset = offset;
-        std::vector<std::pair<CardWindow*, RECT>> moves;
+        GroupMoves moves;
+        moves.reserve(groupRestBounds.size());
         for (const auto& [kind, rest] : groupRestBounds)
         {
             if (auto* card = Card(kind); card && card->Handle())
@@ -1001,26 +1029,11 @@ namespace Cards
                         mix(from->second.right, rest.right), mix(from->second.bottom, rest.bottom)};
                 }
                 OffsetRect(&bounds, 0, static_cast<int>(std::lround(offset)));
-                moves.emplace_back(card, bounds);
+                const auto current = card->Bounds();
+                if (!EqualRect(&current, &bounds)) moves.emplace_back(card, bounds);
             }
         }
-        if (moves.empty()) return;
-        const UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER |
-            (groupReflowFrom.empty() ? SWP_NOSIZE : 0);
-        HDWP transaction = BeginDeferWindowPos(static_cast<int>(moves.size()));
-        for (const auto& [card, bounds] : moves)
-        {
-            if (!transaction) break;
-            transaction = DeferWindowPos(transaction, card->Handle(), nullptr,
-                bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top, flags);
-        }
-        const bool committed = transaction && EndDeferWindowPos(transaction);
-        for (const auto& [card, bounds] : moves)
-        {
-            if (committed || SetWindowPos(card->Handle(), nullptr, bounds.left, bounds.top,
-                bounds.right - bounds.left, bounds.bottom - bounds.top, flags))
-                card->CommitGroupBounds(bounds);
-        }
+        CommitPositions(moves, SWP_NOZORDER | (groupReflowFrom.empty() ? SWP_NOSIZE : 0));
     }
 
     void CardHost::Impl::AnimateGroup(bool showing, bool animate)
@@ -1178,6 +1191,7 @@ namespace Cards
         groupDistance = static_cast<float>(std::max(0L, bottom - groupBounds.top)) +
             Layout::EdgeReserve * placement.dpiScale;
         if (!continuing) groupOffset = animate && !reducedMotion && !highContrast ? groupDistance : 0;
+        GroupMoves reveal;
         for (const auto& slot : placement.slots)
         {
             auto* card = Card(slot.kind);
@@ -1189,6 +1203,14 @@ namespace Cards
                 GetSystemMetrics(SM_YVIRTUALSCREEN) - groupBounds.bottom - 1000);
             groupRestBounds[slot.kind] = bounds;
             OffsetRect(&bounds, 0, static_cast<int>(std::lround(groupOffset)));
+            if (showAll && visible && !card->Visible())
+            {
+                card->PreparePlacement(bounds, slot.scale);
+                EnableWindow(card->Handle(), TRUE);
+                card->PrepareShow(false);
+                reveal.emplace_back(card, bounds);
+                continue;
+            }
             const auto previous = card->Bounds();
             if (resize && card->Visible() && card->DpiScale() == slot.scale && !EqualRect(&previous, &bounds))
             {
@@ -1196,12 +1218,10 @@ namespace Cards
                 card->PrepareGroupReflow(bounds, slot.scale);
             }
             else card->Place(bounds, slot.scale);
-            if (showAll && visible)
-            {
-                EnableWindow(card->Handle(), TRUE);
-                if (!card->Visible()) card->Show(false);
-            }
+            // A reversed exit is already on screen but disabled.
+            if (showAll && visible && !IsWindowEnabled(card->Handle())) EnableWindow(card->Handle(), TRUE);
         }
+        CommitPositions(reveal, SWP_SHOWWINDOW);
         // Cards that are no longer part of the layout must hide, not linger.
         for (auto& [kind, card] : cards)
         {

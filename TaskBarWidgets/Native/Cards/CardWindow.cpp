@@ -833,6 +833,17 @@ namespace Cards
 
     void CardWindow::Place(const RECT& targetBounds, float targetScale)
     {
+        if (PreparePlacement(targetBounds, targetScale) && window)
+        {
+            SetWindowPos(window, nullptr, bounds.left, bounds.top, bounds.right - bounds.left,
+                bounds.bottom - bounds.top, SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER);
+        }
+        // Resident prewarm must produce actual pixels before the first show.
+        Paint();
+    }
+
+    bool CardWindow::PreparePlacement(const RECT& targetBounds, float targetScale)
+    {
         targetScale = targetScale > 0.0f ? targetScale : 1.0f;
         const bool reflowChanged = impl->reflowSurfaceSize.cx &&
             (impl->reflowSurfaceSize.cx != targetBounds.right - targetBounds.left ||
@@ -848,11 +859,7 @@ namespace Cards
                 impl->dynamicContent.RelativeSizeAdjustment({ 1, 1 });
             }
         }
-        if (!reflowChanged && EqualRect(&bounds, &targetBounds) && scale == targetScale)
-        {
-            Paint();
-            return;
-        }
+        if (!reflowChanged && EqualRect(&bounds, &targetBounds) && scale == targetScale) return false;
         if (scale != targetScale)
         {
             ResetPageAnimation();
@@ -863,25 +870,19 @@ namespace Cards
             bounds.right - bounds.left != targetBounds.right - targetBounds.left ||
             bounds.bottom - bounds.top != targetBounds.bottom - targetBounds.top;
         bounds = targetBounds;
-        scale = targetScale > 0.0f ? targetScale : 1.0f;
+        scale = targetScale;
         measuredHeightDip = static_cast<float>(targetBounds.bottom - targetBounds.top) / scale;
-        if (impl->corner)
+        if (contentChanged)
         {
-            impl->corner.Size({ static_cast<float>(targetBounds.right - targetBounds.left), static_cast<float>(targetBounds.bottom - targetBounds.top) });
-            impl->corner.CornerRadius({ Layout::CornerRadius * scale, Layout::CornerRadius * scale });
+            if (impl->corner)
+            {
+                impl->corner.Size({ static_cast<float>(bounds.right - bounds.left), static_cast<float>(bounds.bottom - bounds.top) });
+                impl->corner.CornerRadius({ Layout::CornerRadius * scale, Layout::CornerRadius * scale });
+            }
+            impl->dirty = impl->mediaStaticDirty = impl->mediaRegionsDirty = true;
+            UpdateMaterial();
         }
-        if (window)
-        {
-            SetWindowPos(window, HWND_TOPMOST, bounds.left, bounds.top,
-                bounds.right - bounds.left, bounds.bottom - bounds.top,
-                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER);
-        }
-        impl->dirty |= contentChanged;
-        impl->mediaStaticDirty |= contentChanged;
-        impl->mediaRegionsDirty |= contentChanged;
-        UpdateMaterial();
-        // Resident prewarm must produce actual pixels before the first show.
-        Paint();
+        return true;
     }
 
     void CardWindow::CommitGroupBounds(const RECT& targetBounds)
@@ -1086,6 +1087,13 @@ namespace Cards
         if (!window) return;
         // Snapshot/layout refreshes must not restart an entrance or cover a menu.
         if (visible) { Paint(); return; }
+        PrepareShow(animate);
+        SetWindowPos(window, HWND_TOPMOST, bounds.left, bounds.top,
+            bounds.right - bounds.left, bounds.bottom - bounds.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    void CardWindow::PrepareShow(bool animate)
+    {
         visible = true;
         // Placement and resident warmup already committed unchanged content.
         Paint();
@@ -1093,10 +1101,6 @@ namespace Cards
         EnableLiveBackdrop(environment.allowLiveCapture && impl->glassActive);
         impl->transition.Start(true, scale, animate && !environment.reducedMotion && !environment.highContrast,
             window, AnimationMilliseconds);
-        ShowWindow(window, SW_SHOWNOACTIVATE);
-        SetWindowPos(window, HWND_TOPMOST, bounds.left, bounds.top,
-            bounds.right - bounds.left, bounds.bottom - bounds.top,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW);
         UpdateTimer();
     }
 

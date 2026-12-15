@@ -1011,6 +1011,19 @@ int wmain(int argc, wchar_t** argv)
                 aborted.Stop();
                 Require(ProbeWindows(L"TaskBarWidgetsCardHost").empty(), "shutdown during startup");
             }
+            {
+                Cards::CardHost motion;
+                Require(motion.Start(nullptr, GetModuleHandleW(nullptr), true), "group motion STA");
+                Cards::Config config;
+                config.enabled[L"weather"] = true;
+                const POINT anchor{GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)};
+                motion.ApplyConfig(config);
+                WaitForHiddenCards(4);
+                motion.Toggle(anchor);
+                WaitForCards(motion, 4);
+                CheckGroupMotion(motion, anchor, config);
+                motion.Stop();
+            }
             appRuntime.Reset();
             winrt::uninit_apartment();
             return 0;
