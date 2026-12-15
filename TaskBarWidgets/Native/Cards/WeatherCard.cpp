@@ -206,7 +206,7 @@ namespace Cards::Paint
             auto& graphics = *environment.graphics;
             const auto palette = Draw::Colors(environment);
             const auto status = Status(snapshot.weather);
-            Draw::Text(context, graphics, status, environment.fontFamily, 10, 400, palette.secondary,
+            Draw::Text(context, graphics, status, environment.fontFamily, 10.5f, 400, palette.secondary,
                 Draw::Rect(left, top, left + width, top + 14));
             if (!status.empty()) Draw::AddText(regions, 450,
                 Draw::Rect(left, top, left + width, top + 14), status);
@@ -289,7 +289,7 @@ namespace Cards::Paint
         button(404, Draw::Rect(tabsLeft, 16, tabsLeft + 44, 44), L"weatherView:today", L"小时", true, !weather.forecastView);
         button(405, Draw::Rect(tabsLeft + 44, 16, tabsLeft + 88, 44), L"weatherView:forecast", L"多日", true, weather.forecastView);
         for (int tab = 0; tab < 2; ++tab)
-            Draw::Text(context, graphics, tab ? L"多日" : L"小时", environment.fontFamily, 11, 600,
+            Draw::Text(context, graphics, tab ? L"多日" : L"小时", environment.fontFamily, 12, 600,
                 (tab == 1) == weather.forecastView ? palette.primary : palette.secondary,
                 Draw::Rect(tabsLeft + tab * 44, 16, tabsLeft + (tab + 1) * 44, 44),
                 DWRITE_TEXT_ALIGNMENT_CENTER, false, false, false, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -305,7 +305,7 @@ namespace Cards::Paint
             const auto empty = EmptyText(weather);
             const float clipBottom = statusTop - 4.0f;
             context->PushAxisAlignedClip(Draw::Rect(left, 70, right, clipBottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            TextBlock(context, environment, empty, left, 70, width, 12, 400, palette.secondary);
+            TextBlock(context, environment, empty, left, 70, width, 12, 400, palette.primary);
             context->PopAxisAlignedClip();
             Draw::AddText(regions, 452, Draw::Rect(left, 70, right, clipBottom), empty);
             return;
@@ -332,7 +332,7 @@ namespace Cards::Paint
         const float conditionLeft = temperatureLeft + temperatureWidth + 8;
         text(weather.weather, conditionLeft, 59, right - conditionLeft, 22, 13, 600, palette.primary);
         const auto feelsLike = HasValue(weather.feelsLike) ? L"体感 " + Temperature(weather.feelsLike) : L"体感 --";
-        text(feelsLike, conditionLeft, 83, right - conditionLeft, 18, 10, 400, palette.secondary);
+        text(feelsLike, conditionLeft, 83, right - conditionLeft, 18, 12, 400, palette.secondary);
         Draw::AddText(regions, 410, Draw::Rect(left, 48, right, 108),
             temperature + L" · " + weather.weather + L" · " + feelsLike);
 
@@ -360,18 +360,17 @@ namespace Cards::Paint
         for (size_t i = 0; i < metrics.size(); ++i)
         {
             const float x = left + i * metricWidth;
-            text(metrics[i].label, x, 115, metricWidth - 6, 14, 9, 400, palette.secondary);
+            text(metrics[i].label, x, 115, metricWidth - 6, 14, 10.5f, 400, palette.secondary);
             text(metrics[i].value, x, 130, metricWidth - 6, 18, 11, 600, palette.primary);
             Draw::AddText(regions, 411 + static_cast<int>(i), Draw::Rect(x, 114, x + metricWidth - 4, 149),
                 metrics[i].accessible.empty() ? metrics[i].label + L" " + metrics[i].value : metrics[i].accessible);
         }
-        Draw::Line(context, D2D1::Point2F(left, 153), D2D1::Point2F(right, 153), palette.border, 0.5f);
 
         const int sunrise = Minutes(weather.sunrise), sunset = Minutes(weather.sunset);
         if (sunrise >= 0 || sunset >= 0)
         {
-            text(L"日出 " + Clock(weather.sunrise), left, 163, 75, 16, 10, 400, palette.secondary);
-            text(L"日落 " + Clock(weather.sunset), right - 75, 163, 75, 16, 10, 400, palette.secondary,
+            text(L"日出 " + Clock(weather.sunrise), left, 163, 75, 16, 11, 400, palette.secondary);
+            text(L"日落 " + Clock(weather.sunset), right - 75, 163, 75, 16, 11, 400, palette.secondary,
                 DWRITE_TEXT_ALIGNMENT_TRAILING);
             Draw::AddText(regions, 420, Draw::Rect(left, 157, right, 182),
                 L"日出 " + Clock(weather.sunrise) + L" · 日落 " + Clock(weather.sunset));
@@ -396,7 +395,7 @@ namespace Cards::Paint
                 }
             }
         }
-        else text(L"日出 / 日落时间暂无数据", left, 163, width, 18, 10, 400, palette.secondary,
+        else text(L"日出 / 日落时间暂无数据", left, 163, width, 18, 11, 400, palette.secondary,
             DWRITE_TEXT_ALIGNMENT_CENTER);
 
         // The lower panel reserves the same geometry in both views, on every page.
@@ -405,8 +404,8 @@ namespace Cards::Paint
         const size_t start = PageStart(weather.forecastOffset, count, pageSize);
         const auto page = count ? std::to_wstring(start / pageSize + 1) + L" / " +
             std::to_wstring((count + pageSize - 1) / pageSize) : L"";
-        text(weather.forecastView ? L"每日预报" : L"逐小时预报", left, 190, width - 130, 18, 11, 600, palette.primary);
-        text(page, right - 130, 192, 62, 16, 10, 400, palette.secondary, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        text(weather.forecastView ? L"每日预报" : L"逐小时预报", left, 190, width - 130, 18, 12, 600, palette.primary);
+        text(page, right - 130, 192, 62, 16, 11, 400, palette.secondary, DWRITE_TEXT_ALIGNMENT_TRAILING);
         for (int i = 0; i < 2; ++i)
         {
             const auto rect = Draw::Rect(right - 60 + i * 32, 186, right - 32 + i * 32, 210);
@@ -424,7 +423,7 @@ namespace Cards::Paint
         {
             const auto unavailable = weather.forecastView ? L"暂无每日预报" :
                 HasValue(weather.hourlyError) ? weather.hourlyError : L"当前来源暂未提供逐小时预报";
-            text(unavailable, left + 8, 251, width - 16, 40, 11, 400, palette.secondary, DWRITE_TEXT_ALIGNMENT_CENTER);
+            text(unavailable, left + 8, 251, width - 16, 40, 12, 400, palette.secondary, DWRITE_TEXT_ALIGNMENT_CENTER);
             Draw::AddText(regions, 430, Draw::Rect(left, 212, right, 322), unavailable);
         }
         else if (!weather.forecastView)
@@ -434,7 +433,7 @@ namespace Cards::Paint
             {
                 const auto& hour = weather.hourly[i];
                 const float x = left + (i - start) * column;
-                text(Clock(hour.time), x, 221, column, 18, 10, 400, palette.secondary, DWRITE_TEXT_ALIGNMENT_CENTER);
+                text(Clock(hour.time), x, 221, column, 18, 11, 400, palette.secondary, DWRITE_TEXT_ALIGNMENT_CENTER);
                 graphics.WeatherIcon(context, SymbolFromKind(hour.conditionKind), Night(hour.time), environment.dark,
                     x + (column - 30) / 2, 243, 30);
                 text(Temperature(hour.temperature), x, 278, column, 20, 13, 600, palette.primary,
@@ -442,7 +441,7 @@ namespace Cards::Paint
                 const auto rain = Precipitation(hour.precipitation, hour.precipProbability);
                 const auto probability = Unit(hour.precipProbability, L"%", 100);
                 text(probability == L"--" ? Unit(hour.precipitation, L"mm") : probability,
-                    x, 301, column, 16, 9, 400, environment.highContrast ? palette.primary : palette.accent,
+                    x, 301, column, 16, 11, 400, environment.highContrast ? palette.primary : palette.accent,
                     DWRITE_TEXT_ALIGNMENT_CENTER);
                 Draw::AddText(regions, 430 + static_cast<int>(i - start), Draw::Rect(x, 214, x + column, 320),
                     Clock(hour.time) + L" · " + Temperature(hour.temperature) + L" · 降水 " + rain);
@@ -467,7 +466,7 @@ namespace Cards::Paint
                 const auto& day = weather.forecast[i];
                 const float y = 212 + (i - start) * 22;
                 const auto label = DayLabel(day.date, weather.observedAt);
-                text(label, left, y + 4, 76, 18, 10, 400, palette.primary);
+                text(label, left, y + 4, 76, 18, 11, 400, palette.primary);
                 graphics.WeatherIcon(context, SymbolFromKind(day.dayKind), false, environment.dark, left + 77, y, 23);
                 text(Temperature(day.min), left + 106, y + 4, 34, 18, 11, 400, palette.secondary,
                     DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -507,7 +506,7 @@ namespace Cards::Paint
             const auto title = HasValue(alert.level) ? alert.level + L" · " + type : type;
             const auto description = HasValue(alert.text) ? alert.text : HasValue(alert.title) ? alert.title : title;
             const auto warning = title + L" · " + description;
-            text(warning, left, 326, width, 14, 10, 600, palette.primary);
+            text(warning, left, 326, width, 14, 10.5f, 600, palette.primary);
             Draw::AddText(regions, 452, Draw::Rect(left, 325, right, 340), warning);
         }
         StatusLine(context, snapshot, environment, left, hasAlert ? 340.0f : 326.0f, width, regions);

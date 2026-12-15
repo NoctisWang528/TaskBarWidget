@@ -156,7 +156,7 @@ namespace Cards
     }
 
     const wchar_t* DefaultPrimaryColor(bool dark) { return dark ? L"#F2FFFFFF" : L"#F2141414"; }
-    const wchar_t* DefaultSecondaryColor(bool dark) { return dark ? L"#A6FFFFFF" : L"#A6141414"; }
+    const wchar_t* DefaultSecondaryColor(bool dark) { return dark ? L"#A6FFFFFF" : L"#B0141414"; }
     const wchar_t* DefaultTranslationColor(bool dark) { return dark ? L"#B3FFFFFF" : L"#B3141414"; }
     const wchar_t* DefaultScanColor(bool dark) { return dark ? L"#FF8ED8FF" : L"#FF005FB8"; }
     const wchar_t* DefaultLyricsFont() { return L"Segoe UI Variable Text"; }

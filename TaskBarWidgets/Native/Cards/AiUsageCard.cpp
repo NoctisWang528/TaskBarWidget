@@ -60,31 +60,12 @@ namespace Cards::Paint
             swprintf_s(text, L"%02d/%02d %02d:%02d 重置", local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min);
             return text;
         }
-        // Same geometry and ramp as the traffic heatmap so the two calendars read alike.
+        // Share the palette with traffic while retaining the 12-week activity scale.
         constexpr float CellSize{ 21.0f };
         constexpr float SlotSize{ 25.0f };
         constexpr float WeekdayGutter{ 20.0f };
         constexpr float MonthsHeight{ 12.0f };
         constexpr int Weeks{ 12 };
-        Color RampColor(int level, bool dark)
-        {
-            static const wchar_t* light[] = { L"#00FFFFFF", L"#E4E9EF", L"#D3E6FB", L"#96C3EF", L"#4E97DC", L"#2365AA" };
-            static const wchar_t* night[] = { L"#00202B37", L"#343E4B", L"#284764", L"#326B9C", L"#55A1D5", L"#B4E6FF" };
-            if (level < 0) return Color{ 0, 0, 0, 0 };
-            level = std::clamp(level, 0, 5);
-            return ParseColor(dark ? night[level] : light[level], Color{});
-        }
-        Color HighContrastLevel(int level)
-        {
-            const COLORREF text = GetSysColor(COLOR_WINDOWTEXT);
-            const COLORREF highlight = GetSysColor(COLOR_HIGHLIGHT);
-            if (level <= 0) return Color{ 0, 0, 0, 0 };
-            if (level == 1)
-                return Color{ GetRValue(text) / 255.0f, GetGValue(text) / 255.0f, GetBValue(text) / 255.0f, 0.18f };
-            const float ratio = (level - 1) / 4.0f;
-            return Color{ GetRValue(highlight) / 255.0f, GetGValue(highlight) / 255.0f,
-                GetBValue(highlight) / 255.0f, 0.25f + ratio * 0.75f };
-        }
         std::wstring WindowText(int minutes)
         {
             if (minutes <= 0) return L"窗口未知";
@@ -100,21 +81,25 @@ namespace Cards::Paint
         if (!context || !environment.graphics) return;
         auto& graphics = *environment.graphics;
         const auto palette = Draw::Colors(environment);
+        const auto colors = Draw::Calendar(environment);
         const bool glassCells = interaction.glass && interaction.compositedGlass &&
             interaction.glassControls && !environment.highContrast;
-        auto state = snapshot.aiUsage;
-        // Preferences can hide a cached selection before the next reply arrives.
-        // Never render activity or monetary data for a source that is switched off.
-        const bool selectedVisible = state.ProviderVisible(state.providerId);
+        const auto& source = snapshot.aiUsage;
+        const auto visibleProviders = source.VisibleProviders();
+        const bool selectedVisible = source.ProviderVisible(source.providerId);
+        // Do not copy potentially years of history on hover. A disabled source
+        // contributes only navigation and the units used to label an empty chart.
+        AiUsageState hidden;
         if (!selectedVisible)
         {
-            state.quotas.clear(); state.balances.clear(); state.days.clear();
-            state.lifetimeTokens.reset(); state.peakDailyTokens.reset();
-            state.providerName = L"选择来源"; state.sourceLabel.clear();
-            state.status = L"disabled"; state.error = state.Visible() ? L"来源已隐藏，请选择已开启的服务" : L"打开需要查看的 AI 服务";
-            state.quotaNote.clear(); state.historyNote.clear(); state.updatedAt.clear();
+            hidden.providerName = L"选择来源";
+            hidden.providerId = source.providerId;
+            hidden.activityUtc = source.activityUtc;
+            hidden.activityUnit = source.activityUnit;
+            hidden.status = L"disabled";
+            hidden.error = source.Visible() ? L"来源已隐藏，请选择已开启的服务" : L"打开需要查看的 AI 服务";
         }
-        const auto visibleProviders = state.VisibleProviders();
+        const auto& state = selectedVisible ? source : hidden;
         const float left = Layout::Padding, right = widthDip - left, contentWidth = right - left;
         const auto text = [&](const std::wstring& value, float size, Color color, D2D1_RECT_F rect, int weight = 400,
             DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -168,9 +153,9 @@ namespace Cards::Paint
         }
         text(state.providerName.empty() ? L"选择来源" : state.providerName, 11, palette.primary,
             Draw::Rect(pagerLeft + 26, headerTop, pagerRight - 26, headerBottom), 600, Center, Middle);
-        text(L"AI用量", 14, palette.primary, Draw::Rect(left, headerTop, left + 60, headerBottom), 600,
+        text(L"AI 用量", 14, palette.primary, Draw::Rect(left, headerTop, left + 60, headerBottom), 600,
             DWRITE_TEXT_ALIGNMENT_LEADING, Middle);
-        text(state.sourceLabel, 10, palette.secondary, Draw::Rect(left + 62, headerTop + 1, pagerLeft - 6, headerBottom),
+        text(state.sourceLabel, 11, palette.secondary, Draw::Rect(left + 62, headerTop + 1, pagerLeft - 6, headerBottom),
             400, DWRITE_TEXT_ALIGNMENT_LEADING, Middle);
 
         // Hero: service limits or balances, independent of the token activity below.
@@ -186,7 +171,7 @@ namespace Cards::Paint
                 const float end = count == 1 ? right : x + columnWidth;
                 const auto amount = balance.currency + L" " + balance.available;
                 text(amount, count == 1 ? 22.0f : 18.0f, palette.primary, Draw::Rect(x, heroTop + (count == 1 ? 0 : 3), end, heroTop + 30), 600);
-                text(balance.label.empty() ? L"可用余额" : balance.label, 9, palette.secondary,
+                text(balance.label.empty() ? L"可用余额" : balance.label, 10.f, palette.secondary,
                     Draw::Rect(x, heroTop + 32, end, heroTop + 46));
                 Draw::AddText(regions, 730 + static_cast<int>(index), Draw::Rect(x, heroTop, end, heroTop + 46), amount + L"，" + balance.label);
             }
@@ -204,12 +189,12 @@ namespace Cards::Paint
                 swprintf_s(percent, L"%.0f%%", remainingPercent);
                 const auto label = quota.label.empty() ? quota.id : quota.label;
                 const auto window = WindowText(quota.windowMinutes);
-                text(percent, 22, palette.primary, Draw::Rect(x, heroTop - 2, end, heroTop + 28), 600);
+                text(percent, 23, palette.primary, Draw::Rect(x, heroTop - 2, end, heroTop + 28), 600);
                 text(L"剩余 · " + label, 10, palette.secondary, Draw::Rect(x + 56, heroTop + 7, end, heroTop + 24),
                     400, Trailing);
                 Draw::Progress(context, Draw::Rect(x, heroTop + 31, end, heroTop + 35), static_cast<float>(remainingPercent / 100.0),
                     palette.track, palette.accent, false);
-                text(window + L" · " + Reset(quota), 9, palette.secondary, Draw::Rect(x, heroTop + 38, end, heroTop + 52));
+                text(window + L" · " + Reset(quota), 10.f, palette.secondary, Draw::Rect(x, heroTop + 38, end, heroTop + 52));
                 Draw::AddText(regions, 710 + static_cast<int>(index), Draw::Rect(x, heroTop, end, heroTop + 52),
                     label + L"，" + window + L"，剩余 " + percent + L"，" + Reset(quota));
             }
@@ -222,7 +207,7 @@ namespace Cards::Paint
             Draw::AddText(regions, 712, Draw::Rect(left, heroTop, right, heroTop + 46), note + L"，无可用记录不代表用量为零");
         }
 
-        // Activity calendar, laid out exactly like the traffic heatmap.
+        // The activity calendar follows the provider time base.
         SYSTEMTIME calendar{};
         if (state.activityUtc) GetSystemTime(&calendar); else GetLocalTime(&calendar);
         using namespace std::chrono;
@@ -231,12 +216,12 @@ namespace Cards::Paint
         const auto first = monday - weeks{Weeks - 1};
         long long peak = 0;
         bool hasKnownDay = false;
-        for (const auto& [date, tokens] : state.days)
-            if (date >= Date(first) && date <= Date(today))
-            {
-                hasKnownDay = true;
-                peak = (std::max)(peak, tokens);
-            }
+        const auto lastDate = Date(today);
+        for (auto day = state.days.lower_bound(Date(first)); day != state.days.end() && day->first <= lastDate; ++day)
+        {
+            hasKnownDay = true;
+            peak = (std::max)(peak, day->second);
+        }
         const std::wstring unit = state.activityUnit == L"requests" ? L"次请求" : L"tokens";
         const std::wstring activityLabel = state.activityUnit == L"requests" ? L"请求活动" : L"Token 活动";
         const auto more = state.balances.size() > 2 ? L" · 更多余额见详情" : state.quotas.size() > 2 ? L" · 更多额度见详情" : L"";
@@ -248,17 +233,17 @@ namespace Cards::Paint
         float legendRight = right;
         const auto peakText = L"峰值 " + (hasKnownDay ? Count(peak) : std::wstring(L"—"));
         const auto peakBounds = Draw::Rect(legendRight - 80, captionTop + 1, legendRight, captionTop + 16);
-        text(peakText, 9, palette.secondary, peakBounds, 400, Trailing);
+        text(peakText, 10.f, palette.secondary, peakBounds, 400, Trailing);
         Draw::AddText(regions, 742, peakBounds, peakText);
         legendRight -= 84;
         for (int level = 5; level >= 1; --level)
         {
             legendRight -= 10;
-            const Color color = environment.highContrast ? HighContrastLevel(level) : RampColor(level, environment.dark);
+            const Color color = colors.At(level);
             Draw::FillRound(context, Draw::Rect(legendRight, captionTop + 5, legendRight + 7, captionTop + 12), 2, color);
         }
         legendRight -= 12;
-        text(L"0", 9, palette.secondary, Draw::Rect(legendRight - 8, captionTop + 1, legendRight, captionTop + 16));
+        text(L"0", 10.f, palette.secondary, Draw::Rect(legendRight - 8, captionTop + 1, legendRight, captionTop + 16));
 
         const float gridWidth = WeekdayGutter + Weeks * SlotSize;
         const float gridLeft = left + (contentWidth - gridWidth) / 2;
@@ -269,14 +254,14 @@ namespace Cards::Paint
         {
             const year_month_day start{ first + weeks{week} };
             if (week > 0 && year_month_day{ first + weeks{week - 1} }.month() == start.month()) continue;
-            text(std::to_wstring(unsigned(start.month())) + L"月", 9, palette.secondary,
+            text(std::to_wstring(unsigned(start.month())) + L"月", 10.f, palette.secondary,
                 Draw::Rect(gridLeft + WeekdayGutter + week * SlotSize, monthsTop,
                     gridLeft + WeekdayGutter + (week + 1) * SlotSize + 8, monthsTop + MonthsHeight));
         }
         static const wchar_t* weekdayNames[] = { L"一", L"", L"三", L"", L"五", L"", L"日" };
         for (int row = 0; row < 7; ++row)
             if (weekdayNames[row][0])
-                text(weekdayNames[row], 9, palette.secondary, Draw::Rect(gridLeft, gridTop + row * SlotSize,
+                text(weekdayNames[row], 10.f, palette.secondary, Draw::Rect(gridLeft, gridTop + row * SlotSize,
                     gridLeft + WeekdayGutter, gridTop + (row + 1) * SlotSize));
 
         struct Cell { D2D1_RECT_F rect; std::wstring key; long long tokens; int level; bool known, future, isToday; };
@@ -303,7 +288,7 @@ namespace Cards::Paint
         // Restrained halo under busy days, one shared mask and blur pass like the traffic card.
         if (auto* mask = environment.highContrast ? nullptr : graphics.BeginMask(context))
         {
-            const Color halo = ParseColor(environment.dark ? L"#6969BDFA" : L"#345281D3", Color{});
+            const Color halo = colors.halo;
             for (const auto& cell : cells)
             {
                 if (cell.level < 2 && !cell.isToday) continue;
@@ -318,7 +303,7 @@ namespace Cards::Paint
             const auto& cell = cells[index];
             const int id = 800 + static_cast<int>(index);
             const Color fill = cell.known
-                ? environment.highContrast ? HighContrastLevel(cell.level) : RampColor(cell.level, environment.dark)
+                ? colors.At(cell.level)
                 : cell.future ? Color{ 0, 0, 0, 0 } : WithAlpha(palette.secondary, 0.08f);
             if (glassCells)
             {
@@ -353,13 +338,13 @@ namespace Cards::Paint
         const auto todayText = current == state.days.end() ? L"—" : Count(current->second);
         const auto totals = std::wstring(state.activityUtc ? L"今日 UTC " : L"今日 ") + todayText + L" · 累计 " +
             (state.lifetimeTokens ? Count(*state.lifetimeTokens) : L"—") + L" " + unit;
-        text(totals, 10, palette.primary, Draw::Rect(left, footerTop, right - 110, footerTop + 18));
+        text(totals, 11, palette.primary, Draw::Rect(left, footerTop, right - 110, footerTop + 18));
         Draw::AddText(regions, 741, Draw::Rect(left, footerTop, right - 110, footerTop + 18), totals);
-        text(UpdatedTime(state.updatedAt), 9, palette.secondary, Draw::Rect(right - 110, footerTop + 1, right, footerTop + 18), 400, Trailing);
+        text(UpdatedTime(state.updatedAt), 10.f, palette.secondary, Draw::Rect(right - 110, footerTop + 1, right, footerTop + 18), 400, Trailing);
         const auto status = loading ? L"正在读取用量…" : !state.error.empty() ? state.error
             : state.status == L"partial" ? L"部分数据暂不可用" : state.status == L"error" ? L"读取失败，请刷新重试"
             : state.status == L"idle" ? L"等待连接所选来源" : !state.historyNote.empty() ? state.historyNote : L"额度与活动记录分别统计";
-        text(status, 9, palette.secondary, Draw::Rect(left, footerTop + 22, right, footerTop + 38));
+        text(status, 10.f, palette.secondary, Draw::Rect(left, footerTop + 22, right, footerTop + 38));
         Draw::AddText(regions, 720, Draw::Rect(left, footerTop, right, footerTop + 36), status + L"，来源 " + state.sourceLabel +
             L"，数据时间 " + state.updatedAt + L"，" + state.quotaNote + L"，" + state.historyNote + L"，淡色格=无记录，空白=未来");
     }

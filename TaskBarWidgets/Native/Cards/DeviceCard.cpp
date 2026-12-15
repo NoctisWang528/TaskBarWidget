@@ -40,18 +40,18 @@ namespace Cards::Paint
             const Draw::Palette& palette, bool busy, const Interaction& interaction, bool last = false)
         {
             Graphics& graphics = *environment.graphics;
-            Draw::Text(context, graphics, title, environment.fontFamily, 10.0f, 400, palette.secondary,
-                Draw::Rect(left, top, left + width, top + LabelHeight));
+            Draw::Text(context, graphics, title, environment.fontFamily, 11.0f, 600, palette.secondary,
+                Draw::Rect(left, top, left + width, top + LabelHeight), DWRITE_TEXT_ALIGNMENT_LEADING,
+                false, false, false, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             top += LabelHeight + 3.0f;
 
             const auto* current = Default(endpoints);
             const D2D1_RECT_F selector = Draw::Rect(left, top, left + width, top + SelectorHeight);
-            Draw::ControlBackground(context, selector, 8.0f, WithAlpha(palette.primary, 0.06f),
+            Draw::ControlBackground(context, selector, 9.0f, palette.fill,
                 palette.accent, interaction, baseId, !endpoints.empty() && !busy);
             const std::wstring name = current ? current->name : L"没有可用设备";
-            Draw::Text(context, graphics, Draw::Ellipsize(context, graphics, name, environment.fontFamily,
-                12.0f, 400, width - 44.0f), environment.fontFamily, 12.0f, 400, palette.primary,
-                Draw::Rect(selector.left + 10.0f, selector.top, selector.right - 28.0f,
+            Draw::Text(context, graphics, name, environment.fontFamily, 13.0f, 400, palette.primary,
+                Draw::Rect(selector.left + 10.0f, selector.top, selector.right - 32.0f,
                     selector.bottom), DWRITE_TEXT_ALIGNMENT_LEADING, false, false, false,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             DrawGlyph(context, Glyph::Chevron, palette.secondary, selector.right - 24.0f,
@@ -89,7 +89,7 @@ namespace Cards::Paint
             else
             {
                 Draw::ControlBackground(context, mute, muteSize / 2.0f,
-                    WithAlpha(palette.primary, muted ? 0.18f : 0.06f), palette.accent,
+                    muted ? WithAlpha(palette.primary, 0.18f) : palette.fill, palette.accent,
                     interaction, baseId + 1, controllable && !busy);
                 DrawGlyph(context, glyph, WithAlpha(palette.primary, controllable ? 0.9f : 0.4f),
                     mute.left + (muteWidth - 16) / 2, mute.top + 8, 16);
@@ -110,9 +110,10 @@ namespace Cards::Paint
             Draw::AddSlider(regions, baseId + 2,
                 Draw::Rect(sliderLeft, railTop - 9.0f, sliderRight, railTop + 12.0f),
                 L"setVolume:" + flow, title + L"音量", controllable && !busy);
-            Draw::Text(context, graphics, VolumeText(current), environment.fontFamily, 11.0f, 400,
-                palette.secondary, Draw::Rect(sliderRight + 4.0f, top + 7.0f, left + width, top + 24.0f),
-                DWRITE_TEXT_ALIGNMENT_TRAILING);
+            Draw::Text(context, graphics, VolumeText(current), environment.fontFamily, 12.0f, 600,
+                controllable ? palette.primary : palette.secondary,
+                Draw::Rect(sliderRight + 4.0f, top, left + width, top + SliderRowHeight),
+                DWRITE_TEXT_ALIGNMENT_TRAILING, false, false, false, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             top += muteSize + (last ? 0.0f : SectionGap);
             return top;
         }
@@ -147,14 +148,16 @@ namespace Cards::Paint
 
         if (!snapshot.audio.message.empty())
         {
-            Draw::Text(context, graphics, snapshot.audio.message, environment.fontFamily, 10.0f, 400,
-                palette.secondary, Draw::Rect(left, top, left + width, top + 22.0f));
+            Draw::Text(context, graphics, snapshot.audio.message, environment.fontFamily, 11.0f, 400,
+                palette.secondary, Draw::Rect(left, top, left + width, top + 22.0f),
+                DWRITE_TEXT_ALIGNMENT_LEADING, false, false, false, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         }
         else if (HasFooter(snapshot.audio))
         {
             Draw::Text(context, graphics, L"设备音量暂不可用，仍可选择其他设备。",
-                environment.fontFamily, 10.0f, 400, palette.secondary,
-                Draw::Rect(left, top, left + width, top + 22.0f));
+                environment.fontFamily, 11.0f, 400, palette.secondary,
+                Draw::Rect(left, top, left + width, top + 22.0f),
+                DWRITE_TEXT_ALIGNMENT_LEADING, false, false, false, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         }
     }
 }

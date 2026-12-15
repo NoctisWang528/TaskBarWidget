@@ -18,9 +18,9 @@ namespace Cards
     namespace
     {
         constexpr wchar_t ClassName[] = L"TaskBarWidgetsCardPopup";
-        constexpr float RowHeight = 30.0f;
+        constexpr float RowHeight = 34.0f;
         constexpr float Padding = 6.0f;
-        constexpr float TextSize = 12.0f;
+        constexpr float TextSize = 13.0f;
         constexpr float MaximumHeight = 300.0f;
         constexpr float MinimumWidth = 180.0f;
         constexpr float MaximumWidth = 320.0f;
@@ -217,15 +217,15 @@ namespace Cards
                 const auto highlight = WithAlpha(palette.accent,
                     itemIndex == selected ? 0.23f : 0.125f);
                 Draw::FillRound(context, Draw::Rect(4.0f, top + 1.0f, width - 4.0f, top + RowHeight - 1.0f),
-                    5.0f, highlight);
+                    8.0f, highlight);
             }
             Draw::Text(context, *graphics, item.name, environment.fontFamily, TextSize,
                 item.selected ? 600 : 400, item.enabled ? palette.primary : palette.secondary,
-                Draw::Rect(14.0f, top, width - 24.0f, top + RowHeight),
+                Draw::Rect(14.0f, top, width - 32.0f, top + RowHeight),
                 DWRITE_TEXT_ALIGNMENT_LEADING, false, false, false, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             if (item.selected)
-                Draw::FillRound(context, Draw::Rect(width - 18.0f, top + RowHeight / 2 - 3.0f,
-                    width - 12.0f, top + RowHeight / 2 + 3.0f), 3.0f, palette.accent);
+                DrawGlyph(context, Glyph::Check, environment.highContrast ? palette.primary : palette.accent,
+                    width - 27.0f, top + (RowHeight - 16.0f) / 2, 16.0f);
         }
         if (items.size() > static_cast<size_t>(rows))
         {

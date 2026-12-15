@@ -12,30 +12,6 @@ namespace Cards::Paint
         constexpr float Footer = Layout::TrafficCalendarBottom + 6;
         constexpr const wchar_t* Weekdays[]{ L"一", L"二", L"三", L"四", L"五", L"六", L"日" };
 
-        Color RampColor(int level, bool dark)
-        {
-            static const wchar_t* light[] = { L"#00FFFFFF", L"#E1E6EC", L"#BDDDFC", L"#79B7F7",
-                L"#3389E3", L"#1459AA" };
-            static const wchar_t* night[] = { L"#00202B37", L"#363C45", L"#284D77", L"#347FC2",
-                L"#63B6F7", L"#B4E6FF" };
-            if (level < 0) return Color{ 0, 0, 0, 0 };
-            level = std::clamp(level, 0, 5);
-            return ParseColor(dark ? night[level] : light[level], Color{});
-        }
-
-        Color HighContrastLevel(int level)
-        {
-            const COLORREF text = GetSysColor(COLOR_WINDOWTEXT);
-            const COLORREF highlight = GetSysColor(COLOR_HIGHLIGHT);
-            if (level <= 0) return Color{ 0, 0, 0, 0 };
-            if (level == 1)
-                return Color{ GetRValue(text) / 255.0f, GetGValue(text) / 255.0f,
-                    GetBValue(text) / 255.0f, 0.18f };
-            const float ratio = (level - 1) / 4.0f;
-            return Color{ GetRValue(highlight) / 255.0f, GetGValue(highlight) / 255.0f,
-                GetBValue(highlight) / 255.0f, 0.25f + ratio * 0.75f };
-        }
-
         std::wstring MonthLabel(const TrafficDay& day)
         {
             if (day.date.size() < 10) return {};
@@ -54,6 +30,7 @@ namespace Cards::Paint
         if (!context || !environment.graphics) return;
         auto& graphics = *environment.graphics;
         const auto palette = Draw::Colors(environment);
+        const auto colors = Draw::Calendar(environment);
         constexpr float left = Layout::Padding;
         const float right = widthDip - left;
         const auto& traffic = snapshot.traffic;
@@ -67,9 +44,6 @@ namespace Cards::Paint
             DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING) {
             Draw::Text(context, graphics, label, environment.fontFamily, size, weight, color, rect,
                 align, false, false, false, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        };
-        const auto colorFor = [&](int level) {
-            return environment.highContrast ? HighContrastLevel(level) : RampColor(level, environment.dark);
         };
         if (layer != TrafficLayer::Calendar)
         {
@@ -103,7 +77,7 @@ namespace Cards::Paint
             for (int level = 1; level <= 5; ++level)
             {
                 const float x = left + 17 + (level - 1) * 13.f;
-                Draw::FillRound(context, Draw::Rect(x, Footer + 9, x + 10, Footer + 19), 3, colorFor(level));
+                Draw::FillRound(context, Draw::Rect(x, Footer + 9, x + 10, Footer + 19), 3, colors.At(level));
             }
             text(L"多", 10, 400, palette.secondary, Draw::Rect(left + 84, Footer, left + 100, Footer + 28));
             const bool known = std::any_of(traffic.days.begin(), traffic.days.end(),
@@ -187,7 +161,7 @@ namespace Cards::Paint
         // encoded by the interior of a cell.
         if (auto* mask = environment.highContrast ? nullptr : graphics.BeginMask(context))
         {
-            const Color halo = ParseColor(environment.dark ? L"#6969BDFA" : L"#345281D3", Color{});
+            const Color halo = colors.halo;
             for (const auto& day : traffic.days)
             {
                 if (day.isFuture || !inGrid(day)) continue;
@@ -212,7 +186,7 @@ namespace Cards::Paint
             const bool enabled = !day.isFuture && !day.date.empty();
             const bool active = enabled && &day == selected;
             const bool focused = enabled && interaction.focused == id;
-            const auto fill = day.isFuture ? Color{0, 0, 0, 0} : colorFor(day.level);
+            const auto fill = day.isFuture ? Color{0, 0, 0, 0} : colors.At(day.level);
             const float hover = enabled ? interaction.Hover(id) : 0;
             if (glass)
             {

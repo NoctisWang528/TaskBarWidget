@@ -11,6 +11,32 @@ namespace Cards::Draw
             : winrt::Windows::UI::Color{ 255, 243, 243, 243 };
     }
 
+    Color CalendarColors::At(int level) const
+    {
+        return level < 0 ? Color{0, 0, 0, 0} : levels[std::min(5, level)];
+    }
+
+    CalendarColors Calendar(const CardEnvironment& environment)
+    {
+        CalendarColors colors{};
+        colors.levels[0] = {0, 0, 0, 0};
+        if (environment.highContrast)
+        {
+            const auto system = Colors(environment);
+            colors.levels[1] = WithAlpha(system.primary, .18f);
+            for (int level = 2; level <= 5; ++level)
+                colors.levels[level] = WithAlpha(system.accent, .25f + (level - 1) * .1875f);
+            return colors;
+        }
+        // Resolve once per calendar, outside the cell and legend loops.
+        static const wchar_t* const light[] = {L"#E1E6EC", L"#BDDDFC", L"#79B7F7", L"#3389E3", L"#2365AA"};
+        static const wchar_t* const dark[] = {L"#363C45", L"#284D77", L"#347FC2", L"#63B6F7", L"#B4E6FF"};
+        for (int i = 0; i < 5; ++i)
+            colors.levels[i + 1] = ParseColor(environment.dark ? dark[i] : light[i], Color{});
+        colors.halo = ParseColor(environment.dark ? L"#6969BDFA" : L"#345281D3", Color{});
+        return colors;
+    }
+
     Palette Colors(const CardEnvironment& environment)
     {
         Palette palette;
@@ -21,7 +47,7 @@ namespace Cards::Draw
             const COLORREF highlight = GetSysColor(COLOR_HIGHLIGHT);
             palette.primary = Color{ GetRValue(text) / 255.0f, GetGValue(text) / 255.0f,
                 GetBValue(text) / 255.0f, 1.0f };
-            palette.secondary = WithAlpha(palette.primary, 0.78f);
+            palette.secondary = palette.primary;
             palette.accent = Color{ GetRValue(highlight) / 255.0f, GetGValue(highlight) / 255.0f,
                 GetBValue(highlight) / 255.0f, 1.0f };
             palette.border = WithAlpha(palette.primary, 0.35f);

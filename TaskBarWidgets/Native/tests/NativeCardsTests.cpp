@@ -1413,7 +1413,9 @@ int wmain(int argc, wchar_t** argv)
                 }, reinterpret_cast<LPARAM>(&popupWindow));
                 Require(popupWindow != nullptr, "popup HWND");
                 const float dpi = GetDpiForWindow(popupWindow) / 96.0f;
-                const LPARAM first = MAKELPARAM(static_cast<int>(15 * dpi), static_cast<int>(21 * dpi));
+                constexpr int padding = 6;
+                constexpr int rowHeight = 34;
+                const LPARAM first = MAKELPARAM(static_cast<int>(15 * dpi), static_cast<int>((padding + rowHeight / 2) * dpi));
                 SendMessageW(popupWindow, WM_LBUTTONDOWN, MK_LBUTTON, first);
                 Require(activated == 0, "menu must not commit on press");
                 SendMessageW(popupWindow, WM_LBUTTONUP, 0, MAKELPARAM(-10, -10));
@@ -1430,10 +1432,12 @@ int wmain(int argc, wchar_t** argv)
                         reinterpret_cast<LPARAM>(&suggested));
                     const float testScale = testDpi / 96.0f;
                     const auto fixed = popup.Bounds();
+                    Require(fixed.bottom - fixed.top == std::lround((padding * 2 + rowHeight * items.size()) * testScale),
+                        "all menu rows retain their full hit target at every DPI");
                     for (const int row : {0, 2, 0, 2})
                     {
                         const int x = static_cast<int>(15 * testScale);
-                        const int y = static_cast<int>((21 + row * 30) * testScale);
+                        const int y = static_cast<int>((padding + rowHeight / 2 + row * rowHeight) * testScale);
                         SendMessageW(popupWindow, WM_MOUSEMOVE, 0, MAKELPARAM(x, y));
                         Require(popup.HitTest(POINT{fixed.left + x, fixed.top + y}) == row,
                             "popup pointer and drawing coordinates agree at every DPI");
@@ -1451,11 +1455,12 @@ int wmain(int argc, wchar_t** argv)
                 // At the start, the third row is six DIPs above its resting
                 // position; selecting that visible edge must not hit row two.
                 const POINT enteringRow{popupBounds.left + static_cast<LONG>(15 * dpi),
-                    popupBounds.top + static_cast<LONG>(61 * dpi)};
+                    popupBounds.top + static_cast<LONG>((padding + 2 * rowHeight - 4) * dpi)};
                 Require(popup.HitTest(enteringRow) == 2, "popup hit testing follows its entrance offset");
                 Require(PumpFor(250, popupWindow) == 0, "popup entrance has no window frame timer");
                 const auto settledBounds = popup.Bounds();
                 Require(EqualRect(&popupBounds, &settledBounds), "popup entrance never moves its HWND");
+                Require(popup.HitTest(enteringRow) == 1, "the same point returns to row two after motion settles");
                 popup.Hide();
                 Require(!popup.Visible() && IsWindowVisible(popupWindow), "popup exit animates after input is dismissed");
                 popup.Show(L"output", items, RECT{0, 0, 100, 30}, true);

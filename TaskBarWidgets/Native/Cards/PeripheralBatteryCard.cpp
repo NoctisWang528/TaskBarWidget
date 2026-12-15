@@ -12,9 +12,10 @@ namespace Cards::Paint
             false, false, false, false, 1);
         DWRITE_TEXT_METRICS metrics{};
         if (!natural || FAILED(natural->GetMetrics(&metrics)) || width <= 1 || height <= 1) return {};
-        const float fit = std::min((width - 1) / std::max(1.f, metrics.widthIncludingTrailingWhitespace),
-            (height - 0.5f) / std::max(1.f, metrics.height));
-        if (fit < 1) size *= fit * 0.98f;
+        // Fit the full line height in 12-DIP rows. Keep the extra safety margin for wide values only.
+        const float widthFit = (width - 1) / std::max(1.f, metrics.widthIncludingTrailingWhitespace);
+        const float heightFit = (height - 0.05f) / std::max(1.f, metrics.height);
+        size *= std::min(heightFit, widthFit < 1 ? widthFit * 0.98f : 1.f);
         return graphics.TextLayout(value, family, size, weight, width, height,
             false, false, false, false, 1, alignment);
     }
@@ -207,18 +208,27 @@ namespace Cards::Paint
             DWRITE_PARAGRAPH_ALIGNMENT vertical = DWRITE_PARAGRAPH_ALIGNMENT_NEAR)
         { Draw::Text(context, graphics, value, environment.fontFamily, size, weight, color, rect, align,
             false, false, false, vertical); };
+        const auto fittedText = [&](const std::wstring& value, float size, int weight, Color color,
+            D2D1_RECT_F rect, DWRITE_TEXT_ALIGNMENT align)
+        {
+            const auto layout = PeripheralValueLayout(graphics, value, environment.fontFamily, size, weight,
+                rect.right - rect.left, rect.bottom - rect.top, align);
+            const auto brush = graphics.Brush(context, color);
+            if (layout && brush)
+                context->DrawTextLayout({rect.left, rect.top}, layout.Get(), brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        };
         text(L"外设电量", 14, palette.primary, Draw::Rect(16, 17, 200, 38), 600);
         const auto button = [&](int id, D2D1_RECT_F rect, const std::wstring& action,
             const std::wstring& label, bool enabled = true)
         {
-            Draw::ControlBackground(context, rect, 5, palette.fill, palette.accent, interaction, id, enabled);
+            Draw::ControlBackground(context, rect, 9, palette.fill, palette.accent, interaction, id, enabled);
             Draw::AddButton(regions, id, rect, action, label, enabled);
         };
         const auto mode = Draw::Rect(widthDip - 120, 12, widthDip - 56, 40);
         button(600, mode, detailed ? L"peripheralMode:compact" : L"peripheralMode:detailed",
             detailed ? L"切换为缩略模式" : L"切换为详细模式");
         text(detailed ? L"缩略" : L"详细", 12, palette.primary,
-            mode, 400, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            mode, 600, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         const auto refresh = Draw::Rect(widthDip - 44, 12, widthDip - 16, 40);
         button(601, refresh, L"refreshPeripheralBatteries", state.refreshing ? L"正在刷新" : L"刷新", !state.refreshing);
         DrawGlyph(context, Glyph::Refresh, interaction.glass
@@ -245,7 +255,7 @@ namespace Cards::Paint
             {
                 const auto color = BatteryColor(battery, palette, environment);
                 const bool charging = battery.charging == true;
-                const float boltSize = size > 16 ? 16.f : size <= 9 ? 8.f : 10.f;
+                const float boltSize = size > 16 ? 16.f : (!detailed && multiple ? 8.f : 10.f);
                 if (charging)
                 {
                     DrawGlyph(context, Glyph::Lightning, color, rect.right - boltSize,
@@ -254,18 +264,15 @@ namespace Cards::Paint
                 }
                 const auto role = showRole ? Role(battery.role) : L"";
                 const auto label = role.empty() ? Value(battery) : role + L" " + Value(battery);
-                const auto layout = PeripheralValueLayout(graphics, label, environment.fontFamily, size,
-                    size > 16 ? 600 : 400, rect.right - rect.left, rect.bottom - rect.top, align);
-                const auto brush = Draw::Brush(context, color);
-                if (layout && brush) context->DrawTextLayout({rect.left, rect.top}, layout.Get(), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
-                if (brush) brush->Release();
+                fittedText(label, size, size > 16 || !detailed ? 600 : 400, color, rect, align);
             };
             if (detailed)
             {
                 DrawPeripheralIcon(context, device.kind, palette.primary, x, y + 8, 28);
                 DeviceName(context, graphics, device, environment, palette.primary,
                     Draw::Rect(60, y + 1, nameRight, y + 20), 13, false, names);
-                text(Status(device), 10, palette.secondary, Draw::Rect(60, y + 22, nameRight, y + 37));
+                fittedText(Status(device), 11, 400, palette.secondary, Draw::Rect(60, y + 22, nameRight, y + 37),
+                    DWRITE_TEXT_ALIGNMENT_LEADING);
                 if (!multiple && primary)
                     readingText(*primary, Draw::Rect(278, y + 7, right, y + 40),
                         primary->percentage ? 24.f : 16.f, false, DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -292,9 +299,10 @@ namespace Cards::Paint
                         right, Layout::PeripheralCompactDetailsTop + 24),
                         400, DWRITE_TEXT_ALIGNMENT_CENTER);
                 }
-                text(Status(device), 9, palette.secondary, Draw::Rect(x + 2, Layout::PeripheralCompactStatusTop,
-                    right - 2, Layout::PeripheralCompactStatusTop + Layout::PeripheralCompactStatusHeight),
-                    400, DWRITE_TEXT_ALIGNMENT_CENTER);
+                fittedText(Status(device), 10.5f, 400, palette.secondary,
+                    Draw::Rect(x + 2, Layout::PeripheralCompactStatusTop, right - 2,
+                        Layout::PeripheralCompactStatusTop + Layout::PeripheralCompactStatusHeight),
+                    DWRITE_TEXT_ALIGNMENT_CENTER);
             }
 
             std::wstring accessible = device.name + L", " + Status(device, true);
@@ -316,7 +324,7 @@ namespace Cards::Paint
                 readingText(battery, Draw::Rect(detailLeft + (batteryIndex % columns) * cellWidth,
                     top, detailLeft + (batteryIndex % columns + 1) * cellWidth - 3,
                     top + (detailed ? 15 : Layout::PeripheralCompactDetailHeight)),
-                    detailed ? 11.5f : 9.f, true, detailed ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_CENTER);
+                    detailed ? 11.5f : 10.5f, true, detailed ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_CENTER);
             }
             Layout::Region reading;
             reading.id = 610 + item; reading.type = Layout::RegionType::Text;
@@ -328,16 +336,22 @@ namespace Cards::Paint
 
         const float footer = Layout::PeripheralPagingTop(heightDip);
         text(state.refreshing ? L"正在刷新…" : L"",
-            10, palette.secondary, Draw::Rect(16, footer + 4, 220, footer + 22));
+            11, palette.secondary, Draw::Rect(16, footer + 4, 220, footer + 22));
         const auto previous = Draw::Rect(widthDip - 156, footer, widthDip - 128, footer + 24);
         const auto next = Draw::Rect(widthDip - 44, footer, widthDip - 16, footer + 24);
         const bool canPrevious = page > 0, canNext = page + 1 < state.PageCount();
         button(602, previous, L"peripheralPage:previous", L"上一页", canPrevious);
         button(603, next, L"peripheralPage:next", L"下一页", canNext);
-        text(L"‹", 16, interaction.glass ? WithAlpha(palette.primary, canPrevious ? 0.9f : 0.3f) : palette.secondary, previous,
-            400, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        text(L"›", 16, interaction.glass ? WithAlpha(palette.primary, canNext ? 0.9f : 0.3f) : palette.secondary, next,
-            400, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        const auto pageInk = [&](bool enabled)
+        {
+            if (environment.highContrast) return enabled ? palette.primary : palette.secondary;
+            if (interaction.glass) return WithAlpha(palette.primary, enabled ? 0.9f : 0.3f);
+            return enabled ? palette.primary : WithAlpha(palette.secondary, .45f);
+        };
+        text(L"‹", 18, pageInk(canPrevious), previous,
+            600, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        text(L"›", 18, pageInk(canNext), next,
+            600, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         text(std::to_wstring(page + 1) + L" / " + std::to_wstring(state.PageCount()), 11, palette.secondary,
             Draw::Rect(widthDip - 124, footer + 4, widthDip - 48, footer + 22), 400, DWRITE_TEXT_ALIGNMENT_CENTER);
     }

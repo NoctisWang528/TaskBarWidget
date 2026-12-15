@@ -27,6 +27,15 @@ namespace Cards::Draw
     };
 
     Palette Colors(const CardEnvironment& environment);
+
+    struct CalendarColors
+    {
+        Color levels[6];
+        Color halo;
+        Color At(int level) const;
+    };
+    CalendarColors Calendar(const CardEnvironment& environment);
+
     winrt::Windows::UI::Color FallbackColor(bool dark);
 
     ID2D1SolidColorBrush* Brush(ID2D1DeviceContext* context, Color color);
