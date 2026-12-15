@@ -1,6 +1,7 @@
 using System.IO;
 using System.IO.Pipes;
 using System.Text.Json;
+using TaskBarWidgets.Contracts;
 using TaskBarWidgets.Media.Integration;
 using TaskbarLyrics.App;
 using TaskbarLyrics.Core.Models;
@@ -19,7 +20,7 @@ public sealed class MediaIntegrationTests
     public void MalformedEnvelopeIsRejectedWithoutThrowing(string value)
     {
         using var document = JsonDocument.Parse(value);
-        Assert.False(MediaPipeServer.IsCommand(document.RootElement));
+        Assert.Null(JsonPipeFrame.ReadAction(document.RootElement, requireCommandType: true));
     }
 
     [Fact]

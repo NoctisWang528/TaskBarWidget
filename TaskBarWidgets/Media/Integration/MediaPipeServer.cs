@@ -6,12 +6,12 @@ using System.Threading.Channels;
 using Microsoft.Win32.SafeHandles;
 using TaskbarLyrics.App;
 using TaskBarWidgets.Media.Diagnostics;
+using TaskBarWidgets.Contracts;
 
 namespace TaskBarWidgets.Media.Integration;
 
 internal sealed class MediaPipeServer : IAsyncDisposable
 {
-    internal const int MaximumMessageBytes = 4 * 1024 * 1024;
     private const string UiExecutableName = "TaskBarWidgets.UI.exe";
     private const int ImagePathCharacters = 1024;
     private readonly string _name;
@@ -311,54 +311,31 @@ internal sealed class MediaPipeServer : IAsyncDisposable
         }
     }
 
-    private static async Task WriteAsync(Stream pipe, object value, CancellationToken cancellationToken)
+    private static ValueTask WriteAsync(Stream pipe, object value, CancellationToken cancellationToken)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(value);
-        if (bytes.Length > MaximumMessageBytes) throw new InvalidDataException("Media frame exceeds protocol limit.");
-        FootprintMetrics.NotePipeWrite(bytes.Length);
-        await pipe.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
-        await pipe.WriteAsync(new byte[] { 10 }, cancellationToken).ConfigureAwait(false);
-        await pipe.FlushAsync(cancellationToken).ConfigureAwait(false);
+        var frame = JsonPipeFrame.Encode(value, "Media frame exceeds protocol limit.");
+        FootprintMetrics.NotePipeWrite(frame.Bytes.Length);
+        return frame.WriteAsync(pipe, cancellationToken);
     }
 
     private async Task ReadCommandsAsync(Stream pipe, long generation, CancellationToken cancellationToken)
     {
-        var buffer = new byte[8192];
-        using var message = new MemoryStream();
-        while (true)
+        var frames = JsonPipeFrame.ReadAsync(pipe, "Media command exceeds protocol limit.", cancellationToken);
+        await foreach (var frame in frames.ConfigureAwait(false))
         {
-            var length = await pipe.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-            if (length == 0) return;
-            for (var i = 0; i < length; ++i)
+            try
             {
-                if (buffer[i] == 10)
-                {
-                    var bytes = message.ToArray();
-                    message.SetLength(0);
-                    try
-                    {
-                        using var json = JsonDocument.Parse(bytes);
-                        if (IsCommand(json.RootElement)) await _command(json.RootElement.Clone(), generation).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                    catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException or System.Runtime.InteropServices.COMException)
-                    {
-                        TaskbarLyrics.Core.Utilities.Log.Warn($"Rejected media command: {exception.Message}");
-                    }
-                }
-                else
-                {
-                    if (message.Length >= MaximumMessageBytes) throw new InvalidDataException("Media command exceeds protocol limit.");
-                    message.WriteByte(buffer[i]);
-                }
+                using var json = JsonDocument.Parse(frame.Bytes);
+                if (JsonPipeFrame.ReadAction(json.RootElement, requireCommandType: true) is not null)
+                    await _command(json.RootElement.Clone(), generation).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException or COMException)
+            {
+                TaskbarLyrics.Core.Utilities.Log.Warn($"Rejected media command: {exception.Message}");
             }
         }
     }
-
-    internal static bool IsCommand(JsonElement value) => value.ValueKind == JsonValueKind.Object &&
-        value.TryGetProperty("version", out var version) && version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out var number) && number == 1 &&
-        value.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "command" &&
-        value.TryGetProperty("action", out var action) && action.ValueKind == JsonValueKind.String;
 
     public async ValueTask DisposeAsync()
     {

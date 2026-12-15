@@ -5,5 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup><Compile Include="..\UI\UiConnection.cs" Link="UiConnection.cs" /></ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\UI\UiConnection.cs" Link="UiConnection.cs" />
+    <Compile Include="..\Contracts\JsonPipeFrame.cs" Link="Contracts\JsonPipeFrame.cs" />
+  </ItemGroup>
 </Project>

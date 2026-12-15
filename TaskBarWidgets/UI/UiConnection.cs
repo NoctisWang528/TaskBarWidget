@@ -1,12 +1,13 @@
 using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.Text.Json;
+using TaskBarWidgets.Contracts;
 
 namespace TaskBarWidgets.UI;
 
 public sealed class UiConnection : IDisposable
 {
-    public const int MaximumMessageBytes = 4 * 1024 * 1024;
+    public const int MaximumMessageBytes = JsonPipeFrame.MaximumMessageBytes;
     private const int MaximumPendingRequests = 64;
     private readonly string _pipeName;
     private readonly CancellationTokenSource _lifetime = new();
@@ -40,8 +41,8 @@ public sealed class UiConnection : IDisposable
             timeout.CancelAfter(TimeSpan.FromSeconds(action is "settingsCommand" or "storageCommand" or "configureAiUsage" ? 90 : 15));
             var id = Guid.NewGuid().ToString("N");
             var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new { version = 1, type = "command", action, requestId = id, payload });
-            if (bytes.Length > MaximumMessageBytes) throw new InvalidDataException("UI command exceeds 4 MiB.");
+            var frame = JsonPipeFrame.Encode(new { version = 1, type = "command", action, requestId = id, payload },
+                "UI command exceeds 4 MiB.");
             await _writer.WaitAsync(timeout.Token).ConfigureAwait(false);
             NamedPipeClientStream? pipe = null;
             var writing = false;
@@ -51,9 +52,7 @@ public sealed class UiConnection : IDisposable
                 if (pipe?.IsConnected != true) throw new IOException("The media backend is disconnected.");
                 _pending[id] = completion;
                 writing = true;
-                await pipe.WriteAsync(bytes, timeout.Token).ConfigureAwait(false);
-                await pipe.WriteAsync(new byte[] { (byte)'\n' }, timeout.Token).ConfigureAwait(false);
-                await pipe.FlushAsync(timeout.Token).ConfigureAwait(false);
+                await frame.WriteAsync(pipe, timeout.Token).ConfigureAwait(false);
             }
             catch
             {
@@ -97,37 +96,23 @@ public sealed class UiConnection : IDisposable
 
     private async Task ReadMessagesAsync(Stream stream, CancellationToken cancellationToken)
     {
-        var buffer = new byte[8192];
-        using var message = new MemoryStream();
-        while (true)
+        var frames = JsonPipeFrame.ReadAsync(stream, "UI event exceeds 4 MiB.", cancellationToken);
+        await foreach (var frame in frames.ConfigureAwait(false))
         {
-            var count = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-            if (count == 0) return;
-            for (var index = 0; index < count; index++)
+            if (frame.Bytes.IsEmpty) continue;
+            using var document = JsonDocument.Parse(frame.Bytes);
+            var root = document.RootElement;
+            var action = JsonPipeFrame.ReadAction(root, requireCommandType: false);
+            if (action is null) continue;
+            if (action == "uiResult" && root.TryGetProperty("requestId", out var id) && id.ValueKind == JsonValueKind.String)
             {
-                if (buffer[index] != (byte)'\n')
-                {
-                    if (message.Length >= MaximumMessageBytes) throw new InvalidDataException("UI event exceeds 4 MiB.");
-                    message.WriteByte(buffer[index]);
-                    continue;
-                }
-                if (message.Length == 0) continue;
-                using var document = JsonDocument.Parse(message.GetBuffer().AsMemory(0, (int)message.Length));
-                message.SetLength(0);
-                var root = document.RootElement;
-                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number ||
-                    !version.TryGetInt32(out var number) || number != 1 || !root.TryGetProperty("action", out var action) ||
-                    action.ValueKind != JsonValueKind.String) continue;
-                if (action.GetString() == "uiResult" && root.TryGetProperty("requestId", out var id) && id.ValueKind == JsonValueKind.String)
-                {
-                    if (!_pending.TryRemove(id.GetString()!, out var completion)) continue;
-                    if (root.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.True)
-                        completion.TrySetResult(root.TryGetProperty("payload", out var payload) ? payload.Clone() : JsonSerializer.SerializeToElement<object?>(null));
-                    else
-                        completion.TrySetException(new InvalidOperationException(root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String ? error.GetString() : "UI command failed."));
-                }
-                else EventReceived?.Invoke(root.Clone());
+                if (!_pending.TryRemove(id.GetString()!, out var completion)) continue;
+                if (root.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.True)
+                    completion.TrySetResult(root.TryGetProperty("payload", out var payload) ? payload.Clone() : JsonSerializer.SerializeToElement<object?>(null));
+                else
+                    completion.TrySetException(new InvalidOperationException(root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String ? error.GetString() : "UI command failed."));
             }
+            else EventReceived?.Invoke(root.Clone());
         }
     }
 

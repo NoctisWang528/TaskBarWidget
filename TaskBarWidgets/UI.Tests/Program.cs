@@ -68,6 +68,15 @@ await connected.Task.WaitAsync(lifetime.Token);
 await replacement.WriteAsync(new byte[UiConnection.MaximumMessageBytes + 1], lifetime.Token);
 await replacement.FlushAsync(lifetime.Token);
 await disconnected.Task.WaitAsync(lifetime.Token);
+replacement.Dispose();
+connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+disconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+using var invalid = CreateServer(pipeName);
+await invalid.WaitForConnectionAsync(lifetime.Token);
+await connected.Task.WaitAsync(lifetime.Token);
+await invalid.WriteAsync("\n{bad json}\n"u8.ToArray(), lifetime.Token);
+await disconnected.Task.WaitAsync(lifetime.Token);
+Assert(!connection.IsConnected, "Malformed JSON must end the UI session");
 Console.WriteLine("UI pipe checks passed: replies, events, errors, cancellation, reconnect, message bounds.");
 
 static NamedPipeServerStream CreateServer(string name) => new(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);

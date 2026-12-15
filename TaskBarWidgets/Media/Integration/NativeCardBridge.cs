@@ -3,6 +3,7 @@ using System.IO.Pipes;
 using System.Text.Json;
 using System.Threading.Channels;
 using TaskbarLyrics.Core.Utilities;
+using TaskBarWidgets.Contracts;
 
 namespace TaskBarWidgets.Media.Integration;
 
@@ -10,7 +11,6 @@ namespace TaskBarWidgets.Media.Integration;
 // writer touches the pipe or advances artwork memory, after taking the snapshot.
 internal sealed class NativeCardBridge : IAsyncDisposable
 {
-    internal const int MaximumMessageBytes = 4 * 1024 * 1024;
     private readonly string _name;
     private readonly Func<CancellationToken, Task<object>> _snapshot;
     private readonly Func<JsonElement, long, CancellationToken, Task<object?>> _execute;
@@ -142,8 +142,11 @@ internal sealed class NativeCardBridge : IAsyncDisposable
 
     private async Task WriteAsync(Stream pipe, long generation, CancellationToken token)
     {
+        ValueTask WriteFrameAsync(object value) =>
+            JsonPipeFrame.Encode(value, "Card frame exceeds protocol limit.").WriteAsync(pipe, token);
+
         var artwork = new ArtworkDeltaState();
-        await WriteFrameAsync(pipe, new { version = 1, type = "command", action = "cardReady", renderVersion = 2 }, token).ConfigureAwait(false);
+        await WriteFrameAsync(new { version = 1, type = "command", action = "cardReady", renderVersion = 2 }).ConfigureAwait(false);
         while (!token.IsCancellationRequested)
         {
             // Snapshot first: a reply produced while building it still follows it,
@@ -151,13 +154,13 @@ internal sealed class NativeCardBridge : IAsyncDisposable
             if (Interlocked.Exchange(ref _snapshotPending, 0) != 0)
             {
                 var snapshot = await _snapshot(token).ConfigureAwait(false);
-                await WriteFrameAsync(pipe, FilterArtwork(Message("cardSnapshot", snapshot),
-                    artwork, generation, _artworkDelta), token).ConfigureAwait(false);
+                await WriteFrameAsync(FilterArtwork(Message("cardSnapshot", snapshot),
+                    artwork, generation, _artworkDelta)).ConfigureAwait(false);
             }
             while (_outgoing.Reader.TryRead(out var reply))
             {
                 if (reply.Generation != generation) continue;
-                await WriteFrameAsync(pipe, FilterArtwork(reply.Payload, artwork, generation, _artworkDelta), token).ConfigureAwait(false);
+                await WriteFrameAsync(FilterArtwork(reply.Payload, artwork, generation, _artworkDelta)).ConfigureAwait(false);
             }
             if (Volatile.Read(ref _snapshotPending) != 0) continue;
             await _wake.Reader.ReadAsync(token).ConfigureAwait(false);
@@ -214,48 +217,26 @@ internal sealed class NativeCardBridge : IAsyncDisposable
         return root;
     }
 
-    private static async Task WriteFrameAsync(Stream pipe, object value, CancellationToken token)
-    {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(value);
-        if (bytes.Length > MaximumMessageBytes) throw new InvalidDataException("Card frame exceeds protocol limit.");
-        await pipe.WriteAsync(bytes, token).ConfigureAwait(false);
-        await pipe.WriteAsync(new byte[] { 10 }, token).ConfigureAwait(false);
-        await pipe.FlushAsync(token).ConfigureAwait(false);
-    }
-
     private async Task ReadAsync(Stream pipe, long generation, CancellationToken token)
     {
-        var buffer = new byte[8192];
-        using var message = new MemoryStream();
-        while (true)
+        var frames = JsonPipeFrame.ReadAsync(pipe, "Card command exceeds protocol limit.", token);
+        await foreach (var frame in frames.ConfigureAwait(false))
         {
-            var length = await pipe.ReadAsync(buffer, token).ConfigureAwait(false);
-            if (length == 0) return;
-            for (var index = 0; index < length; ++index)
-            {
-                if (buffer[index] != 10)
-                {
-                    if (message.Length >= MaximumMessageBytes) throw new InvalidDataException("Card command exceeds protocol limit.");
-                    message.WriteByte(buffer[index]);
-                    continue;
-                }
-                if (message.Length == 0) continue;
-                using var json = JsonDocument.Parse(message.GetBuffer().AsMemory(0, (int)message.Length));
-                message.SetLength(0);
-                var command = json.RootElement;
-                if (!MediaPipeServer.IsCommand(command) || command.GetProperty("action").GetString() != "cardRequest" ||
-                    !command.TryGetProperty("requestId", out var id) || id.ValueKind != JsonValueKind.String ||
-                    id.GetString() is not { Length: > 0 and <= 128 } requestId ||
-                    !command.TryGetProperty("payload", out var body) || body.ValueKind != JsonValueKind.Object) continue;
-                var request = System.Text.Json.Nodes.JsonNode.Parse(body.GetRawText())!.AsObject();
-                request["requestId"] = requestId;
-                var admitted = JsonSerializer.SerializeToElement(request);
-                var arguments = body.TryGetProperty("payload", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : body;
-                if (arguments.TryGetProperty("artworkDelta", out var flag) && flag.ValueKind == JsonValueKind.True) _artworkDelta = true;
-                if (!_requests.TryPost(admitted, generation, CompleteAsync))
-                    await QueueAsync(generation, new { version = 1, type = "command", action = "cardReply", requestId,
-                        success = false, error = "请求队列已满，请稍后重试。" }, token).ConfigureAwait(false);
-            }
+            if (frame.Bytes.IsEmpty) continue;
+            using var json = JsonDocument.Parse(frame.Bytes);
+            var command = json.RootElement;
+            if (JsonPipeFrame.ReadAction(command, requireCommandType: true) != "cardRequest" ||
+                !command.TryGetProperty("requestId", out var id) || id.ValueKind != JsonValueKind.String ||
+                id.GetString() is not { Length: > 0 and <= 128 } requestId ||
+                !command.TryGetProperty("payload", out var body) || body.ValueKind != JsonValueKind.Object) continue;
+            var request = System.Text.Json.Nodes.JsonNode.Parse(body.GetRawText())!.AsObject();
+            request["requestId"] = requestId;
+            var admitted = JsonSerializer.SerializeToElement(request);
+            var arguments = body.TryGetProperty("payload", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : body;
+            if (arguments.TryGetProperty("artworkDelta", out var flag) && flag.ValueKind == JsonValueKind.True) _artworkDelta = true;
+            if (!_requests.TryPost(admitted, generation, CompleteAsync))
+                await QueueAsync(generation, new { version = 1, type = "command", action = "cardReply", requestId,
+                    success = false, error = "请求队列已满，请稍后重试。" }, token).ConfigureAwait(false);
         }
     }
 
