@@ -36,11 +36,7 @@ public sealed class SettingsStore
             MigrateSpectrumAudioAccess(document.RootElement, settings);
             MigrateTaskbarPresentation(document.RootElement, settings);
             MigrateQuickCards(document.RootElement, settings);
-            settings.NormalizePlayerSources();
-            settings.NormalizeLyricsLayout();
-            settings.NormalizeDisplaySelection();
-            settings.NormalizeWindowLayout();
-            settings.NormalizeQuickCards();
+            NormalizeForStorage(settings);
             return settings;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
@@ -50,16 +46,21 @@ public sealed class SettingsStore
         }
     }
 
+    private static void NormalizeForStorage(AppSettings settings)
+    {
+        settings.NormalizePlayerSources();
+        settings.NormalizeLyricsLayout();
+        settings.NormalizeDisplaySelection();
+        settings.NormalizeWindowLayout();
+        settings.NormalizeQuickCards();
+    }
+
     public bool Save(AppSettings settings)
     {
         string? temporaryPath = null;
         try
         {
-            settings.NormalizePlayerSources();
-            settings.NormalizeLyricsLayout();
-            settings.NormalizeDisplaySelection();
-            settings.NormalizeWindowLayout();
-            settings.NormalizeQuickCards();
+            NormalizeForStorage(settings);
             var directory = Path.GetDirectoryName(_filePath);
             if (!string.IsNullOrWhiteSpace(directory))
             {

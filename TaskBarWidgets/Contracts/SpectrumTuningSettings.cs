@@ -35,33 +35,6 @@ public sealed class SpectrumTuningSettings
 
     public static SpectrumTuningSettings CreateDefault() => new();
 
-    public SpectrumTuningSettings Clone()
-    {
-        return new SpectrumTuningSettings
-        {
-            SampleWindow = SampleWindow,
-            UpdateIntervalMs = UpdateIntervalMs,
-            BarCount = BarCount,
-            MinFrequency = MinFrequency,
-            MaxFrequency = MaxFrequency,
-            FrequencyDistributionBias = FrequencyDistributionBias,
-            PeakInitial = PeakInitial,
-            PeakDecay = PeakDecay,
-            PeakFloor = PeakFloor,
-            PeakCeiling = PeakCeiling,
-            NoiseFloor = NoiseFloor,
-            OutputCurve = OutputCurve,
-            LowBandGain = LowBandGain,
-            BandGainStep = BandGainStep,
-            FrequencyWeightBase = FrequencyWeightBase,
-            FrequencyWeightSlope = FrequencyWeightSlope,
-            BackendAttack = BackendAttack,
-            BackendRelease = BackendRelease,
-            FrontendRise = FrontendRise,
-            FrontendFall = FrontendFall,
-            MinBarHeight = MinBarHeight,
-            BarHeightRange = BarHeightRange,
-            BarOpacity = BarOpacity
-        };
-    }
+    // All tuning parameters are numeric values.
+    public SpectrumTuningSettings Clone() => (SpectrumTuningSettings)MemberwiseClone();
 }

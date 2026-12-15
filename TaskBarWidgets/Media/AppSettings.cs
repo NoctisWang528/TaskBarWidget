@@ -293,19 +293,18 @@ public sealed class AppSettings
 
     public AppSettings Clone()
     {
-        NormalizePlayerSources();
-        NormalizeLyricsTextAlignment();
-        NormalizeCoverPosition();
         var cloned = (AppSettings)MemberwiseClone();
-        cloned.SourceRecognitionOrder = SourceRecognitionOrder.ToList();
-        cloned.CustomPlayerSources = CustomPlayerSources.ToList();
-        cloned.PlayerSources = PlayerSources.ToDictionary(
-            pair => pair.Key,
-            pair => pair.Value.Clone(),
-            StringComparer.OrdinalIgnoreCase);
-        cloned.LocalMusicFolders = LocalMusicFolders.ToList();
+        // Migrations can append to the recognition order and add a built-in
+        // preference to the source map. Detach both before normalizing. The
+        // normalizer rebuilds custom sources, player settings and provider lists.
+        cloned.SourceRecognitionOrder = (SourceRecognitionOrder ?? []).ToList();
+        cloned.PlayerSources = PlayerSources is null ? new() : new(PlayerSources, PlayerSources.Comparer);
+        cloned.NormalizePlayerSources();
+        cloned.NormalizeLyricsTextAlignment();
+        cloned.NormalizeCoverPosition();
+        cloned.LocalMusicFolders = (LocalMusicFolders ?? []).ToList();
         cloned.SelectedDisplayIds = (SelectedDisplayIds ?? []).ToList();
-        cloned.SpectrumTuning = SpectrumTuning.Clone();
+        cloned.SpectrumTuning = SpectrumTuning?.Clone() ?? SpectrumTuningSettings.CreateDefault();
         cloned.QuickCardOrder = (QuickCardOrder ?? []).ToList();
         cloned.QuickCardColumns = new Dictionary<string, int>(QuickCardColumns ?? [], StringComparer.Ordinal);
         cloned.QuickCardEnabled = new Dictionary<string, bool>(QuickCardEnabled ?? [], StringComparer.Ordinal);
@@ -315,16 +314,9 @@ public sealed class AppSettings
         return cloned;
     }
 
-    public static AppSettings CreateDefault(bool systemUsesLightTheme)
-    {
-        var settings = new AppSettings();
-        settings.CardMicaVivid = DefaultCardMicaVivid;
-        settings.CardMicaTintOpacity = DefaultCardMicaTintOpacity;
-        settings.CardMicaLuminosityOpacity = DefaultCardMicaLuminosityOpacity;
-        settings.CardMicaDarkTintOpacity = DefaultCardMicaDarkTintOpacity;
-        settings.CardMicaDarkLuminosityOpacity = DefaultCardMicaDarkLuminosityOpacity;
-        return settings;
-    }
+    // The theme argument is part of the existing API. Material defaults are
+    // the property initializers for both themes.
+    public static AppSettings CreateDefault(bool systemUsesLightTheme) => new();
 
     public void NormalizePlayerSources()
     {

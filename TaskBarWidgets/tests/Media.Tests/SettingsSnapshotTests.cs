@@ -1,0 +1,102 @@
+using System.Text.Json;
+using TaskbarLyrics.App;
+using Xunit;
+
+namespace TaskBarWidgets.Media.Tests;
+
+[Collection("MediaSettingsServiceSerial")]
+public sealed class SettingsSnapshotTests
+{
+    [Fact]
+    public void CloningOwnsAllMutableSettingsAndPlayerPreferences()
+    {
+        var source = new AppSettings();
+        var snapshot = source.Clone();
+        foreach (var property in typeof(AppSettings).GetProperties())
+        {
+            if (!property.CanWrite || property.GetMethod?.IsStatic != false ||
+                property.PropertyType.IsValueType || property.PropertyType == typeof(string)) continue;
+            var original = property.GetValue(source);
+            Assert.False(original is not null && ReferenceEquals(original, property.GetValue(snapshot)),
+                $"The snapshot shares {property.Name} with the live configuration.");
+        }
+        Assert.All(typeof(SpectrumTuningSettings).GetProperties(), property =>
+            Assert.True(property.PropertyType.IsValueType, $"Review the tuning clone for {property.Name}."));
+        Assert.NotSame(source.PlayerSources["QQMusic"], snapshot.PlayerSources["QQMusic"]);
+        Assert.NotSame(source.PlayerSources["QQMusic"].LyricProviders, snapshot.PlayerSources["QQMusic"].LyricProviders);
+        Assert.NotSame(source.PeripheralBattery.Order, snapshot.PeripheralBattery.Order);
+        Assert.NotSame(source.PeripheralBattery.CardVisibility, snapshot.PeripheralBattery.CardVisibility);
+    }
+
+    [Fact]
+    public void CloneMigratesLegacyPlayersOnlyInTheNewSnapshot()
+    {
+        var current = new AppSettings
+        {
+            SourceRecognitionOrder = ["AppleMusic.exe", "QQMusic"],
+            CustomPlayerSources = [new("AppleMusic.exe", "Music", false)],
+            PlayerSources = new() { ["AppleMusic.exe"] = new() { LyricOffsetMilliseconds = 230 } }
+        };
+        var before = JsonSerializer.Serialize(current);
+        var copy = current.Clone();
+
+        Assert.False(copy.EnableAppleMusic);
+        Assert.Empty(copy.CustomPlayerSources);
+        Assert.Equal("AppleMusic", copy.SourceRecognitionOrder[0]);
+        Assert.Equal(230, copy.PlayerSources["AppleMusic"].LyricOffsetMilliseconds);
+        Assert.Equal(before, JsonSerializer.Serialize(current));
+    }
+
+    [Fact]
+    public void ReadPreviewAndApplyCannotModifyTheLivePlayerConfiguration()
+    {
+        var current = new AppSettings { SourceRecognitionOrder = ["QQMusic"] };
+        var order = current.SourceRecognitionOrder;
+        var players = current.PlayerSources;
+        var before = JsonSerializer.Serialize(current);
+        var patch = JsonSerializer.SerializeToElement(new Dictionary<string, int> { ["playerLyricOffset:QQMusic"] = 175 });
+        AppSettings? saved = null;
+        using var service = MediaSettingsServiceTestFactory.Create(new(),
+            saveSettings: settings => { saved = settings; return true; },
+            getDisplays: () => [], getPrimaryDpiScale: () => 1, getWorkAreaWidth: () => 1920);
+
+        service.ReadServiceSettings(current);
+        service.PreviewServiceSettings(current, patch);
+        service.ApplyServiceSettings(current, patch);
+
+        Assert.Equal(175, saved!.PlayerSources["QQMusic"].LyricOffsetMilliseconds);
+        Assert.Same(order, current.SourceRecognitionOrder);
+        Assert.Same(players, current.PlayerSources);
+        Assert.Equal(before, JsonSerializer.Serialize(current));
+    }
+
+    [Fact]
+    public void ApplyingAfterAPreviewStartsFromFreshSettingsAndPreservesIndependentPreferences()
+    {
+        AppSettings? saved = null;
+        AppSettings? preview = null;
+        using var service = MediaSettingsServiceTestFactory.Create(new(),
+            saveSettings: settings => { saved = settings; return true; },
+            previewSettings: settings => preview = settings,
+            getDisplays: () => [], getPrimaryDpiScale: () => 1, getWorkAreaWidth: () => 1920);
+        var original = new AppSettings { BackgroundOpacity = 0.1 };
+        service.PreviewServiceSettings(original, JsonSerializer.SerializeToElement(new { backgroundOpacity = 0.75 }));
+        Assert.Equal(0.75, preview!.BackgroundOpacity);
+        var latest = original.Clone();
+        latest.ProductAutomaticUpdatesEnabled = false;
+        latest.AiUsageEnabledServices["gemini"] = true;
+        latest.PeripheralBattery.Mode = "detailed";
+        latest.LocalMusicFolders = ["  \"C:\\Media\" ", "c:\\media", "   "];
+        service.ApplyServiceSettings(latest, JsonSerializer.SerializeToElement(new { showCover = false }));
+
+        Assert.False(saved!.ShowCover);
+        Assert.Equal(0.1, saved.BackgroundOpacity);
+        Assert.False(saved.ProductAutomaticUpdatesEnabled);
+        Assert.True(saved.AiUsageEnabledServices["gemini"]);
+        Assert.Equal("detailed", saved.PeripheralBattery.Mode);
+        Assert.Equal(["C:\\Media"], saved.LocalMusicFolders);
+        Assert.Equal(3, latest.LocalMusicFolders.Count);
+        saved.AiUsageEnabledServices.Clear();
+        Assert.True(latest.AiUsageEnabledServices["gemini"]);
+    }
+}

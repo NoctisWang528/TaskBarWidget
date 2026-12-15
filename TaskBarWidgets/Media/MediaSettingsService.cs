@@ -31,7 +31,7 @@ public sealed class MediaSettingsService : IDisposable
         "retrySpectrumCapture", "disableSpectrum", "resetDefaults", "resetLyricsLayoutBase"
     ];
 
-    private readonly AppSettings _settings;
+    private AppSettings _settings;
     private readonly TrackLyricOffsetStore? _trackLyricOffsetStore;
     private readonly Func<Task<CurrentTrackLyricsContext?>> _getCurrentTrackLyricsContext;
     private readonly Func<LyricDiagnosticRunner> _createLyricDiagnosticRunner;
@@ -117,12 +117,25 @@ public sealed class MediaSettingsService : IDisposable
 
         lock (_stateGate)
         {
-            CopySettings(current, _settings);
+            _settings = CreateEditingSnapshot(current);
             return JsonSerializer.SerializeToElement(CreateSettingsPayload(), SettingsJsonOptions);
         }
     }
 
-    public JsonElement ApplyServiceSettings(AppSettings current, JsonElement patch)
+    private static AppSettings CreateEditingSnapshot(AppSettings current)
+    {
+        var snapshot = current.Clone();
+        snapshot.LocalMusicFolders = NormalizeLocalMusicFolders(snapshot.LocalMusicFolders);
+        return snapshot;
+    }
+
+    public JsonElement ApplyServiceSettings(AppSettings current, JsonElement patch) =>
+        EditSettings(current, patch, preview: false);
+
+    public JsonElement PreviewServiceSettings(AppSettings current, JsonElement patch) =>
+        EditSettings(current, patch, preview: true);
+
+    private JsonElement EditSettings(AppSettings current, JsonElement patch, bool preview)
     {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(current);
@@ -133,16 +146,14 @@ public sealed class MediaSettingsService : IDisposable
 
         lock (_stateGate)
         {
-            CopySettings(current, _settings);
+            _settings = CreateEditingSnapshot(current);
             foreach (var field in patch.EnumerateObject())
-            {
-                ApplyWebSettingUpdate(field.Name, field.Value);
-            }
+                ApplySetting(field.Name, field.Value);
 
-            if (!SaveSettings())
-            {
+            if (preview)
+                _previewSettings?.Invoke(_settings.Clone());
+            else if (!SaveSettings())
                 throw new IOException("无法保存媒体设置。");
-            }
 
             return JsonSerializer.SerializeToElement(CreateSettingsPayload(), SettingsJsonOptions);
         }
@@ -950,7 +961,7 @@ public sealed class MediaSettingsService : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var defaultSettings = AppSettings.CreateDefault(_isApplicationUsingLightTheme());
         ForegroundColorPolicy.ApplySelectedMode(defaultSettings, _isSystemUiUsingLightTheme());
-        CopySettings(defaultSettings, _settings);
+        _settings = defaultSettings;
         await SaveSettingsAndNotifyAsync();
         PublishSettingsState();
     }
@@ -1160,7 +1171,7 @@ public sealed class MediaSettingsService : IDisposable
             LyricsDisplayMode = _settings.LyricsDisplayMode,
             SelectedDisplayIds = _settings.SelectedDisplayIds.ToList(),
             AvailableDisplays = availableDisplays
-                .Select(display => new WebDisplayMonitor
+                .Select(display => new DisplayDescriptor
                 {
                     Id = display.Id,
                     Name = display.Name,
@@ -1337,14 +1348,8 @@ public sealed class MediaSettingsService : IDisposable
         };
     }
 
-    private void ApplyWebSettingUpdate(string? key, JsonElement? value)
+    private void ApplySetting(string key, JsonElement element)
     {
-        if (key is null || value is null)
-        {
-            return;
-        }
-
-        var element = value.Value;
         const string playerLyricOffsetPrefix = "playerLyricOffset:";
         const string playerLyricProvidersPrefix = "playerLyricProviders:";
         const string customPlayerEnabledPrefix = "customPlayerEnabled:";
@@ -1943,30 +1948,6 @@ public sealed class MediaSettingsService : IDisposable
         return value is "current" or "remember";
     }
 
-    public JsonElement PreviewServiceSettings(AppSettings current, JsonElement patch)
-    {
-        ThrowIfDisposed();
-        ArgumentNullException.ThrowIfNull(current);
-        if (patch.ValueKind != JsonValueKind.Object)
-        {
-            throw new ArgumentException("设置格式无效。");
-        }
-
-        lock (_stateGate)
-        {
-            CopySettings(current, _settings);
-            foreach (var field in patch.EnumerateObject())
-            {
-                ApplyWebSettingUpdate(field.Name, field.Value);
-            }
-
-            _previewSettings?.Invoke(_settings.Clone());
-            return JsonSerializer.SerializeToElement(
-                CreateSettingsPayload(),
-                SettingsJsonOptions);
-        }
-    }
-
     private static bool ReadBool(JsonElement element, bool fallback)
     {
         return element.ValueKind switch
@@ -2084,86 +2065,6 @@ public sealed class MediaSettingsService : IDisposable
         }
 
         return fallback;
-    }
-
-    private static void CopySettings(AppSettings source, AppSettings target)
-    {
-        target.SourceRecognitionOrder = source.SourceRecognitionOrder.ToList();
-        target.CustomPlayerSources = source.CustomPlayerSources.ToList();
-        target.EnableNetease = source.EnableNetease;
-        target.EnableQQMusic = source.EnableQQMusic;
-        target.EnableKugou = source.EnableKugou;
-        target.EnableSpotify = source.EnableSpotify;
-        target.EnableAppleMusic = source.EnableAppleMusic;
-        target.EnableBrowser = source.EnableBrowser;
-        source.NormalizePlayerSources();
-        target.PlayerSources = source.PlayerSources.ToDictionary(
-            pair => pair.Key,
-            pair => pair.Value.Clone(),
-            StringComparer.OrdinalIgnoreCase);
-        target.EnableLocalLyrics = source.EnableLocalLyrics;
-        target.LocalMusicFolders = NormalizeLocalMusicFolders(source.LocalMusicFolders);
-        target.ShowLyricsOnStartup = source.ShowLyricsOnStartup;
-        target.AutoHideWhenNoPlayback = source.AutoHideWhenNoPlayback;
-        target.StartWithWindows = source.StartWithWindows;
-        target.AutoCheckUpdates = source.AutoCheckUpdates;
-        target.ProductAutomaticUpdatesEnabled = source.ProductAutomaticUpdatesEnabled;
-        target.LastUpdateCheckUtc = source.LastUpdateCheckUtc;
-        target.LastNotifiedUpdateVersion = source.LastNotifiedUpdateVersion;
-        target.ShowLyricTranslation = source.ShowLyricTranslation;
-        target.EnableWordScanning = source.EnableWordScanning;
-        target.ToolWindowTheme = source.ToolWindowTheme;
-        target.QuickCardOrder = source.QuickCardOrder.ToList();
-        target.AiUsageProviderId = source.AiUsageProviderId;
-        target.AiUsageShowApi = source.AiUsageShowApi;
-        target.AiUsageEnabledServices = new Dictionary<string, bool>(source.AiUsageEnabledServices ?? [], StringComparer.Ordinal);
-        target.PeripheralBattery = source.PeripheralBattery.Clone();
-        target.QuickCardColumns = new Dictionary<string, int>(
-            source.QuickCardColumns ?? [],
-            StringComparer.Ordinal);
-        target.QuickCardEnabled = new Dictionary<string, bool>(
-            source.QuickCardEnabled,
-            StringComparer.Ordinal);
-        target.QuickCardResourceMode = source.QuickCardResourceMode;
-        target.QuickCardAnimationSpeedPercent = source.QuickCardAnimationSpeedPercent;
-        target.QuickCardAnimationFps = source.QuickCardAnimationFps;
-        target.CardFontFamily = source.CardFontFamily;
-        target.CardMaterial = source.CardMaterial;
-        target.CardGlassBlur = source.CardGlassBlur;
-        target.CardMicaVivid = source.CardMicaVivid;
-        target.CardMicaTintOpacity = source.CardMicaTintOpacity;
-        target.CardMicaLuminosityOpacity = source.CardMicaLuminosityOpacity;
-        target.CardMicaDarkTintOpacity = source.CardMicaDarkTintOpacity;
-        target.CardMicaDarkLuminosityOpacity = source.CardMicaDarkLuminosityOpacity;
-        target.SpectrumDisplayMode = source.SpectrumDisplayMode;
-        target.SpectrumAudioAccessGranted = source.SpectrumAudioAccessGranted;
-        target.SpectrumTuning = (source.SpectrumTuning ?? SpectrumTuningSettings.CreateDefault()).Clone();
-        target.UseSafeFontSizeRange = source.UseSafeFontSizeRange;
-        target.FontSize = source.FontSize;
-        target.UseSafeCoverSizeRange = source.UseSafeCoverSizeRange;
-        target.ShowCover = source.ShowCover;
-        target.CoverSize = source.CoverSize;
-        target.CoverGap = source.CoverGap;
-        target.CoverCornerRadius = source.CoverCornerRadius;
-        target.LyricsLayoutScalePercent = source.LyricsLayoutScalePercent;
-        target.FontFamily = source.FontFamily;
-        target.FontWeight = source.FontWeight;
-        target.ForegroundColorMode = source.ForegroundColorMode;
-        target.ForegroundColor = source.ForegroundColor;
-        target.ShowBackground = source.ShowBackground;
-        target.BackgroundOpacity = source.BackgroundOpacity;
-        target.ShowBorder = source.ShowBorder;
-        target.ShowTextShadow = source.ShowTextShadow;
-        target.WindowWidth = source.WindowWidth;
-        target.HorizontalAnchor = source.HorizontalAnchor;
-        target.LyricsTextAlignment = source.LyricsTextAlignment;
-        target.CoverPosition = source.CoverPosition;
-        target.XOffset = source.XOffset;
-        target.YOffset = source.YOffset;
-        target.ForceAlwaysOnTop = source.ForceAlwaysOnTop;
-        target.UseFloatingWindow = source.UseFloatingWindow;
-        target.LyricsDisplayMode = source.LyricsDisplayMode;
-        target.SelectedDisplayIds = source.SelectedDisplayIds.ToList();
     }
 
     private enum LyricDiagnosticApplyMode
@@ -2323,12 +2224,12 @@ public sealed class MediaSettingsService : IDisposable
         public string? TaskbarEmbeddingStatus { get; set; }
         public LyricsDisplayMode LyricsDisplayMode { get; set; }
         public List<string> SelectedDisplayIds { get; set; } = [];
-        public List<WebDisplayMonitor> AvailableDisplays { get; set; } = [];
+        public List<DisplayDescriptor> AvailableDisplays { get; set; } = [];
         public string AppVersion { get; set; } = "";
         public string RepositoryUrl { get; set; } = "";
     }
 
-    private sealed class WebDisplayMonitor
+    private sealed class DisplayDescriptor
     {
         public string Id { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;

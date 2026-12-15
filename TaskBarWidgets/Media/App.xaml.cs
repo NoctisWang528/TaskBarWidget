@@ -671,7 +671,7 @@ public partial class App : System.Windows.Application
             // One service instance owns the settings readback and keeps draft
             // revisions across requests; it has no window, WebView2 or script bridge.
             _settingsService = new MediaSettingsService(
-                Settings.Clone(),
+                Settings,
                 _media.Offsets,
                 () => Task.FromResult(_media.CurrentTrackContext),
                 () => _media.Composition.CreateLyricDiagnosticRunner(Settings),
