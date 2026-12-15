@@ -1,4 +1,5 @@
 using System.IO;
+using TaskBarWidgets.Contracts;
 using Windows.ApplicationModel;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
@@ -45,7 +46,7 @@ internal static class PlayerMediaSessionDiscovery
             }
 
             var normalized = SmtcMusicSessionProvider.NormalizeSource(id);
-            var isBuiltIn = normalized is "QQMusic" or "Netease" or "Kugou" or "Spotify" or "AppleMusic";
+            var isBuiltIn = BuiltInPlayers.AppIds.Contains(normalized);
             var name = DisplayNameFor(id);
             var iconDataUrl = isBuiltIn ? string.Empty : await TryReadAppIconAsync(id, cancellationToken);
             result.Add(new AvailablePlayerSession(

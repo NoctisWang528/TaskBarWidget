@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using TaskbarLyrics.Core.Abstractions;
 using TaskbarLyrics.Core.Models;
 using TaskbarLyrics.Core.Utilities;
+using TaskBarWidgets.Contracts;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
 
@@ -230,8 +231,6 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         var playback = GetSessionPlaybackState(session);
         return (playback.Previous, playback.Next, playback.PlayPause);
     }
-    private static readonly string[] DefaultEnabledSources = { "QQMusic", "Netease", "Kugou", "Spotify", "AppleMusic" };
-    private static readonly string[] DefaultRecognitionOrder = { "QQMusic", "Netease", "Kugou", "Spotify", "AppleMusic", "Browser" };
     private static readonly TimeSpan MissingCoverRetryInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan CoverReadTimeout = TimeSpan.FromSeconds(5);
     private static readonly Regex TitleArtistRegex = new(
@@ -264,8 +263,8 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
     private string? _currentLyricSourceApp;
     private int _currentPlayerLyricOffsetMilliseconds;
     private int _currentTrackLyricOffsetMilliseconds;
-    private string[] _recognitionOrder = DefaultRecognitionOrder;
-    private HashSet<string> _enabledSources = new(DefaultEnabledSources, StringComparer.OrdinalIgnoreCase);
+    private string[] _recognitionOrder = [.. BuiltInPlayers.Ids];
+    private HashSet<string> _enabledSources = new(BuiltInPlayers.AppIds, StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _configuredCustomSources = new(StringComparer.OrdinalIgnoreCase);
     private string _lastCoverMetadataKey = string.Empty;
     private string _lastQqMetadataDiagnosticsKey = string.Empty;
@@ -291,7 +290,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
     {
         if (Volatile.Read(ref _isDisposed) != 0) return;
         _enabledSources = enabledSources is null
-            ? new HashSet<string>(DefaultEnabledSources, StringComparer.OrdinalIgnoreCase)
+            ? new HashSet<string>(BuiltInPlayers.AppIds, StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(enabledSources, StringComparer.OrdinalIgnoreCase);
         _configuredCustomSources = customSources is null
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -1413,7 +1412,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
 
     private static bool IsKnownSource(string sourceApp)
     {
-        return DefaultRecognitionOrder.Contains(sourceApp, StringComparer.OrdinalIgnoreCase);
+        return BuiltInPlayers.Ids.Contains(sourceApp, StringComparer.OrdinalIgnoreCase);
     }
 
     private ProcessFallbackObservation GetProcessFallbackObservation() =>
@@ -1564,7 +1563,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
             }
         }
 
-        foreach (var source in DefaultRecognitionOrder)
+        foreach (var source in BuiltInPlayers.Ids)
         {
             if (enabledSources.Contains(source) && seen.Add(source))
             {

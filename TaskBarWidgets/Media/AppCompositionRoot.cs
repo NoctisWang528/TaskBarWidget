@@ -28,8 +28,6 @@ internal interface IAppCompositionRoot : IDisposable
     void ClearLyricCache();
 
     LocalMediaCoverProvider? CreateLocalMediaCoverProvider(AppSettings settings);
-
-    IReadOnlyCollection<string> GetEnabledPlayerSources(AppSettings settings);
 }
 
 internal sealed class AppCompositionRoot : IAppCompositionRoot
@@ -148,19 +146,5 @@ internal sealed class AppCompositionRoot : IAppCompositionRoot
         return settings.EnableLocalLyrics && settings.LocalMusicFolders.Count > 0
             ? new LocalMediaCoverProvider(settings.LocalMusicFolders)
             : null;
-    }
-
-    public IReadOnlyCollection<string> GetEnabledPlayerSources(AppSettings settings)
-    {
-        var sources = new List<string>();
-        if (settings.EnableQQMusic) sources.Add("QQMusic");
-        if (settings.EnableNetease) sources.Add("Netease");
-        if (settings.EnableKugou) sources.Add("Kugou");
-        if (settings.EnableSpotify) sources.Add("Spotify");
-        if (settings.EnableAppleMusic) sources.Add("AppleMusic");
-        if (settings.EnableBrowser) sources.Add("Browser");
-        sources.AddRange(settings.CustomPlayerSources.Where(source => source.Enabled)
-            .Select(source => source.SourceAppUserModelId));
-        return sources;
     }
 }

@@ -211,7 +211,7 @@ internal sealed class MediaCoordinator : IDisposable
             var changes = AppSettingsChangeSet.Create(previous, _settings);
             Provider.SetRecognitionOrder(
                 _settings.SourceRecognitionOrder,
-                Composition.GetEnabledPlayerSources(_settings),
+                _settings.GetEnabledPlayerSources(),
                 _settings.CustomPlayerSources
                     .Select(source => source.SourceAppUserModelId)
                     .ToArray());

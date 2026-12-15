@@ -113,15 +113,7 @@ public sealed class AppSettings
 
     public const string LightForegroundColor = "#FFFFFFFF";
 
-    public List<string> SourceRecognitionOrder { get; set; } = new()
-    {
-        "QQMusic",
-        "Netease",
-        "Kugou",
-        "Spotify",
-        "AppleMusic",
-        "Browser"
-    };
+    public List<string> SourceRecognitionOrder { get; set; } = [.. BuiltInPlayers.Ids];
 
     public bool EnableNetease { get; set; } = true;
 
@@ -635,49 +627,39 @@ public sealed class AppSettings
         return new LyricSourceSelection(enabledOrder, context);
     }
 
-    public static int GetDefaultPlayerLyricOffsetMilliseconds(string? sourceApp)
-    {
-        return NormalizePlayerSourceName(sourceApp) switch
-        {
-            "QQMusic" => 0,
-            "Netease" => 0,
-            "Kugou" => 0,
-            "Spotify" => 0,
-            _ => 0
-        };
-    }
+    // The public API accepts a source for compatibility. All players start at zero.
+    public static int GetDefaultPlayerLyricOffsetMilliseconds(string? sourceApp) => 0;
 
     public static int ClampPlayerLyricOffset(int value)
     {
         return Math.Clamp(value, MinimumPlayerLyricOffsetMilliseconds, MaximumPlayerLyricOffsetMilliseconds);
     }
 
-    private static Dictionary<string, PlayerSourceSettings> CreateDefaultPlayerSources()
-    {
-        return new Dictionary<string, PlayerSourceSettings>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["QQMusic"] = new() { LyricOffsetMilliseconds = GetDefaultPlayerLyricOffsetMilliseconds("QQMusic") },
-            ["Netease"] = new() { LyricOffsetMilliseconds = GetDefaultPlayerLyricOffsetMilliseconds("Netease") },
-            ["Kugou"] = new() { LyricOffsetMilliseconds = GetDefaultPlayerLyricOffsetMilliseconds("Kugou") },
-            ["Spotify"] = new() { LyricOffsetMilliseconds = GetDefaultPlayerLyricOffsetMilliseconds("Spotify") },
-            ["AppleMusic"] = new() { LyricOffsetMilliseconds = 0 },
-            ["Browser"] = new() { LyricOffsetMilliseconds = GetDefaultPlayerLyricOffsetMilliseconds("Browser") }
-        };
-    }
+    private static Dictionary<string, PlayerSourceSettings> CreateDefaultPlayerSources() =>
+        BuiltInPlayers.Ids.ToDictionary(id => id,
+            id => new PlayerSourceSettings { LyricOffsetMilliseconds = GetDefaultPlayerLyricOffsetMilliseconds(id) },
+            StringComparer.OrdinalIgnoreCase);
 
     private static string? NormalizePlayerSourceName(string? sourceApp)
     {
         if (AppleMusicSource.IsAppleMusic(sourceApp)) return "AppleMusic";
-        return sourceApp?.Trim().ToLowerInvariant() switch
-        {
-            "qqmusic" => "QQMusic",
-            "netease" or "neteasemusic" => "Netease",
-            "kugou" => "Kugou",
-            "spotify" => "Spotify",
-            "browser" => "Browser",
-            _ => null
-        };
+        var name = sourceApp?.Trim().ToLowerInvariant();
+        if (name == "neteasemusic") return "Netease";
+        return BuiltInPlayers.Ids.FirstOrDefault(id => string.Equals(id, name, StringComparison.OrdinalIgnoreCase));
     }
+
+    internal IReadOnlyCollection<string> GetEnabledPlayerSources() =>
+        BuiltInPlayers.Ids.Where(id => id switch
+        {
+            "QQMusic" => EnableQQMusic,
+            "Netease" => EnableNetease,
+            "Kugou" => EnableKugou,
+            "Spotify" => EnableSpotify,
+            "AppleMusic" => EnableAppleMusic,
+            "Browser" => EnableBrowser,
+            _ => throw new InvalidOperationException($"Missing player setting for {id}.")
+        }).Concat(CustomPlayerSources.Where(source => source.Enabled)
+            .Select(source => source.SourceAppUserModelId)).ToArray();
 
     private string? ResolvePlayerSourceName(string? sourceApp) =>
         NormalizePlayerSourceName(sourceApp) ??

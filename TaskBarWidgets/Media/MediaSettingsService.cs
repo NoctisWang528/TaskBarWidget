@@ -6,6 +6,7 @@ using TaskbarLyrics.Core.Abstractions;
 using TaskbarLyrics.Core.Models;
 using TaskbarLyrics.Core.Services;
 using TaskbarLyrics.Core.Utilities;
+using TaskBarWidgets.Contracts;
 using TaskBarWidgets.Media.Peripherals;
 
 namespace TaskbarLyrics.App;
@@ -16,7 +17,6 @@ public sealed class MediaSettingsService : IDisposable
 {
     private const int ProtocolVersion = 1;
     private const string ProductRepositoryUrl = "https://github.com/NoctisWang528/TaskBarWidget";
-    private static readonly string[] BuiltInPlayerSources = ["QQMusic", "Netease", "Kugou", "Spotify", "AppleMusic", "Browser"];
     private static readonly JsonSerializerOptions SettingsJsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -1298,29 +1298,20 @@ public sealed class MediaSettingsService : IDisposable
 
     private List<string> NormalizeSourceOrder(IEnumerable<string>? order)
     {
-        var known = BuiltInPlayerSources
-            .Concat(_settings.CustomPlayerSources.Select(source => source.SourceAppUserModelId))
-            .ToArray();
-        var result = new List<string>();
-
-        foreach (var source in order ?? Enumerable.Empty<string>())
+        // Editing includes disabled players. Runtime recognition only ranks
+        // enabled sources and accepts additional executable aliases.
+        var known = BuiltInPlayers.Ids.Concat(_settings.CustomPlayerSources.Select(source => source.SourceAppUserModelId)).ToArray();
+        var remaining = known.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>(remaining.Count);
+        foreach (var source in order ?? [])
         {
-            var match = known.FirstOrDefault(
-                item => string.Equals(item, source, StringComparison.OrdinalIgnoreCase));
-            if (match is not null && !result.Contains(match, StringComparer.OrdinalIgnoreCase))
-            {
-                result.Add(match);
-            }
+            if (remaining.TryGetValue(source, out var canonical) && remaining.Remove(canonical))
+                result.Add(canonical);
         }
-
         foreach (var source in known)
         {
-            if (!result.Contains(source, StringComparer.OrdinalIgnoreCase))
-            {
-                result.Add(source);
-            }
+            if (remaining.Remove(source)) result.Add(source);
         }
-
         return result;
     }
 

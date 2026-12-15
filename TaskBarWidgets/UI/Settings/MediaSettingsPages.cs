@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Input;
 using Windows.Foundation;
+using TaskBarWidgets.Contracts;
 using TaskBarWidgets.UI.Settings;
 using Windows.System;
 using Windows.Storage.Pickers;
@@ -34,9 +35,6 @@ public sealed partial class SettingsWindow
         string Search,
         bool Activate,
         TaskCompletionSource<bool> Completion);
-    private static readonly (string Id, string Label, string Key)[] Players = [
-        ("QQMusic", "QQ 音乐", "enableQQMusic"), ("Netease", "网易云音乐", "enableNetease"),
-        ("Kugou", "酷狗音乐", "enableKugou"), ("Spotify", "Spotify", "enableSpotify"), ("AppleMusic", "Apple Music", "enableAppleMusic"), ("Browser", "浏览器", "enableBrowser") ];
 
     private static JsonObject MediaValues(JsonObject values)
     {
@@ -347,12 +345,12 @@ public sealed partial class SettingsWindow
     }
     private IEnumerable<(string Id, string Label, string Key, bool Custom)> SourceList()
     {
-        var order = (_media.Get("sourceRecognitionOrder") as JsonArray)?.Select(node => Text(node)).ToList() ?? Players.Select(player => player.Id).ToList();
+        var order = (_media.Get("sourceRecognitionOrder") as JsonArray)?.Select(node => Text(node)).ToList() ?? [];
         var custom = (_media.Get("customPlayerSources") as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
-        foreach (var player in Players) if (!order.Contains(player.Id, StringComparer.Ordinal)) order.Add(player.Id);
+        foreach (var id in BuiltInPlayers.Ids) if (!order.Contains(id, StringComparer.Ordinal)) order.Add(id);
         foreach (var id in order) {
-            var known = Players.FirstOrDefault(player => player.Id == id);
-            if (known.Id is not null) yield return (id, known.Label, known.Key, false);
+            var known = BuiltInPlayers.All.FirstOrDefault(player => player.Id == id);
+            if (known is not null) yield return (id, known.Label, known.Key, false);
             else if (custom.FirstOrDefault(item => Text(item["sourceAppUserModelId"]) == id) is { } item) yield return (id, Text(item["displayName"], id), "customPlayerEnabled:" + id, true);
         }
     }
