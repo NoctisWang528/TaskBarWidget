@@ -161,10 +161,29 @@ public sealed partial class SettingsWindow
             if (pointer.InsertionVisibility != Visibility.Collapsed || window.PageRenderCount != beforeOutside)
                 throw new InvalidOperationException("Releasing outside committed the previous drop target.");
             var beforeDrop = window.PageRenderCount;
-            var renders = window.ProbeQuickCardDrop(id, 0, leftBefore.Count);
+            var scroll = window._pageScroll.VerticalOffset;
+            var originalCell = window._cardOrderCells.Single(item => Equals(item.Cell.Tag, id)).Cell;
+            var targetCell = window._cardOrderCells.Single(item => item.Column == 0 && item.Slot == leftBefore.Count).Cell;
+            var end = PointerReorder.LayoutBounds(targetCell, window._navigation);
+            window.FinishQuickCardDrag(id, new Windows.Foundation.Point(end.X + end.Width / 2, end.Y + 4));
+            window._root.UpdateLayout();
             var (leftAfter, _) = window.QuickCardLayout();
-            if (renders != 1 || window.PageRenderCount != beforeDrop + 1 || leftAfter[^1] != id)
-                throw new InvalidOperationException("A completed card drag did not commit exactly once and land at the requested gap.");
+            var moved = window._cardOrderCells.Single(item => Equals(item.Cell.Tag, id));
+            if (window.PageRenderCount != beforeDrop || leftAfter[^1] != id || moved.Slot != leftAfter.Count - 1 ||
+                !ReferenceEquals(moved.Cell, originalCell) || !speed.IsLoaded || !fps.IsLoaded ||
+                Math.Abs(window._pageScroll.VerticalOffset - scroll) > 1)
+                throw new InvalidOperationException("A completed drag must move the existing row without rebuilding or scrolling the page.");
+            var betweenColumns = window._cardOrderCells.Single(item => item.Column == 1 && item.Slot == 0).Cell;
+            var first = PointerReorder.LayoutBounds(betweenColumns, window._navigation);
+            window.FinishQuickCardDrag(id, new Windows.Foundation.Point(first.X + 6, first.Y + 4));
+            window._root.UpdateLayout();
+            var sameRow = window._cardOrderCells.Single(item => item.Column == 1 && item.Slot == 0).Cell;
+            if (!ReferenceEquals(sameRow, originalCell) || window.QuickCardLayout().Right[0] != id ||
+                !VisualTree.Walk(sameRow).OfType<TextBlock>().Any(block => block.Text == "右列 · 第 1 位"))
+                throw new InvalidOperationException("Cross-column drop replaced controls or left stale position labels.");
+            window.MoveQuickCardWithinColumn(id, 1, 1);
+            if (window.QuickCardLayout().Right[1] != id || window.PageRenderCount != beforeDrop)
+                throw new InvalidOperationException("Keyboard moves after a column change must preserve the editor.");
 
             return new
             {
@@ -174,7 +193,7 @@ public sealed partial class SettingsWindow
                 pointerGapPresentation = true,
                 reducedMotionFallback = true,
                 cancelRestoresRows = true,
-                dropCommitsOnce = true,
+                dropCommitsOnce = true, inPlaceReorder = true,
                 overlayCoordinates = true,
                 stableAnimatedTargets = true,
                 outsideReleaseCanceled = true,

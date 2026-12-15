@@ -375,14 +375,16 @@ public sealed partial class SettingsWindow : Window
         _notice.IsOpen = false; ApplyTheme(); RenderPage(); CompletePendingOffsetsEntry(); UpdateSaveStatus();
     }
     internal void OpenModuleProperties(string id) => OpenModule(id);
+    private const string DisconnectedNotice = "主程序连接已断开；更改将在连接恢复后自动保存。";
     private void OnConnectionChanged(bool connected)
     {
         var version = Interlocked.Increment(ref _peripheralConnectionVersion);
         DispatcherQueue.TryEnqueue(async () => {
             if (_closed || version != _peripheralConnectionVersion) return;
             PeripheralConnectionChanged(connected);
-            if (!connected) ShowError("主程序连接已断开；更改将在连接恢复后自动保存。");
-            else if (!_loaded) await FlushSettingsAsync();
+            if (!connected) { ShowError(DisconnectedNotice); return; }
+            if (_notice.Message == DisconnectedNotice) _notice.IsOpen = false;
+            if (!_loaded) await FlushSettingsAsync();
             else
             {
                 // Media clears previews on disconnect. Re-send current drafts,
@@ -670,12 +672,15 @@ public sealed partial class SettingsWindow : Window
             : pending ? "等待自动保存…" : HasWeatherDraft() ? "请完成城市选择或连接验证" : "已自动保存";
         if (_weatherPage is not null) UpdateWeatherButtons(_weatherPage);
     }
-    private void Changed()
+    private void Changed(bool layoutChanged = false)
     {
         if (_refreshingControls) return;
         if (_notice.Severity == InfoBarSeverity.Success) _notice.IsOpen = false;
         _syncFailed = false;
-        UpdateSaveStatus(); RenderPreview(); QueueSettingsSync();
+        UpdateSaveStatus();
+        if (layoutChanged) RefreshSettingControls();
+        else RenderPreview();
+        QueueSettingsSync();
     }
     private void RenderPage()
     {
@@ -697,6 +702,13 @@ public sealed partial class SettingsWindow : Window
         CancelModulePointerDrag();
         if (_currentPage != "quickCardsWeather") CancelWeatherPage();
         if (_currentPage != "peripheralBattery") _peripheralPage = null;
+        _moduleDropTargets.Clear();
+        _previewFrame = null;
+        _cardOrderCells.Clear();
+        _micaStatus = null;
+        _quickCardDisabledWarning = null;
+        _sourceRows.Clear();
+        _sourceOrderSurface = null;
         _page.Children.Clear(); _preview = null; _split.IsPaneOpen = false;
         _heading.Text = NavigationPages().FirstOrDefault(item => (string)item.Tag == _currentPage)?.Content?.ToString() ?? "设置";
         UpdateCardMicaPreviewSurface();

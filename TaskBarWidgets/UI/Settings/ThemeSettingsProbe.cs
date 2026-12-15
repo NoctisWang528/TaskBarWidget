@@ -152,11 +152,15 @@ public sealed partial class SettingsWindow
             window.ApplyTheme();
             window.OnConnectionChanged(false);
             await window.DrainDispatcherAsync();
+            if (!window._notice.IsOpen || window._notice.Message != DisconnectedNotice)
+                throw new InvalidOperationException("A lost connection did not show the recovery notice.");
             // Simulate Media discarding previews on connection close.
             lastPreview = null;
             lastTheme = null;
             window.OnConnectionChanged(true);
             await window.DrainDispatcherAsync();
+            if (window._notice.IsOpen && window._notice.Message == DisconnectedNotice)
+                throw new InvalidOperationException("Reconnect left the disconnection notice on the settings page.");
             if (lastPreview?.Preview is not { Material: "LiquidGlass", GlassBlur: 0.63 } || lastTheme != ElementTheme.Dark ||
                 window.DraftCardMaterial != "LiquidGlass" || window.DraftCardGlassBlur != 0.63)
                 throw new InvalidOperationException("Reconnect did not restore current material and theme drafts.");

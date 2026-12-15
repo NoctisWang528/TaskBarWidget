@@ -30,7 +30,6 @@ public sealed partial class SettingsWindow
     }
     private void RenderTaskbar()
     {
-        _moduleDropTargets.Clear();
         var preview = Section("任务栏预览", "预览数值为示例，组合行与实际任务栏一致；透明背景使用对比底色示意。");
         _preview = new StackPanel { Tag = "TaskbarPreview", Spacing = 2, Padding = new Thickness(12), MinWidth = 48, MinHeight = 48, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
         var previewScroll = new ScrollViewer { Content = _preview, MinHeight = 64, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollMode = ScrollMode.Disabled };
@@ -123,7 +122,12 @@ public sealed partial class SettingsWindow
     private void FinishModulePointerDrag(string id, Windows.Foundation.Point point)
     {
         if (_busy || _layout is null || FindModuleDropTarget(point) is not { } target) { _pointerReorder?.Record("module-drop-rejected", "busy-or-no-target"); return; }
-        if (target.Row is null) { _layout.Remove(id); _pointerReorder?.Record("module-applied", "target=pool"); }
+        if (target.Row is null)
+        {
+            if (!_layout.Enabled(id)) return;
+            _layout.Remove(id);
+            _pointerReorder?.Record("module-applied", "target=pool");
+        }
         else {
             var insertion = 0;
             foreach (var chip in target.Chips!.Children.OfType<Button>()) {
@@ -132,10 +136,11 @@ public sealed partial class SettingsWindow
             }
             var source = _layout.InRow(target.Row.Value).FindIndex(module => module.Id == id);
             insertion = ReorderSequence.InsertionIndex(source, insertion, target.Chips.Children.OfType<Button>().Count());
+            if (source == insertion) return;
             _layout.Move(id, target.Row.Value, insertion);
             _pointerReorder?.Record("module-applied", $"target=row{target.Row.Value} index={insertion}");
         }
-        Changed(); RenderPage(); FocusModule(id);
+        Changed(layoutChanged: true); FocusModule(id);
     }
     private void CancelModulePointerDrag() => _pointerReorder?.Cancel();
     private bool AutoScrollDrag(Windows.Foundation.Point point, double seconds)
@@ -181,12 +186,12 @@ public sealed partial class SettingsWindow
         button.KeyDown += (_, args) => {
             if (_layout is null) return;
             var alt = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
-            if (args.Key == VirtualKey.Delete && _layout.Enabled(module.Id)) { _layout.Remove(module.Id); Changed(); RenderPage(); args.Handled = true; }
+            if (args.Key == VirtualKey.Delete && _layout.Enabled(module.Id)) { _layout.Remove(module.Id); Changed(layoutChanged: true); FocusModule(module.Id); args.Handled = true; }
             else if (alt && args.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down) {
                 var row = _layout.Row(module.Id); var items = _layout.InRow(row); var position = items.FindIndex(item => item.Id == module.Id);
                 if (args.Key is VirtualKey.Up or VirtualKey.Down) row = _layout.SingleRow ? 0 : args.Key == VirtualKey.Up ? 0 : 1;
                 else position += args.Key == VirtualKey.Left ? -1 : 1;
-                _layout.Move(module.Id, row, Math.Max(0, position)); Changed(); RenderPage(); FocusModule(module.Id); args.Handled = true;
+                _layout.Move(module.Id, row, Math.Max(0, position)); Changed(layoutChanged: true); FocusModule(module.Id); args.Handled = true;
             }
         };
         return button;
@@ -221,7 +226,7 @@ public sealed partial class SettingsWindow
             move.Click += (_, _) => {
                 if (_layout is null || !_layout.Enabled(id)) return;
                 var row = _layout.Row(id); var index = _layout.InRow(row).FindIndex(item => item.Id == id);
-                _layout.Move(id, row, index + delta); Changed(); RenderPage(); OpenModule(id);
+                _layout.Move(id, row, index + delta); Changed(layoutChanged: true);
             };
             actions.Children.Add(move);
         }
@@ -244,13 +249,13 @@ public sealed partial class SettingsWindow
         RegisterReadback(rowChoice, TaskbarLayoutSignature, RefreshDrawerLayout);
         rowChoice.SelectionChanged += (_, _) => {
             if (_refreshingControls || _layout is null || rowChoice.SelectedIndex < 0 || !_layout.Enabled(id)) return;
-            _layout.Move(id, rowChoice.SelectedIndex, _layout.InRow(rowChoice.SelectedIndex).Count); Changed(); RenderPage(); OpenModule(id);
+            _layout.Move(id, rowChoice.SelectedIndex, _layout.InRow(rowChoice.SelectedIndex).Count); Changed(layoutChanged: true);
         };
         add.Click += (_, _) => {
             if (_layout is null || !_layout.Modules.Any(item => item.Id == id)) return;
             if (_layout.Enabled(id)) _layout.Remove(id);
             else _layout.Move(id, Math.Max(0, rowChoice.SelectedIndex), _layout.InRow(Math.Max(0, rowChoice.SelectedIndex)).Count);
-            Changed(); RenderPage(); OpenModule(id);
+            Changed(layoutChanged: true);
         };
         foreach (var field in NativeFields().Where(field => Text(field["key"]).StartsWith($"items.{id}.") && new[] { "label", "labelColor", "valueColor" }.Contains(Text(field["key"]).Split('.').Last()))) {
             var descriptor = (JsonObject)field.DeepClone();

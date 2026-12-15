@@ -68,8 +68,7 @@ public sealed partial class SettingsWindow
     {
         _media.SetNode("quickCardOrder", JsonSerializer.SerializeToNode(left.Concat(right)));
         _media.SetNode("quickCardColumns", JsonSerializer.SerializeToNode(QuickCards.Columns(left, right)));
-        Changed();
-        RenderPage();
+        Changed(layoutChanged: true);
     }
 
     private void ToggleQuickCard(string id, bool enabled)
@@ -223,41 +222,50 @@ public sealed partial class SettingsWindow
         var list = new Grid { ColumnSpacing = 10 };
         list.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         list.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var panels = new[] { new StackPanel(), new StackPanel() };
+        var empty = new[] { BuildQuickCardEmptyCell(0), BuildQuickCardEmptyCell(1) };
+        for (var column = 0; column < panels.Length; column++)
+        {
+            var panel = panels[column];
+            panel.Spacing = 10;
+            panel.VerticalAlignment = VerticalAlignment.Top;
+            Grid.SetColumn(panel, column);
+            panel.Children.Add(empty[column]);
+            list.Children.Add(panel);
+        }
+        // Keep the original controls alive as cards change columns. Their
+        // position labels and menu commands must follow the card's new slot.
+        var cells = QuickCards.Ids.ToDictionary(id => id, BuildQuickCardCell);
         void RefreshOrder()
         {
-            var focused = _root.XamlRoot is null ? null : FocusManager.GetFocusedElement(_root.XamlRoot) as FrameworkElement;
-            var focusId = focused is Control && _cardOrderCells.Any(cell => cell.Cell.Child is Grid row && row.Children.Contains(focused))
-                ? AutomationProperties.GetAutomationId(focused) : "";
-            _cardOrderCells.Clear(); list.Children.Clear();
+            var focused = _root.XamlRoot is null ? null : FocusManager.GetFocusedElement(_root.XamlRoot) as Control;
+            var restoreFocus = focused is not null && _cardOrderCells.Any(cell => cell.Cell.Child is Grid row && row.Children.Contains(focused));
+            _cardOrderCells.Clear();
             var (left, right) = QuickCardLayout();
             foreach (var (columnIds, column) in new[] { (left, 0), (right, 1) })
             {
-                var panel = new StackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Top };
+                var panel = panels[column];
                 for (var slot = 0; slot < columnIds.Count; slot++)
                 {
-                    var surface = BuildQuickCardCell(columnIds[slot], column, slot);
-                    _cardOrderCells.Add((surface, column, slot));
-                    panel.Children.Add(surface);
+                    var cell = cells[columnIds[slot]];
+                    cell.UpdatePosition(column, slot, columnIds.Count);
+                    if (panel.Children.IndexOf(cell.Surface) != slot)
+                    {
+                        if (cell.Surface.Parent is Panel old) old.Children.Remove(cell.Surface);
+                        panel.Children.Insert(slot, cell.Surface);
+                    }
+                    _cardOrderCells.Add((cell.Surface, column, slot));
                 }
-                var empty = BuildQuickCardEmptyCell(column);
-                _cardOrderCells.Add((empty, column, columnIds.Count));
-                panel.Children.Add(empty);
-                Grid.SetColumn(panel, column);
-                list.Children.Add(panel);
+                _cardOrderCells.Add((empty[column], column, columnIds.Count));
             }
-            if (focusId.Length > 0)
-            {
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (_closed) return;
-                    var target = VisualTree.Walk(list).OfType<Control>().FirstOrDefault(control =>
-                        AutomationProperties.GetAutomationId(control) == focusId);
-                    target?.Focus(FocusState.Programmatic);
-                });
-            }
+            if (restoreFocus)
+                DispatcherQueue.TryEnqueue(() => { if (!_closed && focused!.IsLoaded) focused.Focus(FocusState.Programmatic); });
         }
         RefreshOrder();
         RegisterReadback(list, () => new JsonArray(_media.Get("quickCardOrder"), _media.Get("quickCardColumns")).ToJsonString(), RefreshOrder);
+        RegisterSettingReadback(list, _media, "quickCardEnabled", () => {
+            foreach (var (id, cell) in cells) cell.Enabled.IsOn = QuickCardEnabled(id);
+        });
         section.Children.Add(list);
         section.Children.Add(Copy("Alt + ↑ / ↓ 可在本列内调整顺序。更新提示卡不属于普通卡片，不在此列表中，并固定显示在最右侧。"));
 
@@ -350,8 +358,11 @@ public sealed partial class SettingsWindow
         RenderWeatherSettings();
     }
 
-    private Border BuildQuickCardCell(string id, int column, int slot)
+    private sealed record QuickCardRow(Border Surface, ToggleSwitch Enabled, Action<int, int, int> UpdatePosition);
+
+    private QuickCardRow BuildQuickCardCell(string id)
     {
+        var column = 0;
         var definition = QuickCardPresentation(id);
         Border? surface = null;
         var row = new Grid { ColumnSpacing = 8, Padding = new Thickness(8, 10, 8, 10), MinHeight = 64, Tag = "CardPriorityRowContent" };
@@ -372,7 +383,6 @@ public sealed partial class SettingsWindow
             Tag = "card:" + id
         };
         AutomationProperties.SetAutomationId(handle, "quick-card-handle-" + id);
-        AutomationProperties.SetName(handle, definition.Label + "，拖动排序，Alt 加上下方向键调整");
         ToolTipService.SetToolTip(handle, "拖动调整卡片顺序；Alt + ↑ / ↓ 在本列内调整");
         handle.StartPointerDrag = (source, args) => StartQuickCardPointerDrag(source, id, args, surface);
         AddCardRow(row, handle, 0);
@@ -386,21 +396,20 @@ public sealed partial class SettingsWindow
         Grid.SetColumn(title, 1);
         heading.Children.Add(title);
         labels.Children.Add(heading);
-        labels.Children.Add(new TextBlock
+        var position = new TextBlock
         {
-            Text = $"{(column == 0 ? "左列" : "右列")} · 第 {slot + 1} 位",
             FontSize = 12,
             Opacity = .72,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1
-        });
+        };
+        labels.Children.Add(position);
         AddCardRow(row, labels, 1);
 
         var enabled = SettingsToggle.Compact(QuickCardEnabled(id), "启用" + definition.Label,
             "quick-card-enabled-" + id, changed: value => ToggleQuickCard(id, value));
-        RegisterSettingReadback(enabled, _media, "quickCardEnabled", () => enabled.IsOn = QuickCardEnabled(id));
-        enabled.KeyDown += (_, args) =>
+        void MoveWithKeyboard(object sender, KeyRoutedEventArgs args)
         {
             if ((InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Menu) & Windows.UI.Core.CoreVirtualKeyStates.Down) == 0)
                 return;
@@ -408,17 +417,18 @@ public sealed partial class SettingsWindow
             if (direction == 0) return;
             MoveQuickCardWithinColumn(id, column, direction);
             args.Handled = true;
-        };
+        }
+        handle.KeyDown += MoveWithKeyboard;
+        enabled.KeyDown += MoveWithKeyboard;
         AddCardRow(row, enabled, 2);
 
         var menu = ThemeFlyout(new MenuFlyout());
-        var columnCount = column == 0 ? QuickCardLayout().Left.Count : QuickCardLayout().Right.Count;
-        foreach (var (label, delta) in new[] { ("提高优先级", -1), ("降低优先级", 1) })
-        {
-            var move = new MenuFlyoutItem { Text = label, IsEnabled = slot + delta >= 0 && slot + delta < columnCount };
-            move.Click += (_, _) => MoveQuickCardWithinColumn(id, column, delta);
-            menu.Items.Add(move);
-        }
+        var up = new MenuFlyoutItem { Text = "提高优先级" };
+        var down = new MenuFlyoutItem { Text = "降低优先级" };
+        up.Click += (_, _) => MoveQuickCardWithinColumn(id, column, -1);
+        down.Click += (_, _) => MoveQuickCardWithinColumn(id, column, 1);
+        menu.Items.Add(up);
+        menu.Items.Add(down);
         var more = new Button
         {
             Content = new FontIcon { Glyph = "\uE712", FontSize = 16 },
@@ -443,7 +453,14 @@ public sealed partial class SettingsWindow
         }, "SettingsSourceSurface");
         AutomationProperties.SetAutomationId(surface, "quick-card-row-" + id);
         surface.ContextFlyout = menu;
-        return surface;
+        return new QuickCardRow(surface, enabled, (lane, slot, count) =>
+        {
+            column = lane;
+            position.Text = $"{(lane == 0 ? "左列" : "右列")} · 第 {slot + 1} 位";
+            AutomationProperties.SetName(handle, $"{definition.Label}，{position.Text}，拖动排序，Alt 加上下方向键调整");
+            up.IsEnabled = slot > 0;
+            down.IsEnabled = slot + 1 < count;
+        });
     }
 
     private Border BuildQuickCardEmptyCell(int column) => UiThemeStyles.Apply(new Border
@@ -594,15 +611,6 @@ public sealed partial class SettingsWindow
     {
         var moved = MoveQuickCardToGap(left, right, id, targetColumn, targetGap);
         return (moved.Left.ToArray(), moved.Right.ToArray());
-    }
-
-    internal int ProbeQuickCardDrop(string id, int targetColumn, int targetGap)
-    {
-        var before = PageRenderCount;
-        var cell = _cardOrderCells.Single(item => item.Column == targetColumn && item.Slot == targetGap).Cell;
-        var bounds = PointerReorder.LayoutBounds(cell, _navigation);
-        FinishQuickCardDrag(id, new Windows.Foundation.Point(bounds.X + bounds.Width / 2, bounds.Y + 4));
-        return PageRenderCount - before;
     }
 
     private static void AddCardRow(Grid row, FrameworkElement element, int column)
