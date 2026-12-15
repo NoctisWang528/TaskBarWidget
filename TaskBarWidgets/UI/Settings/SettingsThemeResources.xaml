@@ -54,8 +54,8 @@
         <Setter Property="Fill" Value="{ThemeResource TextFillColorSecondaryBrush}" />
     </Style>
     <Style x:Key="SettingsDragGhost" TargetType="Border">
-        <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource ControlStrongStrokeColorDefaultBrush}" />
+        <Setter Property="Background" Value="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}" />
     </Style>
     <Style x:Key="SettingsInsertion" TargetType="Border">
         <Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />

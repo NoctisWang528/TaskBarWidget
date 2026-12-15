@@ -506,7 +506,6 @@ public sealed partial class SettingsWindow
     private void MoveQuickCardDrag(string id, Windows.Foundation.Point point)
     {
         if (_busy) { CancelModulePointerDrag(); return; }
-        AutoScrollDrag(point);
         var target = FindQuickCardDropTarget(point);
         foreach (var (cell, _, _) in _cardOrderCells)
         {
@@ -545,7 +544,7 @@ public sealed partial class SettingsWindow
                     _cardOrderCells.Single(cell => cell.Column == targetColumn && cell.Slot == targetIds.Count).Cell.Opacity = 0;
                 // The highlighted vacancy is the final slot after removing the
                 // dragged item, while pointer hits retain pre-removal gap semantics.
-                var finalSlot = targetGap - (sourceColumn == targetColumn && sourceIndex < targetGap ? 1 : 0);
+                var finalSlot = ReorderSequence.InsertionIndex(sourceColumn == targetColumn ? sourceIndex : -1, targetGap, targetIds.Count);
                 var anchor = _cardOrderCells.Single(cell => cell.Column == targetColumn && cell.Slot == finalSlot).Cell;
                 _pointerReorder?.ShowDropZone(PointerReorder.LayoutBounds(anchor, _navigation));
             }
@@ -580,10 +579,9 @@ public sealed partial class SettingsWindow
         var source = sourceColumn == 0 ? resultLeft : resultRight;
         var target = targetColumn == 0 ? resultLeft : resultRight;
         var sourceIndex = source.IndexOf(id);
+        var insertion = ReorderSequence.InsertionIndex(sourceColumn == targetColumn ? sourceIndex : -1, targetGap, target.Count);
         source.RemoveAt(sourceIndex);
-        if (sourceColumn == targetColumn && sourceIndex < targetGap) targetGap--;
-        targetGap = Math.Clamp(targetGap, 0, target.Count);
-        target.Insert(Math.Clamp(targetGap, 0, target.Count), id);
+        target.Insert(insertion, id);
         return (resultLeft, resultRight);
     }
 

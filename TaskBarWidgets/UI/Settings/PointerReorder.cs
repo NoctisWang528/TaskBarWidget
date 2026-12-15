@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading.Channels;
 using System.Numerics;
 using Microsoft.UI.Composition;
@@ -29,7 +30,12 @@ internal sealed class PointerReorder
     private readonly FrameworkElement _root;
     private readonly Canvas _overlay;
     private readonly Action _resetFeedback;
-    private readonly DispatcherQueueTimer _scrollTick;
+    private readonly Func<Point, double, bool>? _scroll;
+    private bool _framePending;
+    private bool _pointChanged;
+    private long _lastFrame;
+    private Point _grabOffset;
+    private Size _ghostSize;
     private readonly Border _ghost;
     private readonly ContentPresenter _ghostContent;
     private readonly Border _insertion;
@@ -60,17 +66,19 @@ internal sealed class PointerReorder
         public bool Started { get; set; }
         public bool AwaitingTerminal { get; set; }
         public long LastMoveLog { get; set; }
+        public double OriginalOpacity { get; } = source.Opacity;
     }
-    public PointerReorder(FrameworkElement root, Canvas overlay, Action resetFeedback, bool? animationsEnabled = null)
+    public PointerReorder(FrameworkElement root, Canvas overlay, Action resetFeedback, bool? animationsEnabled = null,
+        Func<Point, double, bool>? scroll = null)
     {
-        _root = root; _overlay = overlay; _resetFeedback = resetFeedback;
+        _root = root; _overlay = overlay; _resetFeedback = resetFeedback; _scroll = scroll;
         _ghostContent = new ContentPresenter { HorizontalContentAlignment = HorizontalAlignment.Stretch };
         _ghost = UiThemeStyles.Apply(new Border
         {
             Child = _ghostContent,
             Padding = new Thickness(12, 8, 12, 8),
-            CornerRadius = new CornerRadius(6),
-            Opacity = .96,
+            CornerRadius = new CornerRadius(10),
+            Opacity = .98,
             IsHitTestVisible = false,
             Visibility = Visibility.Collapsed,
             BorderThickness = new Thickness(1),
@@ -80,8 +88,6 @@ internal sealed class PointerReorder
         _insertion = UiThemeStyles.Apply(new Border { IsHitTestVisible = false, Visibility = Visibility.Collapsed }, "SettingsInsertion");
         overlay.Children.Add(_insertion); overlay.Children.Add(_ghost);
         _animationsEnabled = animationsEnabled ?? new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
-        _scrollTick = root.DispatcherQueue.CreateTimer(); _scrollTick.Interval = TimeSpan.FromMilliseconds(40);
-        _scrollTick.Tick += (_, _) => { if (_gesture is { Started: true, AwaitingTerminal: false } gesture) gesture.Move(gesture.LastPoint); };
         root.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, args) => Move(args)), true);
         root.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, args) => Release(args)), true);
         root.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler((_, args) => { if (Matches(args)) Cancel("pointer-canceled"); }), true);
@@ -100,9 +106,10 @@ internal sealed class PointerReorder
     public bool Begin(Button source, PointerRoutedEventArgs args, Action? tap, Action<Point> move, Action<Point> drop,
         FrameworkElement? sourceRow = null, FrameworkElement? ghostContent = null)
     {
-        if (_gesture is not null || !args.GetCurrentPoint(_root).Properties.IsLeftButtonPressed) return false;
-        var gesture = new Gesture(++_sequence, source, args.Pointer, args.GetCurrentPoint(_root).Position, tap, move, drop);
-        if (!_root.CapturePointer(args.Pointer)) { Record("capture-failed", $"pointer={args.Pointer.PointerId} contact={args.GetCurrentPoint(_root).IsInContact} loaded={_root.IsLoaded}"); return false; }
+        var sample = args.GetCurrentPoint(_root);
+        if (_gesture is not null || !sample.Properties.IsLeftButtonPressed) return false;
+        var gesture = new Gesture(++_sequence, source, args.Pointer, sample.Position, tap, move, drop);
+        if (!_root.CapturePointer(args.Pointer)) { Record("capture-failed", $"pointer={args.Pointer.PointerId} contact={sample.IsInContact} loaded={_root.IsLoaded}"); return false; }
         _gesture = gesture;
         _ghostContent.Content = ghostContent ?? new TextBlock
         {
@@ -125,15 +132,85 @@ internal sealed class PointerReorder
         var sample = args.GetCurrentPoint(_root); gesture.LastPoint = sample.Position;
         if (!sample.Properties.IsLeftButtonPressed) { Complete(gesture, sample.Position, "move-button-up"); args.Handled = true; return; }
         if (gesture.AwaitingTerminal) return;
-        if (!gesture.Started && Math.Pow(sample.Position.X - gesture.Origin.X, 2) + Math.Pow(sample.Position.Y - gesture.Origin.Y, 2) < 36) return;
-        if (!gesture.Started) { gesture.Started = true; Record("drag-start"); _scrollTick.Start(); }
-        if (_previewSource is not null) _previewSource.Opacity = .18; else gesture.Source.Opacity = .45;
-        _ghost.Visibility = Visibility.Visible;
-        Canvas.SetLeft(_ghost, Math.Clamp(sample.Position.X + 14, 0, Math.Max(0, _root.ActualWidth - Math.Max(120, _ghost.ActualWidth))));
-        Canvas.SetTop(_ghost, Math.Clamp(sample.Position.Y + 14, 0, Math.Max(0, _root.ActualHeight - Math.Max(36, _ghost.ActualHeight))));
-        if (Environment.TickCount64 - gesture.LastMoveLog > 150) { gesture.LastMoveLog = Environment.TickCount64; Record("move", $"x={sample.Position.X:F1} y={sample.Position.Y:F1}"); }
-        gesture.Move(sample.Position); args.Handled = true;
+        if (!gesture.Started)
+        {
+            var dx = sample.Position.X - gesture.Origin.X;
+            var dy = sample.Position.Y - gesture.Origin.Y;
+            if (dx * dx + dy * dy < 36) return;
+            gesture.Started = true;
+            StartPreview(gesture);
+            Record("drag-start");
+        }
+        // Keep the lifted item directly attached to the pointer. More expensive
+        // layout queries and neighbor animations run at most once per UI frame.
+        FollowPointer(gesture.LastPoint);
+        _pointChanged = true;
+        if (!_framePending)
+        {
+            _lastFrame = Stopwatch.GetTimestamp();
+            _framePending = true;
+            CompositionTarget.Rendering += OnFrame;
+        }
+        if (Environment.TickCount64 - gesture.LastMoveLog > 150)
+        {
+            gesture.LastMoveLog = Environment.TickCount64;
+            Record("move", $"x={sample.Position.X:F1} y={sample.Position.Y:F1}");
+        }
+        args.Handled = true;
     }
+
+    private void StartPreview(Gesture gesture)
+    {
+        var original = _previewSource ?? gesture.Source;
+        var start = original.TransformToVisual(_root).TransformPoint(default);
+        original.Opacity = _previewSource is null ? .4 : .14;
+        _ghost.Visibility = Visibility.Visible;
+        _ghost.Measure(new Size(Math.Max(1, _root.ActualWidth), Math.Max(1, _root.ActualHeight)));
+        _ghostSize = _ghost.DesiredSize;
+        var x = (gesture.Origin.X - start.X) / Math.Max(1, original.ActualWidth);
+        var y = (gesture.Origin.Y - start.Y) / Math.Max(1, original.ActualHeight);
+        _grabOffset = new Point(Math.Clamp(x, 0, 1) * _ghostSize.Width, Math.Clamp(y, 0, 1) * _ghostSize.Height);
+        if (!_animationsEnabled) return;
+        _ghost.CenterPoint = new Vector3((float)_grabOffset.X, (float)_grabOffset.Y, 0);
+        var compositor = CompositionTarget.GetCompositorForCurrentThread();
+        var lift = compositor.CreateVector3KeyFrameAnimation();
+        lift.Target = nameof(UIElement.Scale);
+        lift.Duration = TimeSpan.FromMilliseconds(110);
+        lift.InsertKeyFrame(0, new Vector3(.96f, .96f, 1));
+        lift.InsertKeyFrame(1, Vector3.One, compositor.CreateCubicBezierEasingFunction(new(.2f, .8f), new(.3f, 1)));
+        _ghost.StartAnimation(lift);
+    }
+
+    private void FollowPointer(Point point)
+    {
+        var x = Math.Clamp(point.X - _grabOffset.X, 0, Math.Max(0, _root.ActualWidth - _ghostSize.Width));
+        var y = Math.Clamp(point.Y - _grabOffset.Y, 0, Math.Max(0, _root.ActualHeight - _ghostSize.Height));
+        _ghost.Translation = new Vector3((float)x, (float)y, 16);
+    }
+
+    private void OnFrame(object? sender, object args)
+    {
+        if (_gesture is not { Started: true, AwaitingTerminal: false } gesture)
+        {
+            StopFrames();
+            return;
+        }
+        var now = Stopwatch.GetTimestamp();
+        var seconds = Stopwatch.GetElapsedTime(_lastFrame, now).TotalSeconds;
+        _lastFrame = now;
+        var scrolled = _scroll?.Invoke(gesture.LastPoint, seconds) == true;
+        if (!_pointChanged && !scrolled) { StopFrames(); return; }
+        _pointChanged = false;
+        gesture.Move(gesture.LastPoint);
+        if (!scrolled && !_pointChanged) StopFrames();
+    }
+
+    private void StopFrames()
+    {
+        if (_framePending) CompositionTarget.Rendering -= OnFrame;
+        _framePending = _pointChanged = false;
+    }
+
     private void Release(PointerRoutedEventArgs args)
     {
         if (!Matches(args)) return;
@@ -145,7 +222,7 @@ internal sealed class PointerReorder
         var gesture = _gesture!; var sample = args.GetCurrentPoint(_root);
         Record("capture-lost", $"left={sample.Properties.IsLeftButtonPressed} started={gesture.Started}");
         if (sample.Properties.IsLeftButtonPressed) { Cancel("capture-stolen-while-pressed"); return; }
-        gesture.AwaitingTerminal = true; _scrollTick.Stop();
+        gesture.AwaitingTerminal = true; StopFrames();
         // WinUI may release capture before bubbling PointerReleased. Give that
         // event the first chance; identity makes the fallback exactly once.
         if (!_root.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => {
@@ -168,7 +245,8 @@ internal sealed class PointerReorder
         _insertion.Width = Math.Max(1, bounds.Width); _insertion.Height = Math.Max(1, bounds.Height);
         _insertion.CornerRadius = new CornerRadius(2);
         _insertion.Opacity = 1;
-        Canvas.SetLeft(_insertion, bounds.X); Canvas.SetTop(_insertion, bounds.Y); _insertion.Visibility = Visibility.Visible;
+        _insertion.Translation = new Vector3((float)bounds.X, (float)bounds.Y, 0);
+        _insertion.Visibility = Visibility.Visible;
     }
     public void ShowDropZone(Rect bounds)
     {
@@ -176,8 +254,7 @@ internal sealed class PointerReorder
         _insertion.Height = Math.Max(1, bounds.Height);
         _insertion.CornerRadius = new CornerRadius(6);
         _insertion.Opacity = .18;
-        Canvas.SetLeft(_insertion, bounds.X);
-        Canvas.SetTop(_insertion, bounds.Y);
+        _insertion.Translation = new Vector3((float)bounds.X, (float)bounds.Y, 0);
         _insertion.Visibility = Visibility.Visible;
     }
     public void ShowVerticalGap(FrameworkElement anchor, bool after, double inset = 6)
@@ -200,8 +277,8 @@ internal sealed class PointerReorder
         return new Rect(origin.X, origin.Y, row.ActualWidth, row.ActualHeight);
     }
     public void HideInsertion() => _insertion.Visibility = Visibility.Collapsed;
-    internal Rect InsertionBounds => _insertion.TransformToVisual(_root).TransformBounds(
-        new Rect(0, 0, _insertion.Width, _insertion.Height));
+    internal Rect InsertionBounds => new(_insertion.Translation.X, _insertion.Translation.Y,
+        _insertion.ActualWidth, _insertion.ActualHeight);
     internal Visibility InsertionVisibility => _insertion.Visibility;
 
     internal static FrameworkElement CreateDragGhost(string glyph, string title, string subtitle)
@@ -316,7 +393,7 @@ internal sealed class PointerReorder
     private void Reset()
     {
         var gesture = _gesture; _gesture = null;
-        _scrollTick.Stop(); _ghost.Visibility = _insertion.Visibility = Visibility.Collapsed;
+        StopFrames(); _ghost.Visibility = _insertion.Visibility = Visibility.Collapsed;
         foreach (var (row, motion) in _rowMotions)
         {
             if (motion.Animation is not null) row.StopAnimation(motion.Animation);
@@ -329,7 +406,7 @@ internal sealed class PointerReorder
         _sourceOpacity = 1;
         _ghostContent.Content = null;
         if (gesture is not null) {
-            gesture.Source.Opacity = 1;
+            gesture.Source.Opacity = gesture.OriginalOpacity;
             if (_root.PointerCaptures?.Any(pointer => pointer.PointerId == gesture.Pointer.PointerId) == true) _root.ReleasePointerCapture(gesture.Pointer);
         }
         _resetFeedback();

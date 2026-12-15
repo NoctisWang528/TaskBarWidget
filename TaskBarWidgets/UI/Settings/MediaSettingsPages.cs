@@ -504,7 +504,6 @@ public sealed partial class SettingsWindow
     {
         if (_busy || _sourceReorderBusy) { CancelModulePointerDrag(); return; }
         _split.IsPaneOpen = false;
-        AutoScrollDrag(point);
         ResetSourceReorderFeedback();
         if (SourceDropGap(point) is not { } gap)
         {
@@ -519,7 +518,7 @@ public sealed partial class SettingsWindow
             _pointerReorder?.ShowRowPreview(rows, sourceIndex, gap, rows[sourceIndex].ActualHeight + 8);
         if (rows.Length > 0)
         {
-            var finalGap = gap - (sourceIndex >= 0 && sourceIndex < gap ? 1 : 0);
+            var finalGap = ReorderSequence.InsertionIndex(sourceIndex, gap, rows.Length);
             if (finalGap < rows.Length) _pointerReorder?.ShowVerticalGap(rows[finalGap], false);
             else _pointerReorder?.ShowVerticalGap(rows[^1], true);
         }

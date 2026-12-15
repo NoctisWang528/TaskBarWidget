@@ -448,7 +448,6 @@ public sealed partial class SettingsWindow
     private void MovePeripheralDrag(PeripheralBatteryPage page, string id, Point point)
     {
         if (_busy) { CancelModulePointerDrag(); return; }
-        AutoScrollDrag(point);
         if (PeripheralDropGap(page, point) is not { } gap)
         {
             _pointerReorder?.HideInsertion();
@@ -459,7 +458,7 @@ public sealed partial class SettingsWindow
         var source = Array.IndexOf(PeripheralVisibleOrder(page), id);
         if (source < 0) return;
         _pointerReorder?.ShowRowPreview(rows, source, gap, rows[source].ActualHeight + page.Devices.Spacing);
-        var finalGap = gap - (source < gap ? 1 : 0);
+        var finalGap = ReorderSequence.InsertionIndex(source, gap, rows.Length);
         if (finalGap < rows.Length) _pointerReorder?.ShowVerticalGap(rows[finalGap], false);
         else _pointerReorder?.ShowVerticalGap(rows[^1], true);
     }

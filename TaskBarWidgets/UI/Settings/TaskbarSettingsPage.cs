@@ -25,7 +25,7 @@ public sealed partial class SettingsWindow
         _root.Children.Add(_navigation); Grid.SetRow(_navigation, 1);
         Grid.SetRow(_dragOverlay, 1); // Pointer coordinates are relative to navigation, below the title bar.
         _root.Children.Add(_dragOverlay);
-        _pointerReorder = new PointerReorder(_navigation, _dragOverlay, ResetReorderFeedback);
+        _pointerReorder = new PointerReorder(_navigation, _dragOverlay, ResetReorderFeedback, scroll: AutoScrollDrag);
         Activated += (_, args) => { if (args.WindowActivationState == WindowActivationState.Deactivated) _pointerReorder.Cancel("deactivated"); };
     }
     private void RenderTaskbar()
@@ -91,7 +91,6 @@ public sealed partial class SettingsWindow
     {
         if (_busy) { CancelModulePointerDrag(); return; }
         _split.IsPaneOpen = false;
-        AutoScrollDrag(point);
         var destination = FindModuleDropTarget(point);
         _pointerReorder?.HideInsertion();
         foreach (var target in _moduleDropTargets) {
@@ -132,26 +131,29 @@ public sealed partial class SettingsWindow
                 if (point.X > origin.X + chip.ActualWidth / 2) insertion++;
             }
             var source = _layout.InRow(target.Row.Value).FindIndex(module => module.Id == id);
-            if (source >= 0 && source < insertion) insertion--;
+            insertion = ReorderSequence.InsertionIndex(source, insertion, target.Chips.Children.OfType<Button>().Count());
             _layout.Move(id, target.Row.Value, insertion);
             _pointerReorder?.Record("module-applied", $"target=row{target.Row.Value} index={insertion}");
         }
         Changed(); RenderPage(); FocusModule(id);
     }
     private void CancelModulePointerDrag() => _pointerReorder?.Cancel();
-    private void AutoScrollDrag(Windows.Foundation.Point point)
+    private bool AutoScrollDrag(Windows.Foundation.Point point, double seconds)
     {
-        if (_pageScroll is null || !ContainsPoint(_pageScroll, point)) return;
-        var pageOrigin = _pageScroll.TransformToVisual(_navigation).TransformPoint(new Windows.Foundation.Point(0, 0));
-        var vertical = point.Y < pageOrigin.Y + 36 ? -14 : point.Y > pageOrigin.Y + _pageScroll.ActualHeight - 36 ? 14 : 0;
-        if (vertical != 0) _pageScroll.ChangeView(null, Math.Clamp(_pageScroll.VerticalOffset + vertical, 0, _pageScroll.ScrollableHeight), null, true);
-        if (_currentPage != "taskbar") return;
-        foreach (var target in _moduleDropTargets.Where(target => target.Row is not null && ContainsPoint(target.Surface, point))) {
-            if (target.Surface.Child is not ScrollViewer viewer) continue;
-            var origin = viewer.TransformToVisual(_navigation).TransformPoint(new Windows.Foundation.Point(0, 0));
-            var horizontal = point.X < origin.X + 28 ? -14 : point.X > origin.X + viewer.ActualWidth - 28 ? 14 : 0;
-            if (horizontal != 0) viewer.ChangeView(Math.Clamp(viewer.HorizontalOffset + horizontal, 0, viewer.ScrollableWidth), null, null, true);
+        if (_pageScroll is null || !ContainsPoint(_pageScroll, point)) return false;
+        var origin = _pageScroll.TransformToVisual(_navigation).TransformPoint(default);
+        var dy = ReorderSequence.EdgeDelta(point.Y - origin.Y, _pageScroll.ActualHeight, 48, seconds);
+        var y = Math.Clamp(_pageScroll.VerticalOffset + dy, 0, _pageScroll.ScrollableHeight);
+        var moved = y != _pageScroll.VerticalOffset && _pageScroll.ChangeView(null, y, null, true);
+        if (_currentPage != "taskbar") return moved;
+        if (FindModuleDropTarget(point)?.Surface.Child is ScrollViewer viewer)
+        {
+            var left = viewer.TransformToVisual(_navigation).TransformPoint(default).X;
+            var dx = ReorderSequence.EdgeDelta(point.X - left, viewer.ActualWidth, 40, seconds);
+            var x = Math.Clamp(viewer.HorizontalOffset + dx, 0, viewer.ScrollableWidth);
+            moved |= x != viewer.HorizontalOffset && viewer.ChangeView(x, null, null, true);
         }
+        return moved;
     }
     internal string[] PointerGestureEntries => _pointerReorder?.Entries ?? [];
     internal JsonObject PointerProbeLayout => new(_native.Keys.Where(key => key.StartsWith("items.") && (key.EndsWith(".show") || key.EndsWith(".row") || key.EndsWith(".order"))).Select(key => new KeyValuePair<string, JsonNode?>(key, _native.Get(key))));
