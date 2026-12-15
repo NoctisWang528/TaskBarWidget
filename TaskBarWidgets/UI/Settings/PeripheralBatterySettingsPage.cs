@@ -408,7 +408,7 @@ public sealed partial class SettingsWindow
         handle.StartPointerDrag = (button, args) => !_busy && _pointerReorder?.Begin(button, args, null,
             point => MovePeripheralDrag(page, id, point), point => {
                 if (PeripheralDropGap(page, point) is { } gap) ReorderPeripheral(page, id, gap);
-            }, surface, PointerReorder.CreateDragGhost(icon.Glyph, name.Text, "外设电量")) == true;
+            }, surface, () => PointerReorder.CreateDragGhost(icon.Glyph, name.Text, "外设电量")) == true;
         return new PeripheralBatteryRow { Surface = surface, Icon = icon, Name = name, Details = details, Battery = battery, Visible = visible, Handle = handle, Up = up, Down = down };
     }
 
@@ -427,7 +427,7 @@ public sealed partial class SettingsWindow
     private void ReorderPeripheral(PeripheralBatteryPage page, string id, int gap)
     {
         if (_busy || !ReferenceEquals(page, _peripheralPage)) return;
-        CancelModulePointerDrag();
+        if (_pointerReorder?.IsActive == true) CancelModulePointerDrag();
         PeripheralDraft.Reorder(PeripheralVisibleOrder(page), id, gap);
         Changed();
         UpdatePeripheralRows(page);
@@ -457,10 +457,7 @@ public sealed partial class SettingsWindow
         var rows = page.Devices.Children.OfType<FrameworkElement>().ToArray();
         var source = Array.IndexOf(PeripheralVisibleOrder(page), id);
         if (source < 0) return;
-        _pointerReorder?.ShowRowPreview(rows, source, gap, rows[source].ActualHeight + page.Devices.Spacing);
-        var finalGap = ReorderSequence.InsertionIndex(source, gap, rows.Length);
-        if (finalGap < rows.Length) _pointerReorder?.ShowVerticalGap(rows[finalGap], false);
-        else _pointerReorder?.ShowVerticalGap(rows[^1], true);
+        _pointerReorder?.PreviewList(rows, source, gap, page.Devices.Spacing);
     }
 
     private static string PeripheralGlyph(string kind) => kind switch

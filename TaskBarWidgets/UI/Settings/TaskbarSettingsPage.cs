@@ -84,29 +84,65 @@ public sealed partial class SettingsWindow
     private bool StartModulePointerDrag(PointerDragButton source, string id, PointerRoutedEventArgs args)
     {
         if (_busy) return false;
-        return _pointerReorder?.Begin(source, args, () => OpenModule(id), MoveModulePointerDrag, point => FinishModulePointerDrag(id, point)) == true;
+        return _pointerReorder?.Begin(source, args, () => OpenModule(id), point => MoveModulePointerDrag(source, point), point => FinishModulePointerDrag(id, point)) == true;
     }
-    private void MoveModulePointerDrag(Windows.Foundation.Point point)
+    private static FrameworkElement[] LaneItems(ModuleDropTarget? target) =>
+        target?.Chips?.Children.OfType<Button>().ToArray() ?? [];
+
+    private (int Gap, double X) ModuleGap(ModuleDropTarget target, FrameworkElement[] chips, double pointerX)
     {
-        if (_busy) { CancelModulePointerDrag(); return; }
+        var x = target.Surface.TransformToVisual(_navigation).TransformPoint(default).X + 10;
+        for (var i = 0; i < chips.Length; i++)
+        {
+            var chip = chips[i];
+            var slot = PointerReorder.LayoutBounds(chip, _navigation);
+            var start = slot.X + chip.Margin.Left;
+            if (pointerX <= start + chip.ActualWidth / 2) return (i, start);
+            x = start + chip.ActualWidth + chip.Margin.Right + target.Chips!.Spacing + chip.Margin.Left;
+        }
+        return (chips.Length, x);
+    }
+
+    private void MoveModulePointerDrag(Button source, Windows.Foundation.Point point)
+    {
+        if (_busy || _pointerReorder is null) { CancelModulePointerDrag(); return; }
         _split.IsPaneOpen = false;
         var destination = FindModuleDropTarget(point);
-        _pointerReorder?.HideInsertion();
-        foreach (var target in _moduleDropTargets) {
-            var active = ReferenceEquals(target, destination);
-            if (active) target.Surface.BorderBrush = new SolidColorBrush(AccentColor());
-            else target.Surface.ClearValue(Border.BorderBrushProperty);
-            target.Surface.BorderThickness = new Thickness(active ? 2 : 1);
+        var from = _moduleDropTargets.FirstOrDefault(item => item.Chips?.Children.Contains(source) == true);
+        var sourceItems = LaneItems(from);
+        var index = Array.IndexOf(sourceItems, source);
+        if (destination?.Chips is { } lane)
+        {
+            var sameRow = from == destination;
+            var items = sameRow ? sourceItems : LaneItems(destination);
+            var (gap, left) = ModuleGap(destination, items, point.X);
+            var extent = source.ActualWidth + source.Margin.Left + source.Margin.Right + lane.Spacing;
+            _pointerReorder.PreviewGap(source, sourceItems, index, gap, extent, sameRow ? null : items, vertical: false);
+            if (sameRow && index < gap) left -= extent;
+            var bounds = destination.Surface.TransformToVisual(_navigation).TransformPoint(default);
+            var min = bounds.X + 6;
+            var max = Math.Max(min, bounds.X + destination.Surface.ActualWidth - 6);
+            var x = Math.Clamp(left, min, Math.Max(min, max - 4));
+            _pointerReorder.ShowDropZone(new Windows.Foundation.Rect(x,
+                bounds.Y + (destination.Surface.ActualHeight - source.ActualHeight) / 2,
+                Math.Min(source.ActualWidth, max - x), source.ActualHeight));
         }
-        if (destination?.Row is not null) {
-            var origin = destination.Surface.TransformToVisual(_navigation).TransformPoint(new Windows.Foundation.Point(0, 0));
-            var chips = destination.Chips!.Children.OfType<Button>().ToArray();
-            var next = chips.FirstOrDefault(chip => point.X <= chip.TransformToVisual(_navigation).TransformPoint(new Windows.Foundation.Point(0, 0)).X + chip.ActualWidth / 2);
-            var x = next is not null ? next.TransformToVisual(_navigation).TransformPoint(new Windows.Foundation.Point(0, 0)).X - 3
-                : chips.LastOrDefault() is { } last ? last.TransformToVisual(_navigation).TransformPoint(new Windows.Foundation.Point(0, 0)).X + last.ActualWidth + 3 : origin.X + 10;
-            _pointerReorder?.ShowInsertion(new Windows.Foundation.Rect(Math.Clamp(x, origin.X + 6, origin.X + Math.Max(6, destination.Surface.ActualWidth - 8)), origin.Y + 10, 3, Math.Max(16, destination.Surface.ActualHeight - 20)));
+        else if (destination is not null && from?.Chips is { } original)
+        {
+            var extent = source.ActualWidth + source.Margin.Left + source.Margin.Right + original.Spacing;
+            _pointerReorder.PreviewGap(source, sourceItems, index, 0, extent, [], vertical: false);
+            _pointerReorder.HideInsertion();
+            destination.Surface.BorderBrush = new SolidColorBrush(AccentColor());
         }
-        _saveStatus.Text = destination is null ? "移动到组合行或模块池后释放；Esc 取消。" : destination.Row is null ? "释放后移回模块池；配置会保留。" : $"释放后加入第 {destination.Row + 1} 行；Esc 取消。";
+        else
+        {
+            _pointerReorder.ClearRowPreview();
+            _pointerReorder.HideInsertion();
+        }
+        foreach (var target in _moduleDropTargets)
+            if (target != destination && target.Row is null) target.Surface.ClearValue(Border.BorderBrushProperty);
+        _saveStatus.Text = destination is null ? "拖到组合行或模块池 · Esc 取消" :
+            destination.Row is null ? "移回模块池，保留配置" : $"移至第 {destination.Row + 1} 行 · Esc 取消";
     }
     private bool ContainsPoint(FrameworkElement element, Windows.Foundation.Point point)
     {
@@ -129,13 +165,10 @@ public sealed partial class SettingsWindow
             _pointerReorder?.Record("module-applied", "target=pool");
         }
         else {
-            var insertion = 0;
-            foreach (var chip in target.Chips!.Children.OfType<Button>()) {
-                var origin = chip.TransformToVisual(_navigation).TransformPoint(new Windows.Foundation.Point(0, 0));
-                if (point.X > origin.X + chip.ActualWidth / 2) insertion++;
-            }
-            var source = _layout.InRow(target.Row.Value).FindIndex(module => module.Id == id);
-            insertion = ReorderSequence.InsertionIndex(source, insertion, target.Chips.Children.OfType<Button>().Count());
+            var chips = LaneItems(target);
+            var (gap, _) = ModuleGap(target, chips, point.X);
+            var source = Array.FindIndex(chips, chip => Equals(chip.Tag, id));
+            var insertion = ReorderSequence.InsertionIndex(source, gap, chips.Length);
             if (source == insertion) return;
             _layout.Move(id, target.Row.Value, insertion);
             _pointerReorder?.Record("module-applied", $"target=row{target.Row.Value} index={insertion}");
@@ -171,7 +204,7 @@ public sealed partial class SettingsWindow
             cell.ClearValue(Border.BorderBrushProperty); cell.BorderThickness = new Thickness(1);
             if (cell.Tag is string tag && tag.StartsWith("quick-card-empty:", StringComparison.Ordinal)) cell.Opacity = 1;
         }
-        ResetSourceReorderFeedback();
+        _sourceDragId = null;
         UpdateSaveStatus();
     }
     private static Color AccentColor() => Application.Current.Resources.TryGetValue("SystemAccentColor", out var accent) && accent is Color color ? color : Color.FromArgb(255, 0, 120, 212);
@@ -200,7 +233,7 @@ public sealed partial class SettingsWindow
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_closed) return;
+            if (_closed || _page.Children.Count == 0) return;
             VisualTree.Walk(_page).OfType<Button>().FirstOrDefault(button => button.Tag is string key && key == id)
                 ?.Focus(FocusState.Keyboard);
         });

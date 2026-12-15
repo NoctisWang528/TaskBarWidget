@@ -28,7 +28,6 @@ internal sealed class PointerDragButton : Button
 internal sealed class PointerReorder
 {
     private readonly FrameworkElement _root;
-    private readonly Canvas _overlay;
     private readonly Action _resetFeedback;
     private readonly Func<Point, double, bool>? _scroll;
     private bool _framePending;
@@ -36,19 +35,27 @@ internal sealed class PointerReorder
     private long _lastFrame;
     private Point _grabOffset;
     private Size _ghostSize;
+    private CompositionScopedBatch? _landing;
+    private Vector3KeyFrameAnimation? _slide;
+    private ScalarKeyFrameAnimation? _fade;
+    private Vector3KeyFrameAnimation? _lift;
+    private Rect? _landingBounds;
     private readonly Border _ghost;
     private readonly ContentPresenter _ghostContent;
     private readonly Border _insertion;
     private readonly Queue<string> _entries = new();
-    private readonly HashSet<FrameworkElement> _previewRows = [];
+    private int _previewGeneration;
     private readonly Dictionary<FrameworkElement, RowMotion> _rowMotions = [];
-    private readonly bool _animationsEnabled;
+    private readonly bool? _animationsOverride;
+    private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
+    private bool AnimationsEnabled => _animationsOverride ?? _uiSettings.AnimationsEnabled;
     private Gesture? _gesture;
     private FrameworkElement? _previewSource;
     private double _sourceOpacity = 1;
     private long _sequence;
     private sealed class RowMotion(Vector3 origin, Vector3KeyFrameAnimation? animation)
     {
+        public int Generation { get; set; }
         public Vector3 Origin { get; } = origin;
         public Vector3 Target { get; set; } = origin;
         public Vector3KeyFrameAnimation? Animation { get; } = animation;
@@ -66,12 +73,12 @@ internal sealed class PointerReorder
         public bool Started { get; set; }
         public bool AwaitingTerminal { get; set; }
         public long LastMoveLog { get; set; }
-        public double OriginalOpacity { get; } = source.Opacity;
+        public Func<FrameworkElement>? CreateGhost { get; init; }
     }
     public PointerReorder(FrameworkElement root, Canvas overlay, Action resetFeedback, bool? animationsEnabled = null,
         Func<Point, double, bool>? scroll = null)
     {
-        _root = root; _overlay = overlay; _resetFeedback = resetFeedback; _scroll = scroll;
+        _root = root; _resetFeedback = resetFeedback; _scroll = scroll;
         _ghostContent = new ContentPresenter { HorizontalContentAlignment = HorizontalAlignment.Stretch };
         _ghost = UiThemeStyles.Apply(new Border
         {
@@ -87,7 +94,8 @@ internal sealed class PointerReorder
         }, "SettingsDragGhost");
         _insertion = UiThemeStyles.Apply(new Border { IsHitTestVisible = false, Visibility = Visibility.Collapsed }, "SettingsInsertion");
         overlay.Children.Add(_insertion); overlay.Children.Add(_ghost);
-        _animationsEnabled = animationsEnabled ?? new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
+        _animationsOverride = animationsEnabled;
+        root.Unloaded += (_, _) => Cancel("root-unloaded");
         root.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, args) => Move(args)), true);
         root.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, args) => Release(args)), true);
         root.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler((_, args) => { if (Matches(args)) Cancel("pointer-canceled"); }), true);
@@ -104,22 +112,16 @@ internal sealed class PointerReorder
         PointerGestureLog.Write(entry);
     }
     public bool Begin(Button source, PointerRoutedEventArgs args, Action? tap, Action<Point> move, Action<Point> drop,
-        FrameworkElement? sourceRow = null, FrameworkElement? ghostContent = null)
+        FrameworkElement? sourceRow = null, Func<FrameworkElement>? createGhost = null)
     {
         var sample = args.GetCurrentPoint(_root);
         if (_gesture is not null || !sample.Properties.IsLeftButtonPressed) return false;
-        var gesture = new Gesture(++_sequence, source, args.Pointer, sample.Position, tap, move, drop);
+        var gesture = new Gesture(++_sequence, source, args.Pointer, sample.Position, tap, move, drop) { CreateGhost = createGhost };
         if (!_root.CapturePointer(args.Pointer)) { Record("capture-failed", $"pointer={args.Pointer.PointerId} contact={sample.IsInContact} loaded={_root.IsLoaded}"); return false; }
+        ClearGhost();
         _gesture = gesture;
-        _ghostContent.Content = ghostContent ?? new TextBlock
-        {
-            Text = source is PointerDragButton button ? button.DragLabel : source.Content?.ToString() ?? "移动",
-            FontSize = 13,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 230
-        };
-        _previewSource = sourceRow;
-        _sourceOpacity = sourceRow?.Opacity ?? 1;
+        _previewSource = sourceRow ?? source;
+        _sourceOpacity = _previewSource.Opacity;
         Record("press", $"pointer={args.Pointer.PointerId} source={source.Tag} x={gesture.Origin.X:F1} y={gesture.Origin.Y:F1}");
         source.Focus(FocusState.Pointer);
         return true;
@@ -138,7 +140,11 @@ internal sealed class PointerReorder
             var dy = sample.Position.Y - gesture.Origin.Y;
             if (dx * dx + dy * dy < 36) return;
             gesture.Started = true;
-            StartPreview(gesture);
+            StartPreview(_previewSource!, gesture.Origin, gesture.CreateGhost?.Invoke() ?? new TextBlock
+            {
+                Text = gesture.Source is PointerDragButton button ? button.DragLabel : "移动",
+                FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 230
+            });
             Record("drag-start");
         }
         // Keep the lifted item directly attached to the pointer. More expensive
@@ -159,21 +165,27 @@ internal sealed class PointerReorder
         args.Handled = true;
     }
 
-    private void StartPreview(Gesture gesture)
+    internal void StartPreview(FrameworkElement original, Point grab, FrameworkElement content)
     {
-        var original = _previewSource ?? gesture.Source;
+        ClearGhost();
+        _ghostContent.Content = content;
+        if (_previewSource is null)
+        {
+            _previewSource = original;
+            _sourceOpacity = original.Opacity;
+        }
         var start = original.TransformToVisual(_root).TransformPoint(default);
-        original.Opacity = _previewSource is null ? .4 : .14;
+        original.Opacity = .14;
         _ghost.Visibility = Visibility.Visible;
         _ghost.Measure(new Size(Math.Max(1, _root.ActualWidth), Math.Max(1, _root.ActualHeight)));
         _ghostSize = _ghost.DesiredSize;
-        var x = (gesture.Origin.X - start.X) / Math.Max(1, original.ActualWidth);
-        var y = (gesture.Origin.Y - start.Y) / Math.Max(1, original.ActualHeight);
+        var x = (grab.X - start.X) / Math.Max(1, original.ActualWidth);
+        var y = (grab.Y - start.Y) / Math.Max(1, original.ActualHeight);
         _grabOffset = new Point(Math.Clamp(x, 0, 1) * _ghostSize.Width, Math.Clamp(y, 0, 1) * _ghostSize.Height);
-        if (!_animationsEnabled) return;
+        if (!AnimationsEnabled) return;
         _ghost.CenterPoint = new Vector3((float)_grabOffset.X, (float)_grabOffset.Y, 0);
         var compositor = CompositionTarget.GetCompositorForCurrentThread();
-        var lift = compositor.CreateVector3KeyFrameAnimation();
+        var lift = _lift = compositor.CreateVector3KeyFrameAnimation();
         lift.Target = nameof(UIElement.Scale);
         lift.Duration = TimeSpan.FromMilliseconds(110);
         lift.InsertKeyFrame(0, new Vector3(.96f, .96f, 1));
@@ -181,7 +193,7 @@ internal sealed class PointerReorder
         _ghost.StartAnimation(lift);
     }
 
-    private void FollowPointer(Point point)
+    internal void FollowPointer(Point point)
     {
         var x = Math.Clamp(point.X - _grabOffset.X, 0, Math.Max(0, _root.ActualWidth - _ghostSize.Width));
         var y = Math.Clamp(point.Y - _grabOffset.Y, 0, Math.Max(0, _root.ActualHeight - _ghostSize.Height));
@@ -233,15 +245,22 @@ internal sealed class PointerReorder
     {
         if (!ReferenceEquals(_gesture, gesture)) return;
         Record("release", $"reason={reason} x={point.X:F1} y={point.Y:F1}");
-        Reset(); // Clear ownership before releasing capture or modifying the visual tree.
+        // Release can arrive before the next frame or beyond the previous gap.
+        if (gesture.Started)
+        {
+            gesture.Move(point);
+            if (!ReferenceEquals(_gesture, gesture)) return;
+        }
+        Reset(land: gesture.Started); // Give up capture before committing any data.
         if (gesture.Started) { Record("drop-dispatch"); gesture.Drop(point); }
         else {
             var origin = gesture.Source.TransformToVisual(_root).TransformPoint(new Point(0, 0));
             if (point.X >= origin.X && point.X <= origin.X + gesture.Source.ActualWidth && point.Y >= origin.Y && point.Y <= origin.Y + gesture.Source.ActualHeight) gesture.Tap?.Invoke();
         }
     }
-    public void ShowInsertion(Rect bounds)
+    private void ShowInsertion(Rect bounds, Rect landing)
     {
+        _landingBounds = landing;
         _insertion.Width = Math.Max(1, bounds.Width); _insertion.Height = Math.Max(1, bounds.Height);
         _insertion.CornerRadius = new CornerRadius(2);
         _insertion.Opacity = 1;
@@ -250,22 +269,13 @@ internal sealed class PointerReorder
     }
     public void ShowDropZone(Rect bounds)
     {
+        _landingBounds = bounds;
         _insertion.Width = Math.Max(1, bounds.Width);
         _insertion.Height = Math.Max(1, bounds.Height);
         _insertion.CornerRadius = new CornerRadius(6);
         _insertion.Opacity = .18;
         _insertion.Translation = new Vector3((float)bounds.X, (float)bounds.Y, 0);
         _insertion.Visibility = Visibility.Visible;
-    }
-    public void ShowVerticalGap(FrameworkElement anchor, bool after, double inset = 6)
-    {
-        if (anchor.ActualWidth <= 0 || anchor.ActualHeight <= 0) return;
-        var bounds = LayoutBounds(anchor, _root);
-        ShowInsertion(new Rect(
-            bounds.X + inset,
-            bounds.Y + (after ? anchor.ActualHeight - 1 : -2),
-            Math.Max(16, anchor.ActualWidth - inset * 2),
-            3));
     }
     // Use arranged row positions, not the animated preview, when resolving gaps.
     // Transforming the parent also keeps these coordinates current while scrolling.
@@ -276,7 +286,11 @@ internal sealed class PointerReorder
         var origin = parent.TransformToVisual(root).TransformPoint(new Point(slot.X, slot.Y));
         return new Rect(origin.X, origin.Y, row.ActualWidth, row.ActualHeight);
     }
-    public void HideInsertion() => _insertion.Visibility = Visibility.Collapsed;
+    public void HideInsertion()
+    {
+        _insertion.Visibility = Visibility.Collapsed;
+        _landingBounds = null;
+    }
     internal Rect InsertionBounds => new(_insertion.Translation.X, _insertion.Translation.Y,
         _insertion.ActualWidth, _insertion.ActualHeight);
     internal Visibility InsertionVisibility => _insertion.Visibility;
@@ -295,58 +309,46 @@ internal sealed class PointerReorder
         return row;
     }
 
-    // Same-lane reorder: gap uses the pre-removal list semantics.
-    public void ShowRowPreview(
-        IReadOnlyList<FrameworkElement> rows,
-        int sourceIndex,
-        int targetGap,
-        double rowExtent,
-        bool vertical = true)
+    // During a drag the layout slots never move. Translate only the rows
+    // between old and new positions. A source from the module pool has no lane.
+    public void PreviewGap(FrameworkElement source, IReadOnlyList<FrameworkElement> rows, int sourceIndex,
+        int gap, double extent, IReadOnlyList<FrameworkElement>? destination = null, bool vertical = true)
     {
-        if (rows.Count == 0 || sourceIndex < 0 || sourceIndex >= rows.Count) return;
-        var offsets = new Dictionary<FrameworkElement, double>();
-        if (sourceIndex < targetGap)
-            for (var index = sourceIndex + 1; index < Math.Min(targetGap, rows.Count); index++) offsets[rows[index]] = -rowExtent;
-        else
-            for (var index = Math.Max(0, targetGap); index < sourceIndex; index++) offsets[rows[index]] = rowExtent;
-        ApplyRowPreview(rows[sourceIndex], offsets, vertical);
-    }
-
-    // Cross-lane reorder: close the source slot and open a slot in the target lane.
-    public void ShowCrossLanePreview(
-        IReadOnlyList<FrameworkElement> sourceRows,
-        int sourceIndex,
-        IReadOnlyList<FrameworkElement> targetRows,
-        int targetGap,
-        double rowExtent,
-        bool vertical = true)
-    {
-        if (sourceRows.Count == 0 || sourceIndex < 0 || sourceIndex >= sourceRows.Count) return;
-        var offsets = new Dictionary<FrameworkElement, double>();
-        for (var index = sourceIndex + 1; index < sourceRows.Count; index++) offsets[sourceRows[index]] = -rowExtent;
-        for (var index = Math.Max(0, targetGap); index < targetRows.Count; index++) offsets[targetRows[index]] = rowExtent;
-        ApplyRowPreview(sourceRows[sourceIndex], offsets, vertical);
-    }
-
-    private void ApplyRowPreview(FrameworkElement source, IReadOnlyDictionary<FrameworkElement, double> offsets, bool vertical)
-    {
-        if (!ReferenceEquals(_previewSource, source))
+        if (_previewSource != source)
         {
             if (_previewSource is not null) _previewSource.Opacity = _sourceOpacity;
             _previewSource = source;
             _sourceOpacity = source.Opacity;
         }
-        source.Opacity = .18;
-        foreach (var stale in _previewRows.Where(row => !offsets.ContainsKey(row)).ToArray())
+        source.Opacity = .14;
+        _previewGeneration++;
+        if (destination is not null)
         {
-            AnimateRowOffset(stale, 0, vertical);
-            _previewRows.Remove(stale);
+            if (sourceIndex >= 0)
+                for (var i = sourceIndex + 1; i < rows.Count; i++) AnimateRowOffset(rows[i], -extent, vertical);
+            for (var i = Math.Max(0, gap); i < destination.Count; i++) AnimateRowOffset(destination[i], extent, vertical);
         }
-        foreach (var (row, offset) in offsets)
+        else if (sourceIndex >= 0)
         {
-            _previewRows.Add(row);
-            AnimateRowOffset(row, offset, vertical);
+            if (sourceIndex < gap)
+                for (var i = sourceIndex + 1; i < Math.Min(gap, rows.Count); i++) AnimateRowOffset(rows[i], -extent, vertical);
+            else
+                for (var i = Math.Max(0, gap); i < sourceIndex; i++) AnimateRowOffset(rows[i], extent, vertical);
         }
+        foreach (var (row, motion) in _rowMotions)
+            if (motion.Generation != _previewGeneration) AnimateRowOffset(row, 0, vertical);
+    }
+
+    public void PreviewList(IReadOnlyList<FrameworkElement> rows, int source, int gap, double spacing)
+    {
+        if (source < 0 || source >= rows.Count) return;
+        var extent = rows[source].ActualHeight + spacing;
+        PreviewGap(rows[source], rows, source, gap, extent);
+        var anchor = LayoutBounds(rows[Math.Min(gap, rows.Count - 1)], _root);
+        // Final slot can have a different height from the source row.
+        var top = (gap == rows.Count ? anchor.Bottom + spacing : anchor.Y) - (source < gap ? extent : 0);
+        var slot = new Rect(anchor.X, top, anchor.Width, rows[source].ActualHeight);
+        ShowInsertion(new Rect(slot.X + 6, top - 2, Math.Max(16, slot.Width - 12), 3), slot);
     }
 
     private void AnimateRowOffset(FrameworkElement row, double offset, bool vertical)
@@ -354,7 +356,7 @@ internal sealed class PointerReorder
         if (!_rowMotions.TryGetValue(row, out var motion))
         {
             Vector3KeyFrameAnimation? animation = null;
-            if (_animationsEnabled)
+            if (AnimationsEnabled)
             {
                 var compositor = CompositionTarget.GetCompositorForCurrentThread();
                 animation = compositor.CreateVector3KeyFrameAnimation();
@@ -365,6 +367,7 @@ internal sealed class PointerReorder
             motion = new RowMotion(row.Translation, animation);
             _rowMotions.Add(row, motion);
         }
+        motion.Generation = _previewGeneration;
         var target = motion.Origin + (vertical ? new Vector3(0, (float)offset, 0) : new Vector3((float)offset, 0, 0));
         if (target == motion.Target) return; // Pointer moves and scroll ticks must not restart an unchanged animation.
         motion.Target = target;
@@ -381,8 +384,7 @@ internal sealed class PointerReorder
 
     public void ClearRowPreview()
     {
-        foreach (var row in _previewRows) AnimateRowOffset(row, 0, true);
-        _previewRows.Clear();
+        foreach (var row in _rowMotions.Keys) AnimateRowOffset(row, 0, true);
     }
 
     public void Cancel(string reason = "page-or-operation-change")
@@ -390,26 +392,67 @@ internal sealed class PointerReorder
         if (_gesture is not null) Record("cancel", "reason=" + reason);
         Reset();
     }
-    private void Reset()
+    internal void Reset(bool land = false)
     {
         var gesture = _gesture; _gesture = null;
-        StopFrames(); _ghost.Visibility = _insertion.Visibility = Visibility.Collapsed;
+        StopFrames();
+        if (land && _landingBounds is { } slot && AnimationsEnabled && _ghost.Visibility == Visibility.Visible)
+            LandGhost(slot);
+        else ClearGhost();
+        HideInsertion();
         foreach (var (row, motion) in _rowMotions)
         {
             if (motion.Animation is not null) row.StopAnimation(motion.Animation);
             row.Translation = motion.Origin;
         }
-        _previewRows.Clear();
         _rowMotions.Clear();
         if (_previewSource is not null) _previewSource.Opacity = _sourceOpacity;
         _previewSource = null;
         _sourceOpacity = 1;
-        _ghostContent.Content = null;
         if (gesture is not null) {
-            gesture.Source.Opacity = gesture.OriginalOpacity;
             if (_root.PointerCaptures?.Any(pointer => pointer.PointerId == gesture.Pointer.PointerId) == true) _root.ReleasePointerCapture(gesture.Pointer);
         }
         _resetFeedback();
+    }
+
+    internal bool GhostVisible => _ghost.Visibility == Visibility.Visible;
+
+    private void LandGhost(Rect slot)
+    {
+        var compositor = CompositionTarget.GetCompositorForCurrentThread();
+        var batch = _landing = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        var slide = _slide = compositor.CreateVector3KeyFrameAnimation();
+        slide.Target = nameof(UIElement.Translation);
+        slide.Duration = TimeSpan.FromMilliseconds(135);
+        slide.InsertExpressionKeyFrame(0, "this.StartingValue");
+        var x = Math.Clamp(slot.X, 0, Math.Max(0, _root.ActualWidth - _ghostSize.Width));
+        var y = Math.Clamp(slot.Y + (slot.Height - _ghostSize.Height) / 2, 0, Math.Max(0, _root.ActualHeight - _ghostSize.Height));
+        slide.InsertKeyFrame(1, new Vector3((float)x, (float)y, 0),
+            compositor.CreateCubicBezierEasingFunction(new(.16f, .8f), new(.25f, 1)));
+        var fade = _fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.Target = nameof(UIElement.Opacity);
+        fade.Duration = slide.Duration;
+        fade.InsertKeyFrame(0, .98f);
+        fade.InsertKeyFrame(.35f, .88f);
+        fade.InsertKeyFrame(1, 0);
+        _ghost.StartAnimation(slide);
+        _ghost.StartAnimation(fade);
+        batch.Completed += (_, _) => { if (_landing == batch) ClearGhost(); };
+        batch.End();
+    }
+
+    private void ClearGhost()
+    {
+        _landing = null;
+        if (_lift is not null) _ghost.StopAnimation(_lift);
+        if (_slide is not null) _ghost.StopAnimation(_slide);
+        if (_fade is not null) _ghost.StopAnimation(_fade);
+        _slide = _lift = null;
+        _fade = null;
+        _ghost.Visibility = Visibility.Collapsed;
+        _ghost.Scale = Vector3.One;
+        _ghost.Opacity = .98;
+        _ghostContent.Content = null;
     }
 }
 

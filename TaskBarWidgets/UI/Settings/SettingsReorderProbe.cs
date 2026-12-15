@@ -18,6 +18,7 @@ public sealed partial class SettingsWindow
             StringComparer.Ordinal);
         try
         {
+            await window.ProbeModuleMotionAsync();
             window.ShowPage("sources");
             await Task.Delay(120);
             ((FrameworkElement)window.Content).UpdateLayout();
@@ -49,7 +50,7 @@ public sealed partial class SettingsWindow
             var sourceOpacity = rows[0].Opacity;
             var baselineOffsets = rows.Select(row => row.Translation).ToArray();
             var extent = rows[0].ActualHeight + 8;
-            reducedMotion.ShowRowPreview(rows, 0, Math.Min(3, rows.Length), extent);
+            reducedMotion.PreviewGap(rows[0], rows, 0, Math.Min(3, rows.Length), extent);
             var movedOffset = rows[1].Translation;
             if (Math.Abs((movedOffset - baselineOffsets[1]).Y + extent) > .5 || rows[0].Opacity >= .5)
                 throw new InvalidOperationException("Reduced-motion reorder did not apply the row displacement immediately.");
@@ -61,23 +62,23 @@ public sealed partial class SettingsWindow
                     $", source={sourceOpacity:F2}.");
 
             var pointer = window.ProbePointerReorder;
-            pointer.ShowVerticalGap(rows[2], after: false);
+            pointer.PreviewList(rows, 0, 3, 8);
             window._root.UpdateLayout();
             var gap = pointer.InsertionBounds;
             var expectedGap = PointerReorder.LayoutBounds(rows[2], window._navigation);
             if (pointer.InsertionVisibility != Visibility.Visible || gap.Height < 2.5 || gap.Height > 3.5 || gap.Width < 16 ||
                 Math.Abs(gap.X - expectedGap.X - 6) > 1 || Math.Abs(gap.Y - expectedGap.Y + 2) > 1)
                 throw new InvalidOperationException("The reorder target gap was not presented as a thin realized placeholder.");
-            pointer.HideInsertion();
+            pointer.Cancel("probe-list");
 
             var animated = new PointerReorder(window._navigation, new Canvas(), () => { }, animationsEnabled: true);
             var originalBounds = PointerReorder.LayoutBounds(rows[1], window._navigation);
-            animated.ShowRowPreview(rows, 0, 3, extent);
+            animated.PreviewGap(rows[0], rows, 0, 3, extent);
             var starts = animated.RowAnimationStarts;
             for (var repeat = 0; repeat < 5; repeat++)
             {
                 await Task.Delay(40);
-                animated.ShowRowPreview(rows, 0, 3, extent);
+                animated.PreviewGap(rows[0], rows, 0, 3, extent);
                 if (PointerReorder.LayoutBounds(rows[1], window._navigation) != originalBounds)
                     throw new InvalidOperationException("Animated preview changed the row's hit-test layout.");
             }
@@ -85,7 +86,7 @@ public sealed partial class SettingsWindow
                 throw new InvalidOperationException("Repeated pointer updates restarted or prevented the row animation from settling.");
             animated.ClearRowPreview();
             await Task.Delay(30);
-            animated.ShowRowPreview(rows, 0, 3, extent);
+            animated.PreviewGap(rows[0], rows, 0, 3, extent);
             animated.Cancel("probe-mid-animation");
             await Task.Delay(170);
             if (rows.Where((row, index) => row.Translation != baselineOffsets[index]).Any())
@@ -132,8 +133,15 @@ public sealed partial class SettingsWindow
                 var targetSlot = insertAtStart ? 0 : cells.Length - 1;
                 var destination = PointerReorder.LayoutBounds(cells[targetSlot].Cell, window._navigation);
                 var point = new Windows.Foundation.Point(destination.X + destination.Width / 2, destination.Y + 4);
+                var lifted = window._cardOrderCells.Single(item => Equals(item.Cell.Tag, id)).Cell;
+                var source = PointerReorder.LayoutBounds(lifted, window._navigation);
+                pointer.StartPreview(lifted, new Windows.Foundation.Point(source.X + 20, source.Y + 28),
+                    PointerReorder.CreateDragGhost(QuickCardPresentation(id).Glyph, QuickCardPresentation(id).Label, "快捷卡片"));
+                pointer.FollowPointer(point);
                 window.MoveQuickCardDrag(id, point);
                 window._root.UpdateLayout();
+                if (!pointer.GhostVisible || lifted.Opacity >= .5)
+                    throw new InvalidOperationException("A lifted row must show its preview.");
                 var finalCell = cells[targetSlot - (targetColumn == 0 ? 1 : 0)].Cell;
                 var expected = PointerReorder.LayoutBounds(finalCell, window._navigation);
                 var actual = pointer.InsertionBounds;
@@ -150,7 +158,13 @@ public sealed partial class SettingsWindow
                 }
                 await UiLayoutProbe.CaptureAsync(window._root, Path.Combine(AppContext.BaseDirectory, "..", "ui-layout-check",
                     $"settings-card-drag-{targetColumn}-{targetSlot}.png"));
-                pointer.Cancel("probe-card-preview");
+                if (targetColumn == 1 && insertAtStart)
+                {
+                    pointer.Reset(land: true);
+                    await Task.Delay(260);
+                    if (pointer.GhostVisible) throw new InvalidOperationException("Completed landing left a ghost.");
+                }
+                else pointer.Cancel("probe-card-preview");
                 if (cells[^1].Cell.Opacity != 1)
                     throw new InvalidOperationException("Cancel did not restore the temporarily covered empty target.");
             }
@@ -194,7 +208,7 @@ public sealed partial class SettingsWindow
                 reducedMotionFallback = true,
                 cancelRestoresRows = true,
                 dropCommitsOnce = true, inPlaceReorder = true,
-                overlayCoordinates = true,
+                overlayCoordinates = true, landingCleanup = true, moduleMotion = true,
                 stableAnimatedTargets = true,
                 outsideReleaseCanceled = true,
                 animationSettingsDraft = true
@@ -205,6 +219,53 @@ public sealed partial class SettingsWindow
             window._media.Pending.Clear();
             window._media.Readback(original);
             window.ShowPage("taskbar");
+        }
+    }
+
+    private async Task ProbeModuleMotionAsync()
+    {
+        var original = _native.Keys.ToDictionary(key => key, key => _native.Get(key), StringComparer.Ordinal);
+        var pointer = ProbePointerReorder;
+        try
+        {
+            ShowPage("taskbar");
+            _pageScroll!.ChangeView(null, 0, null, true);
+            await Task.Delay(120);
+            _root.UpdateLayout();
+            var upper = _moduleDropTargets.Single(item => item.Row == 0);
+            var lower = _moduleDropTargets.Single(item => item.Row == 1);
+            var chips = LaneItems(upper);
+            var target = LaneItems(lower);
+            if (chips.Length < 2 || target.Length == 0) throw new InvalidOperationException("Missing two-row module fixture.");
+            var button = (PointerDragButton)chips[0];
+            var id = (string)button.Tag;
+            var before = PageRenderCount;
+            var start = PointerReorder.LayoutBounds(button, _navigation);
+            var dest = PointerReorder.LayoutBounds(target[0], _navigation);
+            var point = new Windows.Foundation.Point(dest.X + 5, dest.Y + dest.Height / 2);
+            pointer.StartPreview(button, new Windows.Foundation.Point(start.X + 5, start.Y + 12), new TextBlock { Text = button.DragLabel });
+            pointer.FollowPointer(point);
+            MoveModulePointerDrag(button, point);
+            await Task.Delay(210);
+            _root.UpdateLayout();
+            if (target[0].Translation.X <= 0 || chips[1].Translation.X >= 0 ||
+                PointerReorder.LayoutBounds(target[0], _navigation) != dest || pointer.InsertionVisibility != Visibility.Visible)
+                throw new InvalidOperationException("A cross-row preview must open and close slots without shifting pointer targets.");
+            await UiLayoutProbe.CaptureAsync(_root, Path.Combine(AppContext.BaseDirectory, "..", "ui-layout-check",
+                "settings-module-drag.png"));
+            pointer.Reset(land: true);
+            FinishModulePointerDrag(id, point);
+            _root.UpdateLayout();
+            if (PageRenderCount != before || _layout!.InRow(1)[0].Id != id || _layout.InRow(0).Any(item => item.Id == id))
+                throw new InvalidOperationException("Drop did not move a single module in place.");
+            if (chips[1].Translation.X != 0 || target[0].Translation.X != 0)
+                throw new InvalidOperationException("A drop left row offsets on the next gesture.");
+        }
+        finally
+        {
+            pointer.Cancel("probe-module");
+            _native.Pending.Clear();
+            _native.Readback(original);
         }
     }
 }

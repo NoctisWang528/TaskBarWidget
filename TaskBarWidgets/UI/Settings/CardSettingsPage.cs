@@ -498,7 +498,7 @@ public sealed partial class SettingsWindow
         if (_busy) return false;
         return _pointerReorder?.Begin(source, args, null, point => MoveQuickCardDrag(id, point),
             point => FinishQuickCardDrag(id, point), surface,
-            PointerReorder.CreateDragGhost(
+            () => PointerReorder.CreateDragGhost(
                 QuickCardPresentation(id).Glyph,
                 QuickCardPresentation(id).Label,
                 "快捷卡片")) == true;
@@ -507,14 +507,15 @@ public sealed partial class SettingsWindow
     private (Border Cell, int Column, int Gap)? FindQuickCardDropTarget(Windows.Foundation.Point point)
     {
         if (_pageScroll is null || !ContainsPoint(_pageScroll, point)) return null;
-        var (left, right) = QuickCardLayout();
         foreach (var (cell, column, slot) in _cardOrderCells)
         {
             var bounds = PointerReorder.LayoutBounds(cell, _navigation);
-            if (point.X >= bounds.X && point.X <= bounds.Right && point.Y >= bounds.Y - 4 && point.Y <= bounds.Bottom + 4)
+            // Half of the 10-DIP gutter belongs to each adjacent item.
+            if (point.X >= bounds.X - 5 && point.X < bounds.Right + 5 &&
+                point.Y >= bounds.Y - 5 && point.Y < bounds.Bottom + 5)
             {
-                return (cell, column, CardTargetGap(slot, column == 0 ? left.Count : right.Count,
-                    point.Y > bounds.Y + bounds.Height / 2));
+                var count = _cardOrderCells.Count(item => item.Column == column) - 1;
+                return (cell, column, CardTargetGap(slot, count, point.Y > bounds.Y + bounds.Height / 2));
             }
         }
         return null;
@@ -526,42 +527,28 @@ public sealed partial class SettingsWindow
         var target = FindQuickCardDropTarget(point);
         foreach (var (cell, _, _) in _cardOrderCells)
         {
-            cell.ClearValue(Border.BorderBrushProperty);
-            cell.BorderThickness = new Thickness(1);
             if (cell.Tag is string tag && tag.StartsWith("quick-card-empty:", StringComparison.Ordinal)) cell.Opacity = 1;
         }
         _pointerReorder?.HideInsertion();
         if (target is { Column: var targetColumn, Gap: var targetGap })
         {
-            var (left, right) = QuickCardLayout();
-            var sourceColumn = right.Contains(id) ? 1 : 0;
-            var sourceIds = sourceColumn == 0 ? left : right;
-            var targetIds = targetColumn == 0 ? left : right;
-            var sourceRows = _cardOrderCells
-                .Where(cell => cell.Column == sourceColumn && cell.Slot < sourceIds.Count)
-                .OrderBy(cell => cell.Slot)
-                .Select(cell => (FrameworkElement)cell.Cell)
-                .ToArray();
-            var targetRows = _cardOrderCells
-                .Where(cell => cell.Column == targetColumn && cell.Slot < targetIds.Count)
-                .OrderBy(cell => cell.Slot)
-                .Select(cell => (FrameworkElement)cell.Cell)
-                .ToArray();
-            var sourceIndex = sourceIds.IndexOf(id);
-            if (sourceIndex >= 0)
+            var (origin, sourceColumn, sourceIndex) = _cardOrderCells.FirstOrDefault(item => Equals(item.Cell.Tag, id));
+            if (origin is not null)
             {
-                var extent = sourceRows[sourceIndex].ActualHeight + 10;
-                if (sourceColumn == targetColumn)
-                    _pointerReorder?.ShowRowPreview(sourceRows, sourceIndex, targetGap, extent);
-                else
-                    _pointerReorder?.ShowCrossLanePreview(sourceRows, sourceIndex, targetRows, targetGap, extent);
+                FrameworkElement[] Lane(int column) => _cardOrderCells
+                    .Where(item => item.Column == column).Select(item => (FrameworkElement)item.Cell).SkipLast(1).ToArray();
+                var sourceRows = Lane(sourceColumn);
+                var targetRows = sourceColumn == targetColumn ? sourceRows : Lane(targetColumn);
+                var extent = origin.ActualHeight + 10;
+                _pointerReorder?.PreviewGap(sourceRows[sourceIndex], sourceRows, sourceIndex,
+                    targetGap, extent, sourceColumn == targetColumn ? null : targetRows);
                 // A shifted last row occupies the old empty tile. Hide that tile
                 // so its text/background cannot show through the moving card.
-                if (sourceColumn != targetColumn && targetGap < targetIds.Count)
-                    _cardOrderCells.Single(cell => cell.Column == targetColumn && cell.Slot == targetIds.Count).Cell.Opacity = 0;
+                if (sourceColumn != targetColumn && targetGap < targetRows.Length)
+                    _cardOrderCells.Single(cell => cell.Column == targetColumn && cell.Slot == targetRows.Length).Cell.Opacity = 0;
                 // The highlighted vacancy is the final slot after removing the
                 // dragged item, while pointer hits retain pre-removal gap semantics.
-                var finalSlot = ReorderSequence.InsertionIndex(sourceColumn == targetColumn ? sourceIndex : -1, targetGap, targetIds.Count);
+                var finalSlot = ReorderSequence.InsertionIndex(sourceColumn == targetColumn ? sourceIndex : -1, targetGap, targetRows.Length);
                 var anchor = _cardOrderCells.Single(cell => cell.Column == targetColumn && cell.Slot == finalSlot).Cell;
                 _pointerReorder?.ShowDropZone(PointerReorder.LayoutBounds(anchor, _navigation));
             }

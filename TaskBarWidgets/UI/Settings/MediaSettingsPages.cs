@@ -399,7 +399,7 @@ public sealed partial class SettingsWindow
                 var row = new Grid { ColumnSpacing = 8, Padding = new Thickness(8, 10, 8, 10), MinHeight = 64, HorizontalAlignment = HorizontalAlignment.Stretch, Tag = "SourcePriorityRowContent" };
                 foreach (var width in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) row.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
                 Border? surface = null;
-                var handle = new PointerDragButton { Content = ReorderDots(), DragLabel = source.Label, Width = 32, Height = 36, Padding = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Tag = "source:" + source.Id, IsEnabled = !_sourceReorderBusy };
+                var handle = new PointerDragButton { Content = ReorderDots(), DragLabel = source.Label, Width = 32, Height = 36, Padding = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Tag = "source:" + source.Id };
                 AutomationProperties.SetAutomationId(handle, "source-handle-" + source.Id);
                 AutomationProperties.SetName(handle, source.Label + "，优先级 " + (position + 1) + "；拖动排序，Alt 加上下方向键调整，Enter 打开设置");
                 ToolTipService.SetToolTip(handle, "拖动调整优先级；Alt + ↑ / ↓ 调整，Enter 打开设置");
@@ -409,7 +409,7 @@ public sealed partial class SettingsWindow
                     return _pointerReorder?.Begin(button, args, null, MoveSourcePointerDrag, point => {
                         if (SourceDropGap(point) is { } gap) { _pointerReorder.Record("source-drop", $"gap={gap}"); _ = GuardAsync(() => ReorderSourceAsync(source.Id, gap)); }
                         else _pointerReorder?.Record("source-drop-rejected", "no-target");
-                    }, surface, PointerReorder.CreateDragGhost("\uE8D6", source.Label, source.Custom ? "自定义播放器" : "内置播放器")) == true;
+                    }, surface, () => PointerReorder.CreateDragGhost("\uE8D6", source.Label, source.Custom ? "自定义播放器" : "内置播放器")) == true;
                 };
                 handle.Click += (_, _) => OpenSource(source.Id);
                 handle.KeyDown += async (_, args) => {
@@ -439,7 +439,7 @@ public sealed partial class SettingsWindow
                 var menu = ThemeFlyout(new MenuFlyout());
                 var settings = new MenuFlyoutItem { Text = "设置" }; settings.Click += (_, _) => OpenSource(source.Id); menu.Items.Add(settings);
                 foreach (var (text, delta) in new[] { ("提高优先级", -1), ("降低优先级", 1) }) {
-                    var move = new MenuFlyoutItem { Text = text, IsEnabled = !_sourceReorderBusy && position + delta >= 0 && position + delta < list.Count };
+                    var move = new MenuFlyoutItem { Text = text, IsEnabled = position + delta >= 0 && position + delta < list.Count };
                     move.Click += async (_, _) => await GuardAsync(() => MoveSourceAsync(source.Id, delta)); menu.Items.Add(move);
                 }
                 var more = new Button { Content = new FontIcon { Glyph = "\uE712", FontSize = 16 }, Width = 36, Height = 36, Padding = new Thickness(0), Flyout = menu, VerticalAlignment = VerticalAlignment.Center };
@@ -459,7 +459,6 @@ public sealed partial class SettingsWindow
         RefreshSources();
         RegisterReadback(rows, () => System.Text.Json.JsonSerializer.Serialize(new {
             Sources = SourceList().Select(source => new { source.Id, source.Label, source.Key, source.Custom }).ToArray(),
-            Busy = _sourceReorderBusy
         }), RefreshSources);
         sources.Children.Add(ActionButton("发现正在运行的播放器", () => ServiceCommandAsync("discoverPlayerSessions")));
         var discovery = new StackPanel { Spacing = 8 }; sources.Children.Add(discovery);
@@ -504,7 +503,6 @@ public sealed partial class SettingsWindow
     {
         if (_busy || _sourceReorderBusy) { CancelModulePointerDrag(); return; }
         _split.IsPaneOpen = false;
-        ResetSourceReorderFeedback();
         if (SourceDropGap(point) is not { } gap)
         {
             _pointerReorder?.HideInsertion();
@@ -514,24 +512,8 @@ public sealed partial class SettingsWindow
         }
         var rows = _sourceRows.Select(item => (FrameworkElement)item.Surface).ToArray();
         var sourceIndex = _sourceDragId is null ? -1 : _sourceRows.FindIndex(item => item.Id == _sourceDragId);
-        if (sourceIndex >= 0)
-            _pointerReorder?.ShowRowPreview(rows, sourceIndex, gap, rows[sourceIndex].ActualHeight + 8);
-        if (rows.Length > 0)
-        {
-            var finalGap = ReorderSequence.InsertionIndex(sourceIndex, gap, rows.Length);
-            if (finalGap < rows.Length) _pointerReorder?.ShowVerticalGap(rows[finalGap], false);
-            else _pointerReorder?.ShowVerticalGap(rows[^1], true);
-        }
-        if (_sourceRows.Count > 0) {
-            var row = _sourceRows[Math.Min(gap, _sourceRows.Count - 1)].Surface;
-            row.BorderBrush = new SolidColorBrush(AccentColor());
-            row.BorderThickness = new Thickness(1);
-        }
+        _pointerReorder?.PreviewList(rows, sourceIndex, gap, 8);
         _saveStatus.Text = "释放后调整播放器优先级；Esc 取消。";
-    }
-    private void ResetSourceReorderFeedback()
-    {
-        foreach (var row in _sourceRows) { row.Surface.ClearValue(Border.BorderBrushProperty); row.Surface.BorderThickness = new Thickness(1); }
     }
     private Task MoveSourceAsync(string id, int delta)
     {
