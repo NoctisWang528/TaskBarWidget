@@ -34,6 +34,7 @@ internal sealed class UiHostBridge : IAsyncDisposable
     // never keep lyric work alive.
     internal event Action? CardLyricsReleased;
     internal event Action<long>? ConnectionClosed;
+    internal event Action<Task>? RejectionPending;
     private readonly object _updateGate = new();
     private JsonElement? _pendingUpdate;
     private bool _sendingUpdate;
@@ -266,7 +267,9 @@ internal sealed class UiHostBridge : IAsyncDisposable
         if (_requests.TryPost(message, generation, CompleteRequestAsync)) return Task.CompletedTask;
         // Only overload replies are awaited by the reader, keeping transport
         // backpressure bounded even if a client stops consuming responses.
-        return _server.SendCommandAsync(generation, new { version = 1, type = "command", action = "uiResult", requestId, success = false, error = "请求队列已满，请稍后重试。" });
+        var reply = _server.SendCommandAsync(generation, new { version = 1, type = "command", action = "uiResult", requestId, success = false, error = "请求队列已满，请稍后重试。" });
+        if (!reply.IsCompleted) RejectionPending?.Invoke(reply);
+        return reply;
     }
     private Task CompleteRequestAsync(UiRequestResult result, CancellationToken cancellationToken)
     {

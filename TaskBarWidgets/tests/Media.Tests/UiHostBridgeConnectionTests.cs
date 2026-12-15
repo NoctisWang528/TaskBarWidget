@@ -170,6 +170,51 @@ public sealed class UiHostBridgeConnectionTests
         Assert.False(harness.Bridge.CardLyricsVisible);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FullRejectionQueueFollowsPipeLifetime(bool disconnect)
+    {
+        await using var harness = new BridgeHarness();
+        using var timeout = new CancellationTokenSource(Timeout);
+        var token = timeout.Token;
+        var pending = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Bridge.RejectionPending += reply => pending.TrySetResult(reply);
+        await using var client = await TestClient.ConnectAsync(harness.PipeName, token);
+        var generation = harness.Bridge.ConnectionGeneration;
+        await client.SendAsync(Request("block", "mediaCommand"), token);
+        await harness.Started.WaitAsync(token);
+
+        // Leave a large reply in flight on the pipe, then fill the control lane
+        // and the outbound queue (16 each). The last rejection must wait.
+        await client.SendAsync(Request("large", "getState"), token);
+        await client.WaitForReplyStartAsync(token);
+        for (var index = 0; index < 33; ++index)
+            await client.SendAsync(Request($"queued-{index}", "getUpdateState"), token);
+        var rejection = await pending.Task.WaitAsync(token);
+        Assert.False(rejection.IsCompleted);
+
+        if (!disconnect)
+        {
+            await client.DrainPartialReplyAsync(token);
+            var result = await client.ReadUiResultAsync("queued-32", token);
+            await rejection.WaitAsync(token);
+            Assert.False(result.GetProperty("success").GetBoolean());
+            Assert.Equal(Enumerable.Range(16, 17).Select(index => $"queued-{index}"), client.ObservedResults);
+            return;
+        }
+
+        await client.DisposeAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => rejection.WaitAsync(Timeout));
+        await using var replacement = await TestClient.ConnectAsync(harness.PipeName, token);
+        Assert.True(harness.Bridge.ConnectionGeneration > generation);
+        await harness.Finished.WaitAsync(token);
+        await replacement.SendAsync(Request("fresh", "getAudio"), token);
+        var reply = await replacement.ReadUiResultAsync("fresh", token);
+        Assert.True(reply.GetProperty("success").GetBoolean());
+        Assert.Equal(["fresh"], replacement.ObservedResults);
+    }
+
     [Fact]
     public async Task DisposeWithBlockedAndQueuedRequestsCompletesWithoutDeadlock()
     {
@@ -326,6 +371,8 @@ public sealed class UiHostBridgeConnectionTests
                 Executions.Enqueue(action);
                 switch (action)
                 {
+                    case "getState" when request.GetProperty("requestId").GetString() == "large":
+                        return new string('x', 1024 * 1024);
                     case "mediaCommand":
                         _started.TrySetResult();
                         try { await _release.Task.WaitAsync(token); }
@@ -404,6 +451,16 @@ public sealed class UiHostBridgeConnectionTests
             await _pipe.WriteAsync(new byte[] { 10 }, token);
             await _pipe.FlushAsync(token);
         }
+
+        public async Task WaitForReplyStartAsync(CancellationToken token)
+        {
+            // Consume only the opening brace. Finish this frame before reading
+            // the next complete result if the client resumes draining the pipe.
+            Assert.Equal(1, await _reader.ReadAsync(new char[1].AsMemory(), token));
+        }
+
+        public async Task DrainPartialReplyAsync(CancellationToken token) =>
+            Assert.NotNull(await _reader.ReadLineAsync(token));
 
         public async Task<JsonElement> ReadUiResultAsync(string requestId, CancellationToken token)
         {

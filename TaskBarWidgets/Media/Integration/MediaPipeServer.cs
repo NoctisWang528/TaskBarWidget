@@ -34,7 +34,10 @@ internal sealed class MediaPipeServer : IAsyncDisposable
     private readonly record struct OutboundCommand(object Payload, long Generation);
     private readonly Channel<OutboundCommand> _commands = Channel.CreateBounded<OutboundCommand>(16);
     private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
-    private long _connectionGeneration;
+    // Only RunAsync publishes a connection. Replies must observe the generation
+    // and the token that cancels on transport failure as one value.
+    private sealed record Connection(long Generation, CancellationToken Token);
+    private volatile Connection _connection = new(0, default);
     private bool _disposed;
 
     internal MediaPipeServer(string name, Func<object> initialize, Func<object> snapshot, Func<JsonElement, long, Task> command,
@@ -48,20 +51,27 @@ internal sealed class MediaPipeServer : IAsyncDisposable
         _expectedPeerPath = ExpectedPeerPath(name);
     }
 
-    internal long ConnectionGeneration => Volatile.Read(ref _connectionGeneration);
-    internal bool IsConnectionCurrent(long generation) => generation != 0 && ConnectionGeneration == generation;
+    internal long ConnectionGeneration => _connection.Generation;
+    internal bool IsConnectionCurrent(long generation)
+    {
+        var connection = _connection;
+        return generation == connection.Generation && connection.Token.CanBeCanceled && !connection.Token.IsCancellationRequested;
+    }
     internal void Start() => _run = RunAsync(_stop.Token);
     internal void Publish(object frame) { _outgoing.Publish(frame); _wake.Writer.TryWrite(true); }
-    internal async Task SendCommandAsync(object command, CancellationToken cancellationToken = default)
-    {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, cancellationToken);
-        await _commands.Writer.WriteAsync(new OutboundCommand(command, 0), linked.Token).ConfigureAwait(false);
-        _wake.Writer.TryWrite(true);
-    }
+    internal Task SendCommandAsync(object command, CancellationToken cancellationToken = default) =>
+        SendCommandAsync(0, command, cancellationToken);
+
     internal async Task SendCommandAsync(long generation, object command, CancellationToken cancellationToken = default)
     {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, cancellationToken);
-        await _commands.Writer.WriteAsync(new OutboundCommand(command, generation), linked.Token).ConfigureAwait(false);
+        // A reader may itself be waiting for a rejection to enter this queue.
+        // The close notification only runs after both pipe loops have exited.
+        var connection = _connection;
+        if (generation != 0 && (connection.Generation != generation || !connection.Token.CanBeCanceled)) return;
+        var lifetime = generation == 0 ? _stop.Token : connection.Token;
+        using var linked = cancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(lifetime, cancellationToken) : null;
+        await _commands.Writer.WriteAsync(new OutboundCommand(command, generation), linked?.Token ?? lifetime).ConfigureAwait(false);
         _wake.Writer.TryWrite(true);
     }
 
@@ -82,8 +92,9 @@ internal sealed class MediaPipeServer : IAsyncDisposable
                 // Every accepted connection owns a server-side generation. Requests
                 // capture it on the reader; retiring it on close makes their admission
                 // stale without re-reading the current generation at execution time.
-                var generation = Interlocked.Increment(ref _connectionGeneration);
+                var generation = _connection.Generation + 1;
                 using var connection = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                _connection = new Connection(generation, connection.Token);
                 try
                 {
                     _outgoing.Clear();
@@ -102,7 +113,7 @@ internal sealed class MediaPipeServer : IAsyncDisposable
                 {
                     // Retire before notifying: once the bridge hears about the close,
                     // queued work from this generation must already be rejectable.
-                    Interlocked.CompareExchange(ref _connectionGeneration, generation + 1, generation);
+                    _connection = new Connection(generation + 1, default);
                     _connectionChanged?.Invoke(false, generation);
                 }
             }
