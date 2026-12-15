@@ -131,14 +131,14 @@ internal sealed class PointerReorder
     {
         if (!Matches(args)) return;
         var gesture = _gesture!;
+        if (gesture.AwaitingTerminal) return;
         var sample = args.GetCurrentPoint(_root); gesture.LastPoint = sample.Position;
         if (!sample.Properties.IsLeftButtonPressed) { Complete(gesture, sample.Position, "move-button-up"); args.Handled = true; return; }
-        if (gesture.AwaitingTerminal) return;
         if (!gesture.Started)
         {
             var dx = sample.Position.X - gesture.Origin.X;
             var dy = sample.Position.Y - gesture.Origin.Y;
-            if (dx * dx + dy * dy < 36) return;
+            if (!ReorderSequence.IsDrag(dx, dy)) return;
             gesture.Started = true;
             StartPreview(_previewSource!, gesture.Origin, gesture.CreateGhost?.Invoke() ?? new TextBlock
             {
@@ -228,7 +228,10 @@ internal sealed class PointerReorder
     private void Release(PointerRoutedEventArgs args)
     {
         if (!Matches(args)) return;
-        Complete(_gesture!, args.GetCurrentPoint(_root).Position, "pointer-release"); args.Handled = true;
+        var sample = args.GetCurrentPoint(_root);
+        if (sample.Properties.IsLeftButtonPressed) return;
+        Complete(_gesture!, sample.Position, "pointer-release");
+        args.Handled = true;
     }
     private void CaptureLost(PointerRoutedEventArgs args)
     {
@@ -236,18 +239,22 @@ internal sealed class PointerReorder
         var gesture = _gesture!; var sample = args.GetCurrentPoint(_root);
         Record("capture-lost", $"left={sample.Properties.IsLeftButtonPressed} started={gesture.Started}");
         if (sample.Properties.IsLeftButtonPressed) { Cancel("capture-stolen-while-pressed"); return; }
+        var released = sample.Properties.PointerUpdateKind == PointerUpdateKind.LeftButtonReleased;
         gesture.AwaitingTerminal = true; StopFrames();
         // WinUI may release capture before bubbling PointerReleased. Give that
         // event the first chance; identity makes the fallback exactly once.
         if (!_root.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => {
-            if (ReferenceEquals(_gesture, gesture)) Complete(gesture, sample.Position, "capture-loss-button-up");
+            if (!ReferenceEquals(_gesture, gesture)) return;
+            if (released) Complete(gesture, sample.Position, "capture-loss-button-up");
+            else Cancel("capture-lost-without-release");
         })) Cancel("dispatcher-unavailable");
     }
     private void Complete(Gesture gesture, Point point, string reason)
     {
         if (!ReferenceEquals(_gesture, gesture)) return;
         Record("release", $"reason={reason} x={point.X:F1} y={point.Y:F1}");
-        // Release can arrive before the next frame or beyond the previous gap.
+        // A short flick can arrive as press + release with no intermediate move.
+        gesture.Started |= ReorderSequence.IsDrag(point.X - gesture.Origin.X, point.Y - gesture.Origin.Y);
         if (gesture.Started)
         {
             gesture.Move(point);

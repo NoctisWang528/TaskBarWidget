@@ -5,6 +5,16 @@ namespace TaskBarWidgets.Media.Tests;
 
 public sealed class WinUiSourceReorderTests
 {
+    [Theory]
+    [InlineData(0, 0, false)]
+    [InlineData(4, 4, false)]
+    [InlineData(0, -6, true)]
+    [InlineData(-6, 0, true)]
+    [InlineData(-5, 4, true)]
+    [InlineData(120, -95, true)]
+    public void AFinalPointerSampleUsesTheSameDragThreshold(double x, double y, bool drag) =>
+        Assert.Equal(drag, ReorderSequence.IsDrag(x, y));
+
     [Fact]
     public void DragGapsAndKeyboardMovesKeepCustomPlayersAndDisabledPositions()
     {

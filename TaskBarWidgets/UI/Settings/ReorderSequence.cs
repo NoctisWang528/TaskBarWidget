@@ -2,6 +2,10 @@ namespace TaskBarWidgets.UI.Settings;
 
 internal static class ReorderSequence
 {
+    // WinUI can coalesce all movement before release. The terminal sample
+    // uses exactly the same threshold as an intermediate pointer event.
+    public static bool IsDrag(double dx, double dy) => dx * dx + dy * dy >= 6 * 6;
+
     // Gaps are measured in the arranged, pre-removal list. A source from
     // another lane has index -1. Preview and commit use the same adjustment.
     public static int InsertionIndex(int sourceIndex, int gap, int count)
