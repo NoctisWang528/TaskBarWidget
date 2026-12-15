@@ -85,8 +85,11 @@ namespace
             winrt::check_hresult(factory->CreateForWindow(window,
                 winrt::guid_of<Capture::GraphicsCaptureItem>(), winrt::put_abi(item)));
             const auto size = item.Size();
-            RequireIsolation(size.Width == bounds.right - bounds.left && size.Height == bounds.bottom - bounds.top,
-                "UNSUPPORTED surface isolation: offscreen capture dimensions differ from diagnostic HWND");
+            if (size.Width != bounds.right - bounds.left || size.Height != bounds.bottom - bounds.top)
+                throw std::runtime_error("UNSUPPORTED surface isolation: capture " +
+                    std::to_string(size.Width) + "x" + std::to_string(size.Height) + " differs from diagnostic HWND " +
+                    std::to_string(bounds.right - bounds.left) + "x" + std::to_string(bounds.bottom - bounds.top) +
+                    " at DPI " + std::to_string(GetDpiForWindow(window)));
             // A fresh session after each commit cannot reuse a frame queued before the mutation.
             struct Resources
             {

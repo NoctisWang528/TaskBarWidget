@@ -1108,6 +1108,10 @@ int wmain(int argc, wchar_t** argv)
         if (argc == 2 && (wcscmp(argv[1], L"--surface-isolation") == 0 || wcscmp(argv[1], L"--liquid-glass") == 0))
         {
             {
+                // WGC surfaces are in physical pixels. Keep this fixture thread
+                // out of console DPI virtualization before it creates any HWND.
+                Require(SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != nullptr,
+                    "surface isolation pixel coordinates");
                 Cards::Runtime runtime;
                 winrt::check_hresult(runtime.Initialize());
                 Cards::Graphics graphics;
