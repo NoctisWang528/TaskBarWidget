@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -14,6 +15,15 @@ public sealed class LocalLyricProvider : ILyricProvider, IDisposable
     {
         ".mp3", ".flac", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".wma"
     };
+
+    private const int EmbeddedReadSize = 64 * 1024;
+    private const int MaxCommentLength = 5 * 1024 * 1024;
+    private static readonly byte[][] EmbeddedKeys =
+    [
+        "LYRICS"u8.ToArray(),
+        "SYNCEDLYRICS"u8.ToArray(),
+        "UNSYNCEDLYRICS"u8.ToArray()
+    ];
 
     private static readonly Regex TimestampRegex = new(
         @"\[(\d+):(\d+)(?:[\.:](\d{1,3}))?\]",
@@ -99,7 +109,7 @@ public sealed class LocalLyricProvider : ILyricProvider, IDisposable
         List<LyricLine> lines;
         try
         {
-            lines = ParseLyricFile(best.Entry.LyricPath);
+            lines = ParseLyricFile(best.Entry.LyricPath, cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -258,12 +268,12 @@ public sealed class LocalLyricProvider : ILyricProvider, IDisposable
         return (string.Empty, stem);
     }
 
-    private static List<LyricLine> ParseLyricFile(string path)
+    private static List<LyricLine> ParseLyricFile(string path, CancellationToken cancellationToken)
     {
         var extension = Path.GetExtension(path);
         if (AudioExtensions.Contains(extension))
         {
-            var embeddedLyric = TryExtractEmbeddedLyricText(path);
+            var embeddedLyric = TryExtractEmbeddedLyricText(path, cancellationToken);
             return string.IsNullOrWhiteSpace(embeddedLyric)
                 ? new List<LyricLine>()
                 : ParseLrc(embeddedLyric);
@@ -287,14 +297,13 @@ public sealed class LocalLyricProvider : ILyricProvider, IDisposable
         return ParseLrc(text);
     }
 
-    private static string? TryExtractEmbeddedLyricText(string path)
+    private static string? TryExtractEmbeddedLyricText(string path, CancellationToken cancellationToken)
     {
         try
         {
-            var bytes = File.ReadAllBytes(path);
-            return TryExtractVorbisComment(bytes, "LYRICS") ??
-                   TryExtractVorbisComment(bytes, "SYNCEDLYRICS") ??
-                   TryExtractVorbisComment(bytes, "UNSYNCEDLYRICS");
+            cancellationToken.ThrowIfCancellationRequested();
+            using var stream = File.OpenRead(path);
+            return ReadEmbeddedLyricText(stream, cancellationToken);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -303,75 +312,92 @@ public sealed class LocalLyricProvider : ILyricProvider, IDisposable
         }
     }
 
-    private static string? TryExtractVorbisComment(byte[] bytes, string key)
+    internal static string? ReadEmbeddedLyricText(Stream stream, CancellationToken cancellationToken)
     {
-        var marker = Encoding.ASCII.GetBytes(key + "=");
-        var index = IndexOfAsciiIgnoreCase(bytes, marker);
-        while (index >= 4)
+        // Scan each '=' once, retaining the preceding length and longest possible key.
+        var overlap = sizeof(int) + EmbeddedKeys[^1].Length;
+        var buffer = new byte[EmbeddedReadSize];
+        var disabled = new bool[EmbeddedKeys.Length];
+        var bestPriority = EmbeddedKeys.Length;
+        long valueOffset = 0;
+        var valueLength = 0;
+        var length = stream.Length;
+        var carry = 0;
+        while (stream.Position < length && bestPriority > 0)
         {
-            var commentLength = BitConverter.ToInt32(bytes, index - 4);
-            if (commentLength >= marker.Length &&
-                commentLength <= 5 * 1024 * 1024 &&
-                index + commentLength <= bytes.Length)
+            var windowStart = stream.Position - carry;
+            var count = (int)Math.Min(buffer.Length - carry, length - stream.Position);
+            var read = ReadChunk(stream, buffer, carry, count, cancellationToken);
+            var window = buffer.AsSpan(0, carry + read);
+            for (var separator = carry; separator < window.Length && bestPriority > 0; separator++)
             {
-                var comment = DecodeText(bytes.AsSpan(index, commentLength).ToArray());
-                var separatorIndex = comment.IndexOf('=');
-                if (separatorIndex >= 0 &&
-                    string.Equals(comment[..separatorIndex], key, StringComparison.OrdinalIgnoreCase))
+                var next = window[separator..].IndexOf((byte)'=');
+                if (next < 0)
                 {
-                    return comment[(separatorIndex + 1)..];
-                }
-            }
-
-            var nextStart = index + marker.Length;
-            var next = IndexOfAsciiIgnoreCase(bytes.AsSpan(nextStart).ToArray(), marker);
-            index = next >= 0 ? nextStart + next : -1;
-        }
-
-        return null;
-    }
-
-    private static int IndexOfAsciiIgnoreCase(byte[] haystack, byte[] needle)
-    {
-        if (needle.Length == 0 || haystack.Length < needle.Length)
-        {
-            return -1;
-        }
-
-        for (var i = 0; i <= haystack.Length - needle.Length; i++)
-        {
-            var matched = true;
-            for (var j = 0; j < needle.Length; j++)
-            {
-                var left = haystack[i + j];
-                var right = needle[j];
-                if (left >= (byte)'a' && left <= (byte)'z')
-                {
-                    left = (byte)(left - 32);
-                }
-
-                if (right >= (byte)'a' && right <= (byte)'z')
-                {
-                    right = (byte)(right - 32);
-                }
-
-                if (left != right)
-                {
-                    matched = false;
                     break;
                 }
+
+                separator += next;
+                for (var priority = 0; priority < bestPriority; priority++)
+                {
+                    var key = EmbeddedKeys[priority];
+                    var start = separator - key.Length;
+                    if (disabled[priority] || start < 0 || !Ascii.EqualsIgnoreCase(window[start..separator], key))
+                    {
+                        continue;
+                    }
+
+                    if (start < sizeof(int))
+                    {
+                        // The original per-key search stopped on a first match without a length prefix.
+                        disabled[priority] = true;
+                        continue;
+                    }
+
+                    var commentLength = BinaryPrimitives.ReadInt32LittleEndian(window[(start - sizeof(int))..]);
+                    if (commentLength < key.Length + 1 || commentLength > MaxCommentLength ||
+                        commentLength > length - (windowStart + start))
+                    {
+                        continue;
+                    }
+
+                    // Keep the first valid comment per key. A higher priority key can occur at EOF.
+                    bestPriority = priority;
+                    valueOffset = windowStart + separator + 1;
+                    valueLength = commentLength - key.Length - 1;
+                }
             }
 
-            if (matched)
-            {
-                return i;
-            }
+            carry = Math.Min(overlap, window.Length);
+            window[^carry..].CopyTo(buffer);
         }
 
-        return -1;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (bestPriority == EmbeddedKeys.Length)
+        {
+            return null;
+        }
+
+        stream.Position = valueOffset;
+        var value = valueLength <= buffer.Length ? buffer : new byte[valueLength];
+        var offset = 0;
+        while (offset < valueLength)
+        {
+            offset += ReadChunk(stream, value, offset, Math.Min(EmbeddedReadSize, valueLength - offset), cancellationToken);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return DecodeText(value.AsSpan(0, valueLength));
     }
 
-    private static string DecodeText(byte[] bytes)
+    private static int ReadChunk(Stream stream, byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var read = stream.Read(buffer, offset, count);
+        return read > 0 ? read : throw new EndOfStreamException();
+    }
+
+    private static string DecodeText(ReadOnlySpan<byte> bytes)
     {
         try
         {
