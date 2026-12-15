@@ -70,7 +70,7 @@ public sealed class SettingsStoreTests
             Assert.Equal(speedPercent, clone.QuickCardAnimationSpeedPercent);
             Assert.Equal(fps, clone.QuickCardAnimationFps);
             var store = new SettingsStore(filePath);
-            Assert.True(store.Save(settings));
+            Assert.True(store.Save(settings, out var failure), failure);
             Assert.Equal(expectedSpeedPercent, settings.QuickCardAnimationSpeedPercent);
             Assert.Equal(expectedFps, settings.QuickCardAnimationFps);
             var loaded = store.Load();
@@ -127,7 +127,7 @@ public sealed class SettingsStoreTests
                 CardMicaDarkTintOpacity = darkTint,
                 CardMicaDarkLuminosityOpacity = darkLuminosity
             };
-            Assert.True(new SettingsStore(filePath).Save(settings));
+            Assert.True(new SettingsStore(filePath).Save(settings, out var failure), failure);
             var loaded = new SettingsStore(filePath).Load();
             Assert.Equal(vivid, loaded.CardMicaVivid);
             Assert.Equal(lightTint, loaded.CardMicaTintOpacity, 6);
@@ -242,7 +242,7 @@ public sealed class SettingsStoreTests
             Assert.True(loaded.CardMicaVivid);
             Assert.Equal(legacy, File.ReadAllText(filePath));
 
-            Assert.True(store.Save(loaded));
+            Assert.True(store.Save(loaded, out var failure), failure);
             var saved = File.ReadAllText(filePath);
             Assert.Contains("\"CardMicaVivid\": true", saved, StringComparison.Ordinal);
             Assert.Contains("\"CardMicaTintOpacity\": 0.45", saved, StringComparison.Ordinal);
@@ -313,7 +313,7 @@ public sealed class SettingsStoreTests
             Assert.Equal(darkLuminosity, loaded.CardMicaDarkLuminosityOpacity, 6);
             Assert.Equal(json, File.ReadAllText(filePath));
 
-            Assert.True(store.Save(loaded));
+            Assert.True(store.Save(loaded, out var failure), failure);
             var reloaded = new SettingsStore(filePath).Load();
             Assert.True(reloaded.CardMicaVivid);
             Assert.Equal(lightTint, reloaded.CardMicaTintOpacity, 6);
@@ -401,7 +401,7 @@ public sealed class SettingsStoreTests
             Assert.Equal(legacy, File.ReadAllText(filePath));
             Assert.DoesNotContain("CardMicaDarkTintOpacity", File.ReadAllText(filePath), StringComparison.Ordinal);
 
-            Assert.True(store.Save(loaded));
+            Assert.True(store.Save(loaded, out var failure), failure);
             var saved = File.ReadAllText(filePath);
             Assert.Contains("\"CardMicaVivid\": true", saved, StringComparison.Ordinal);
             Assert.Contains("\"CardMicaTintOpacity\": 1", saved, StringComparison.Ordinal);
@@ -457,7 +457,7 @@ public sealed class SettingsStoreTests
             File.WriteAllText(filePath, "{\"WeatherCardModules\":{\"current\":false,\"unknown\":true}}");
             var store = new SettingsStore(filePath);
             var loaded = store.Load();
-            Assert.True(store.Save(loaded));
+            Assert.True(store.Save(loaded, out var failure), failure);
             var saved = File.ReadAllText(filePath);
             Assert.DoesNotContain("WeatherCardModules", saved, StringComparison.Ordinal);
         }
@@ -568,9 +568,7 @@ public sealed class SettingsStoreTests
                 ForegroundColorMode = ForegroundColorMode.System
             };
 
-            var saved = new SettingsStore(filePath).Save(settings);
-
-            Assert.True(saved);
+            Assert.True(new SettingsStore(filePath).Save(settings, out var failure), failure);
             Assert.Contains("\"ForegroundColorMode\": 3", File.ReadAllText(filePath), StringComparison.Ordinal);
         }
         finally
@@ -599,9 +597,7 @@ public sealed class SettingsStoreTests
                 ShowCover = false
             };
 
-            var saved = store.Save(settings);
-
-            Assert.True(saved);
+            Assert.True(store.Save(settings, out var failure), failure);
             var loaded = store.Load();
             Assert.Equal(28, loaded.FontSize);
             Assert.Equal("#FF336699", loaded.ForegroundColor);
@@ -630,7 +626,7 @@ public sealed class SettingsStoreTests
             using (File.OpenRead(file))
             {
                 Assert.False(store.Save(new AppSettings(), out var failure));
-                Assert.Matches("^publish (IOException|UnauthorizedAccessException) 0x[0-9A-F]{8}$", failure);
+                Assert.Matches("^publish (IOException|UnauthorizedAccessException) 0x[0-9A-F]{8} .+", failure);
                 Assert.Equal("previous", File.ReadAllText(file));
                 Assert.Empty(directory.EnumerateFiles("*.tmp"));
             }
@@ -730,7 +726,7 @@ public sealed class SettingsStoreTests
             var loaded = store.Load();
 
             Assert.Equal(LyricsTextAlignment.Left, loaded.LyricsTextAlignment);
-            Assert.True(store.Save(loaded));
+            Assert.True(store.Save(loaded, out var failure), failure);
             Assert.Contains("\"LyricsTextAlignment\": 0", File.ReadAllText(filePath), StringComparison.Ordinal);
         }
         finally
@@ -755,7 +751,7 @@ public sealed class SettingsStoreTests
         try
         {
             var store = new SettingsStore(filePath);
-            Assert.True(store.Save(new AppSettings { LyricsTextAlignment = alignment }));
+            Assert.True(store.Save(new AppSettings { LyricsTextAlignment = alignment }, out var failure), failure);
 
             Assert.Equal(alignment, store.Load().LyricsTextAlignment);
         }
@@ -809,7 +805,7 @@ public sealed class SettingsStoreTests
             var store = new SettingsStore(filePath);
 
             var loaded = store.Load();
-            Assert.True(store.Save(loaded));
+            Assert.True(store.Save(loaded, out var failure), failure);
 
             Assert.Equal(SpectrumDisplayMode.Disabled, loaded.SpectrumDisplayMode);
             var saved = File.ReadAllText(filePath);
@@ -927,7 +923,7 @@ public sealed class SettingsStoreTests
                 SelectedDisplayIds = [" display-a ", "DISPLAY-A", "display-b"]
             };
 
-            Assert.True(store.Save(settings));
+            Assert.True(store.Save(settings, out var failure), failure);
             var loaded = store.Load();
 
             Assert.Equal(LyricsDisplayMode.Selected, loaded.LyricsDisplayMode);
@@ -1007,7 +1003,7 @@ public sealed class SettingsStoreTests
             Assert.Equal(100, loaded.WindowWidth);
             Assert.Equal(-36, loaded.XOffset);
             Assert.Equal(18, loaded.YOffset);
-            Assert.True(store.Save(loaded));
+            Assert.True(store.Save(loaded, out var failure), failure);
             Assert.Equal(100, store.Load().WindowWidth);
         }
         finally
@@ -1079,7 +1075,7 @@ public sealed class SettingsStoreTests
         try
         {
             var store = new SettingsStore(Path.Combine(directory, "settings.json"));
-            Assert.True(store.Save(new AppSettings { CoverPosition = position, LyricsTextAlignment = LyricsTextAlignment.Center }));
+            Assert.True(store.Save(new AppSettings { CoverPosition = position, LyricsTextAlignment = LyricsTextAlignment.Center }, out var failure), failure);
             var loaded = store.Load();
             Assert.Equal(position, loaded.CoverPosition);
             Assert.Equal(LyricsTextAlignment.Center, loaded.LyricsTextAlignment);

@@ -23,7 +23,17 @@ public static class AtomicFile
             write(stream);
             stream.Flush(flushToDisk: true);
             stream.Dispose();
-            File.Move(temporaryPath, path, overwrite: true);
+            try
+            {
+                File.Move(temporaryPath, path, overwrite: true);
+            }
+            catch (Exception error) when (CanRetryReplace(error, path))
+            {
+                // Windows can briefly deny replacement just after a reader
+                // closes. Retry only the rename, never the writer or a delete.
+                Thread.Sleep(12);
+                File.Move(temporaryPath, path, overwrite: true);
+            }
         }
         catch
         {
@@ -41,5 +51,18 @@ public static class AtomicFile
             }
             throw;
         }
+    }
+
+    private static bool CanRetryReplace(Exception error, string path)
+    {
+        if (!OperatingSystem.IsWindows() || error is not (IOException or UnauthorizedAccessException))
+            return false;
+        const int accessDenied = unchecked((int)0x80070005);
+        const int sharingViolation = unchecked((int)0x80070020);
+        const int lockViolation = unchecked((int)0x80070021);
+        if (error.HResult is not (accessDenied or sharingViolation or lockViolation)) return false;
+        const FileAttributes excluded = FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.ReadOnly;
+        // Exception filters preserve the original exception if the target vanished.
+        return (File.GetAttributes(path) & excluded) == 0;
     }
 }

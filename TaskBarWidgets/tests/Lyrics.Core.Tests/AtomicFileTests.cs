@@ -84,6 +84,28 @@ public sealed class AtomicFileTests : IDisposable
     }
 
     [Fact]
+    public void DeniedReplacementNeverReplaysTheWriterOrRemovesTheDestination()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        File.WriteAllText(Target, "previous");
+        var writes = 0;
+        using (File.OpenRead(Target))
+        {
+            var failure = Record.Exception(() => AtomicFile.Write(Target, stream =>
+            {
+                writes++;
+                stream.Write("replacement"u8);
+            }));
+            Assert.True(failure is IOException or UnauthorizedAccessException);
+            Assert.Equal(1, writes);
+            Assert.Equal("previous", File.ReadAllText(Target));
+            Assert.Empty(_root.EnumerateFiles("*.tmp"));
+        }
+        AtomicFile.Write(Target, stream => stream.Write("recovered"u8));
+        Assert.Equal("recovered", File.ReadAllText(Target));
+    }
+
+    [Fact]
     public void FailedMoveCleansUpOnlyTheNewFile()
     {
         Directory.CreateDirectory(Target);

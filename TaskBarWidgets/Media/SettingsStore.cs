@@ -72,7 +72,7 @@ public sealed class SettingsStore
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
-            failure = $"{phase} {exception.GetType().Name} 0x{exception.HResult:X8}";
+            failure = $"{phase} {exception.GetType().Name} 0x{exception.HResult:X8} {exception.TargetSite?.Name}";
             Log.Error($"Failed to save settings to '{_filePath}' ({failure}): {exception}");
             return false;
         }
