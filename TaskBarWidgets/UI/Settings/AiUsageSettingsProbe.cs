@@ -117,13 +117,7 @@ public sealed partial class SettingsWindow
             }
             return result;
         };
-        IEnumerable<FrameworkElement> Walk(DependencyObject root)
-        {
-            if (root is FrameworkElement element) yield return element;
-            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-                foreach (var child in Walk(VisualTreeHelper.GetChild(root, i))) yield return child;
-        }
-        T Find<T>(string id) where T : FrameworkElement => Walk(window._root).OfType<T>().Single(element => AutomationProperties.GetAutomationId(element) == id);
+        T Find<T>(string id) where T : FrameworkElement => VisualTree.Walk(window._root).OfType<T>().Single(element => AutomationProperties.GetAutomationId(element) == id);
         async Task InvokeButton(Button button)
         {
             var peer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button);
@@ -303,8 +297,8 @@ public sealed partial class SettingsWindow
             await Select("deepseek-api");
             if (Find<TextBox>("ai-usage-manual-remaining").Visibility != Visibility.Collapsed)
                 throw new InvalidOperationException("DeepSeek API exposed subscription-only manual percentages.");
-            var balanceText = string.Join(" ", Walk(Find<StackPanel>("ai-usage-quotas")).OfType<TextBlock>().Select(item => item.Text));
-            if (!balanceText.Contains("CNY 12.3456") || Walk(Find<StackPanel>("ai-usage-quotas")).OfType<ProgressBar>().Any())
+            var balanceText = string.Join(" ", VisualTree.Walk(Find<StackPanel>("ai-usage-quotas")).OfType<TextBlock>().Select(item => item.Text));
+            if (!balanceText.Contains("CNY 12.3456") || VisualTree.Walk(Find<StackPanel>("ai-usage-quotas")).OfType<ProgressBar>().Any())
                 throw new InvalidOperationException("Currency balance was converted to a quota percentage.");
             await CaptureProvider("deepseek-balance", Find<StackPanel>("ai-usage-quotas"));
             var password = Find<PasswordBox>("ai-usage-credential");

@@ -109,7 +109,7 @@ internal static class OffsetSettingsProbe
             await WaitUntilAsync(() => heldStarted.Task.IsCompleted);
             var page = OffsetPage(window);
             var sections = page.Children.ToArray();
-            var search = Walk(page).OfType<TextBox>().Single(box => box.PlaceholderText == "搜索歌曲或歌手");
+            var search = VisualTree.Walk(page).OfType<TextBox>().Single(box => box.PlaceholderText == "搜索歌曲或歌手");
             search.Text = "typed while loading";
             heldRelease.TrySetResult(true);
             await WaitUntilAsync(() => activations == 1 && queries.Count == 1 && window.ProbeOffsetState.Contains("running=False", StringComparison.Ordinal));
@@ -147,9 +147,9 @@ internal static class OffsetSettingsProbe
 
             page = OffsetPage(window);
             sections = page.Children.ToArray();
-            search = Walk(page).OfType<TextBox>().Single(box => box.PlaceholderText == "搜索歌曲或歌手");
+            search = VisualTree.Walk(page).OfType<TextBox>().Single(box => box.PlaceholderText == "搜索歌曲或歌手");
             search.Text = "unfinished filter";
-            var currentOffset = Walk(page).OfType<NumberBox>().Single(box => Equals(box.Header, "单曲偏移（毫秒）"));
+            var currentOffset = VisualTree.Walk(page).OfType<NumberBox>().Single(box => Equals(box.Header, "单曲偏移（毫秒）"));
             currentOffset.Value = 321;
             var beforeSearch = window.PageRenderCount;
             commandCount = commands.Count;
@@ -163,7 +163,7 @@ internal static class OffsetSettingsProbe
                 throw new InvalidOperationException("Offset search did not issue one query without re-activating the page.");
             AssertOffsetContent(window, "Probe Song", "Saved Track");
             AssertControlsRetained(window, sections, search);
-            if (search.Text != "unfinished filter" || currentOffset.Value != 321 || !Walk(page).Contains(currentOffset))
+            if (search.Text != "unfinished filter" || currentOffset.Value != 321 || !VisualTree.Walk(page).Contains(currentOffset))
                 throw new InvalidOperationException("Offset search discarded pending search or current-track edits.");
 
             var beforePage = window.PageRenderCount;
@@ -228,7 +228,7 @@ internal static class OffsetSettingsProbe
             if (ContainsText(window, "Stale Saved Track"))
                 throw new InvalidOperationException("A stale response was applied after leaving and reopening the page: " +
                     window.ProbeOffsetState + " | " +
-                    string.Join(" | ", Walk((FrameworkElement)window.Content).OfType<TextBlock>().Select(block => block.Text).Where(text => text.Length > 0)));
+                    string.Join(" | ", VisualTree.Walk((FrameworkElement)window.Content).OfType<TextBlock>().Select(block => block.Text).Where(text => text.Length > 0)));
 
             heldStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             heldRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -286,14 +286,14 @@ internal static class OffsetSettingsProbe
     private static StackPanel OffsetPage(SettingsWindow window)
     {
         ((FrameworkElement)window.Content).UpdateLayout();
-        return Walk((FrameworkElement)window.Content).OfType<StackPanel>()
+        return VisualTree.Walk((FrameworkElement)window.Content).OfType<StackPanel>()
             .Single(panel => Equals(panel.Tag, "settings-content"));
     }
 
     private static void AssertControlsRetained(SettingsWindow window, UIElement[] sections, TextBox search)
     {
         var page = OffsetPage(window);
-        if (!page.Children.SequenceEqual(sections) || !Walk(page).Contains(search))
+        if (!page.Children.SequenceEqual(sections) || !VisualTree.Walk(page).Contains(search))
             throw new InvalidOperationException("Offset data readback replaced the page sections or search controls.");
     }
 
@@ -315,21 +315,15 @@ internal static class OffsetSettingsProbe
         // Realize those updates before inspecting the visual tree.
         content.UpdateLayout();
         if (!ContainsText(window, currentTitle) || !ContainsText(window, entryTitle))
-            throw new InvalidOperationException($"Both track-offset response payloads were not realized on the page: {string.Join(" | ", Walk(content).OfType<TextBlock>().Select(block => block.Text).Where(text => text.Length > 0))}");
-        var headers = Walk(content).OfType<Expander>()
+            throw new InvalidOperationException($"Both track-offset response payloads were not realized on the page: {string.Join(" | ", VisualTree.Walk(content).OfType<TextBlock>().Select(block => block.Text).Where(text => text.Length > 0))}");
+        var headers = VisualTree.Walk(content).OfType<Expander>()
             .Select(expander => expander.Header?.ToString() ?? "").ToArray();
         if (!headers.Any(value => value.Contains(entryTitle, StringComparison.Ordinal)))
             throw new InvalidOperationException("The saved offset entry was not realized in the offsets list.");
     }
 
     private static bool ContainsText(SettingsWindow window, string value) =>
-        Walk((FrameworkElement)window.Content).OfType<TextBlock>()
+        VisualTree.Walk((FrameworkElement)window.Content).OfType<TextBlock>()
             .Any(block => block.Text.Contains(value, StringComparison.Ordinal));
 
-    private static IEnumerable<DependencyObject> Walk(DependencyObject root)
-    {
-        yield return root;
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
-            foreach (var child in Walk(VisualTreeHelper.GetChild(root, index))) yield return child;
-    }
 }

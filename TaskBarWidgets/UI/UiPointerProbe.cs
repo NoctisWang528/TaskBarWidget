@@ -19,8 +19,8 @@ internal static class UiPointerProbe
         var position = window.AppWindow.Position; var size = window.AppWindow.Size;
         if (position.X + size.Width >= -20000 || position.Y + size.Height >= -20000) throw new InvalidOperationException("Pointer probe requires a strictly offscreen window.");
         var content = (FrameworkElement)window.Content;
-        var source = Walk(content).OfType<PointerDragButton>().FirstOrDefault(button => button.Tag is string id && !id.StartsWith("source:") && button.ActualWidth > 0);
-        var lanes = Walk(content).OfType<Border>().Where(border => border.Tag is string tag && tag.StartsWith("ModuleLane:")).ToArray();
+        var source = VisualTree.Walk(content).OfType<PointerDragButton>().FirstOrDefault(button => button.Tag is string id && !id.StartsWith("source:") && button.ActualWidth > 0);
+        var lanes = VisualTree.Walk(content).OfType<Border>().Where(border => border.Tag is string tag && tag.StartsWith("ModuleLane:")).ToArray();
         if (source?.Tag is not string sourceId || lanes.Length < 2) throw new InvalidOperationException("Pointer probe requires two realized module lanes.");
         var before = window.PointerProbeLayout;
         var row = before[$"items.{sourceId}.row"]?.GetValue<int>() ?? 0;
@@ -93,11 +93,6 @@ internal static class UiPointerProbe
         var native = new NativePoint { X = (int)Math.Round(point.X * scale), Y = (int)Math.Round(point.Y * scale) };
         ClientToScreen(owner, ref native); ScreenToClient(receiver, ref native);
         if (!PostMessage(receiver, message, buttons, (nint)((native.Y & 0xffff) << 16 | (native.X & 0xffff)))) throw new InvalidOperationException("Own-window mouse message could not be posted.");
-    }
-    private static IEnumerable<DependencyObject> Walk(DependencyObject item)
-    {
-        yield return item;
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(item); index++) foreach (var child in Walk(VisualTreeHelper.GetChild(item, index))) yield return child;
     }
     [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
     private delegate bool EnumWindowProc(nint handle, nint parameter);

@@ -247,14 +247,13 @@ public sealed partial class SettingsWindow
             }
             if (focusId.Length > 0)
             {
-                FrameworkElement? Find(DependencyObject parent) {
-                    if (parent is FrameworkElement element && AutomationProperties.GetAutomationId(element) == focusId) return element;
-                    for (var index = 0; index < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(parent); index++) {
-                        var found = Find(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(parent, index)); if (found is not null) return found;
-                    }
-                    return null;
-                }
-                DispatcherQueue.TryEnqueue(() => (Find(list) as Control)?.Focus(FocusState.Programmatic));
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_closed) return;
+                    var target = VisualTree.Walk(list).OfType<Control>().FirstOrDefault(control =>
+                        AutomationProperties.GetAutomationId(control) == focusId);
+                    target?.Focus(FocusState.Programmatic);
+                });
             }
         }
         RefreshOrder();

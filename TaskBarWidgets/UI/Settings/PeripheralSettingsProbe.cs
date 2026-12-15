@@ -129,7 +129,7 @@ public sealed partial class SettingsWindow
             window._layout!.Move(item, 1, 0);
             window.OpenModule(item);
             window._root.UpdateLayout();
-            var label = WalkTheme(window._properties).OfType<TextBox>().Single(control =>
+            var label = VisualTree.Walk(window._properties, includeRoot: false).OfType<TextBox>().Single(control =>
                 AutomationProperties.GetAutomationId(control) == $"setting-items.{item}.label");
             label.Text = "未应用的标签";
             await Task.Delay(20);
@@ -303,7 +303,7 @@ public sealed partial class SettingsWindow
                 row.Battery.ActualHeight <= 0 || row.Visible.ActualWidth <= 0 || row.Handle.ActualWidth <= 0 ||
                 string.IsNullOrEmpty(AutomationProperties.GetName(row.Visible)))
                 throw new InvalidOperationException("Peripheral row is missing its realized icon, labels, toggle or reorder handle.");
-            foreach (var control in WalkTheme(row.Surface).OfType<Button>().Cast<FrameworkElement>().Append(row.Visible))
+            foreach (var control in VisualTree.Walk(row.Surface, includeRoot: false).OfType<Button>().Cast<FrameworkElement>().Append(row.Visible))
             {
                 var bounds = control.TransformToVisual(row.Surface).TransformBounds(new Windows.Foundation.Rect(0, 0, control.ActualWidth, control.ActualHeight));
                 if (bounds.X < -1 || bounds.Right > row.Surface.ActualWidth + 1)

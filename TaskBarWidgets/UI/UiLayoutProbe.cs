@@ -21,7 +21,7 @@ internal static class UiLayoutProbe
     {
         Directory.CreateDirectory(outputDirectory);
         var content = (FrameworkElement)window.Content;
-        foreach (var panel in Walk(content).OfType<Panel>().Where(panel => Equals(panel.Tag, "settings-content"))) panel.ChildrenTransitions = null;
+        foreach (var panel in VisualTree.Walk(content).OfType<Panel>().Where(panel => Equals(panel.Tag, "settings-content"))) panel.ChildrenTransitions = null;
         var fixture = JsonNode.Parse(await File.ReadAllTextAsync(fixturePath))!.AsObject();
         window.LoadValidationData(fixture["native"]!.AsObject(), fixture["media"]!.AsObject());
         var titleBar = AssertWinUiTitleBar(window, content);
@@ -44,10 +44,10 @@ internal static class UiLayoutProbe
             await SettleAsync(content);
             var viewport = AssertSettingsViewport(window, content, pageScroll, width);
             AssertAdvancedFieldsDirect(content, advancedKeys);
-            var preview = Walk(content).OfType<FrameworkElement>().FirstOrDefault(element => Equals(element.Tag, "TaskbarPreview"));
-            if (preview is null || preview.ActualWidth <= 0 || preview.ActualHeight <= 0 || !Walk(preview).OfType<TextBlock>().Any(text => !string.IsNullOrEmpty(text.Text) || text.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().Any(run => !string.IsNullOrEmpty(run.Text)))) throw new InvalidOperationException("Taskbar preview has no realized sample content.");
+            var preview = VisualTree.Walk(content).OfType<FrameworkElement>().FirstOrDefault(element => Equals(element.Tag, "TaskbarPreview"));
+            if (preview is null || preview.ActualWidth <= 0 || preview.ActualHeight <= 0 || !VisualTree.Walk(preview).OfType<TextBlock>().Any(text => !string.IsNullOrEmpty(text.Text) || text.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().Any(run => !string.IsNullOrEmpty(run.Text)))) throw new InvalidOperationException("Taskbar preview has no realized sample content.");
             var previewColumns = PreviewColumns(content, rightAligned: true);
-            var columns = Walk(content).OfType<Grid>().Where(grid => Equals(grid.Tag, "settings-responsive-fields")).Select(grid => new { width = grid.ActualWidth, columns = grid.ColumnDefinitions.Count }).ToArray();
+            var columns = VisualTree.Walk(content).OfType<Grid>().Where(grid => Equals(grid.Tag, "settings-responsive-fields")).Select(grid => new { width = grid.ActualWidth, columns = grid.ColumnDefinitions.Count }).ToArray();
             if (columns.Length == 0 || columns.Any(grid => grid.width <= 0 || grid.columns != (grid.width >= 820 ? 2 : 1))) throw new InvalidOperationException("Settings field columns did not adapt to the actual content width.");
             var boxes = Toggles(content);
             var top = Path.Combine(outputDirectory, $"settings-taskbar-{width}.png");
@@ -56,13 +56,13 @@ internal static class UiLayoutProbe
 
             if (width == 1920) {
                 var drawer = await AssertOverlayDrawerAsync(window, content, pageScroll);
-                var before = Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "TaskbarPreviewColumns")).ActualWidth;
-                var fontSize = Walk(content).OfType<NumberBox>().Single(box => AutomationProperties.GetAutomationId(box) == "setting-taskbar.fontSize");
-                var spacing = Walk(content).OfType<NumberBox>().Single(box => AutomationProperties.GetAutomationId(box) == "setting-taskbar.item_space");
-                var alignment = Walk(content).OfType<ToggleSwitch>().Single(toggle => AutomationProperties.GetAutomationId(toggle) == "setting-taskbar.value_right_align");
+                var before = VisualTree.Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "TaskbarPreviewColumns")).ActualWidth;
+                var fontSize = VisualTree.Walk(content).OfType<NumberBox>().Single(box => AutomationProperties.GetAutomationId(box) == "setting-taskbar.fontSize");
+                var spacing = VisualTree.Walk(content).OfType<NumberBox>().Single(box => AutomationProperties.GetAutomationId(box) == "setting-taskbar.item_space");
+                var alignment = VisualTree.Walk(content).OfType<ToggleSwitch>().Single(toggle => AutomationProperties.GetAutomationId(toggle) == "setting-taskbar.value_right_align");
                 fontSize.Value += 2; spacing.Value += 5; alignment.IsOn = false;
                 await SettleAsync(content);
-                var changed = Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "TaskbarPreviewColumns"));
+                var changed = VisualTree.Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "TaskbarPreviewColumns"));
                 var editedColumns = PreviewColumns(content, rightAligned: false);
                 if (changed.ActualWidth <= before || Math.Abs(changed.ColumnSpacing - spacing.Value) > .01) throw new InvalidOperationException("Font/spacing edits did not immediately resize shared preview columns.");
                 checks.Add(new { kind = "previewSharedColumnEdits", widthBefore = before, widthAfter = changed.ActualWidth, fontSize = fontSize.Value, itemSpace = changed.ColumnSpacing, columns = editedColumns, drawer });
@@ -75,7 +75,7 @@ internal static class UiLayoutProbe
                 window.ShowPage("taskbar"); await SettleAsync(content);
             }
 
-            var typography = Walk(content).OfType<Grid>().First(grid => Equals(grid.Tag, "settings-typography"));
+            var typography = VisualTree.Walk(content).OfType<Grid>().First(grid => Equals(grid.Tag, "settings-typography"));
             var position = typography.TransformToVisual(pageScroll).TransformPoint(new Point(0, 0));
             pageScroll.ChangeView(null, Math.Max(0, pageScroll.VerticalOffset + position.Y - 102), null, true);
             await SettleAsync(content);
@@ -96,10 +96,10 @@ internal static class UiLayoutProbe
             await SettleAsync(content);
             pageScroll.ChangeView(null, 0, null, true);
             await SettleAsync(content);
-            var sources = Walk(content).OfType<Border>().Where(border => Equals(border.Tag, "SourcePriorityRow")).ToList();
+            var sources = VisualTree.Walk(content).OfType<Border>().Where(border => Equals(border.Tag, "SourcePriorityRow")).ToList();
             if (sources.Count < 5 || sources.Any(row => row.ActualWidth <= 0 || Math.Abs(row.ActualWidth - sources[0].ActualWidth) > 1)) throw new InvalidOperationException("Player source rows are not equal-width realized list rows.");
             var sourceBoxes = Toggles(content);
-            if (sources.SelectMany(source => Walk(source).OfType<ToggleSwitch>()).Any(toggle =>
+            if (sources.SelectMany(source => VisualTree.Walk(source).OfType<ToggleSwitch>()).Any(toggle =>
                     !AutomationProperties.GetAutomationId(toggle).StartsWith("source-enabled-", StringComparison.Ordinal)))
                 throw new InvalidOperationException("Every player-source switch must expose a stable source-enabled AutomationId.");
             var sourceMetrics = AssertReorderRows(sources);
@@ -112,7 +112,7 @@ internal static class UiLayoutProbe
             pageScroll.ChangeView(null, 0, null, true);
             await SettleAsync(content);
             var cardIds = TaskBarWidgets.Contracts.QuickCards.Ids;
-            var cells = Walk(content).OfType<Border>().Where(border => border.Tag is string tag && cardIds.Contains(tag)).ToList();
+            var cells = VisualTree.Walk(content).OfType<Border>().Where(border => border.Tag is string tag && cardIds.Contains(tag)).ToList();
             if (cells.Count != cardIds.Count || cells.Any(cell => cell.ActualWidth <= 0 || cell.ActualHeight <= 0) ||
                 cells.Select(cell => cell.Tag).Distinct().Count() != cardIds.Count)
                 throw new InvalidOperationException("Quick-card reorder grid must realize every ordinary card exactly once.");
@@ -128,8 +128,8 @@ internal static class UiLayoutProbe
             if (cardColumns.Length > 2) throw new InvalidOperationException("Quick-card reorder cells exceed the two available columns.");
             if (cardColumns.Any(column => column.Select(cell => Math.Round(cell.ActualWidth)).Distinct().Count() != 1))
                 throw new InvalidOperationException("Quick-card reorder cells are not equal width.");
-            var cardRows = cells.Select(cell => Walk(cell).OfType<ToggleSwitch>().FirstOrDefault()).ToArray();
-            if (cardRows.Any(toggle => toggle is null) || cells.Any(cell => Walk(cell).OfType<Button>().All(button => button.Flyout is null)))
+            var cardRows = cells.Select(cell => VisualTree.Walk(cell).OfType<ToggleSwitch>().FirstOrDefault()).ToArray();
+            if (cardRows.Any(toggle => toggle is null) || cells.Any(cell => VisualTree.Walk(cell).OfType<Button>().All(button => button.Flyout is null)))
                 throw new InvalidOperationException("Quick-card rows must expose a standard toggle and a menu action.");
             var rowStyle = AssertUnifiedReorderRows(cells, sourceMetrics);
             checks.Add(new { kind = "settingsQuickCardsGrid", requestedPhysicalWidth = width, cells = cells.Count, columns = cardColumns.Length, cellHeight = cells[0].ActualHeight, rowStyle });
@@ -140,7 +140,7 @@ internal static class UiLayoutProbe
     private sealed record PreviewCell(string Id, int Column, int Row, int RowSpan, double X, double Width, double Height, double NaturalWidth, string ValueAlignment);
     private static PreviewCell[] PreviewColumns(FrameworkElement content, bool rightAligned)
     {
-        var grid = Walk(content).OfType<Grid>().Single(item => Equals(item.Tag, "TaskbarPreviewColumns"));
+        var grid = VisualTree.Walk(content).OfType<Grid>().Single(item => Equals(item.Tag, "TaskbarPreviewColumns"));
         var tolerance = 1 / (content.XamlRoot?.RasterizationScale ?? 1);
         var result = new List<PreviewCell>();
         foreach (var cell in grid.Children.OfType<Grid>()) {
@@ -184,11 +184,11 @@ internal static class UiLayoutProbe
         content.UpdateLayout();
         if (!content.IsLoaded || content.ActualWidth <= 0 || content.ActualHeight <= 0) throw new InvalidOperationException("Offscreen settings did not realize a nonzero layout.");
     }
-    private static ScrollViewer PageScroll(DependencyObject root) => Walk(root).OfType<Panel>().Where(panel => Equals(panel.Tag, "settings-content")).Select(panel => Ancestor<ScrollViewer>(panel)).First(viewer => viewer is not null)!;
+    private static ScrollViewer PageScroll(DependencyObject root) => VisualTree.Walk(root).OfType<Panel>().Where(panel => Equals(panel.Tag, "settings-content")).Select(panel => Ancestor<ScrollViewer>(panel)).First(viewer => viewer is not null)!;
     private static object AssertSettingsViewport(SettingsWindow window, FrameworkElement content, ScrollViewer scroll, int requestedPhysicalWidth)
     {
-        var pageHost = Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "settings-content-host"));
-        var chrome = Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "settings-page-chrome"));
+        var pageHost = VisualTree.Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "settings-content-host"));
+        var chrome = VisualTree.Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "settings-page-chrome"));
         var viewportWidth = scroll.ViewportWidth > 0 ? scroll.ViewportWidth : scroll.ActualWidth;
         var expectedWidth = Math.Min(1088, viewportWidth);
         var tolerance = 2 / (content.XamlRoot?.RasterizationScale ?? 1);
@@ -222,8 +222,8 @@ internal static class UiLayoutProbe
     }
     private static object AssertWinUiTitleBar(SettingsWindow window, FrameworkElement content)
     {
-        var titleBar = Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "settings-title-bar"));
-        var navigation = Walk(content).OfType<NavigationView>().Single();
+        var titleBar = VisualTree.Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "settings-title-bar"));
+        var navigation = VisualTree.Walk(content).OfType<NavigationView>().Single();
         var titleBarOrigin = titleBar.TransformToVisual(content).TransformPoint(new Point(0, 0));
         var navigationOrigin = navigation.TransformToVisual(content).TransformPoint(new Point(0, 0));
         if (!window.UsesWinUiTitleBar || !window.ExtendsContentIntoTitleBar || !content.IsLoaded)
@@ -237,21 +237,21 @@ internal static class UiLayoutProbe
             height = titleBar.ActualHeight,
             contentWidth = titleBar.ActualWidth,
             navigationTop = navigationOrigin.Y,
-            icon = Walk(titleBar).OfType<Image>().Single().Source is not null,
-            title = Walk(titleBar).OfType<TextBlock>().Any(text => text.Text.Contains("设置", StringComparison.Ordinal))
+            icon = VisualTree.Walk(titleBar).OfType<Image>().Single().Source is not null,
+            title = VisualTree.Walk(titleBar).OfType<TextBlock>().Any(text => text.Text.Contains("设置", StringComparison.Ordinal))
         };
     }
-    private static ScrollBar? VerticalBar(ScrollViewer scroll) => Walk(scroll).OfType<ScrollBar>()
+    private static ScrollBar? VerticalBar(ScrollViewer scroll) => VisualTree.Walk(scroll).OfType<ScrollBar>()
         .FirstOrDefault(bar => bar.Orientation == Orientation.Vertical && bar.Visibility == Visibility.Visible &&
             bar.ActualHeight > 0 && bar.ActualWidth > 0);
     private static void AssertAdvancedFieldsDirect(FrameworkElement content, string[] advancedKeys)
     {
         if (advancedKeys.Length == 0) throw new InvalidOperationException("The settings fixture must exercise at least one advanced native field.");
-        if (Walk(content).OfType<Expander>().Any(expander => HeaderText(expander).Contains("高级选项", StringComparison.Ordinal)))
+        if (VisualTree.Walk(content).OfType<Expander>().Any(expander => HeaderText(expander).Contains("高级选项", StringComparison.Ordinal)))
             throw new InvalidOperationException("Native advanced fields are still hidden inside an advanced-options Expander.");
         foreach (var key in advancedKeys)
         {
-            var field = Walk(content).OfType<FrameworkElement>().OfType<Control>()
+            var field = VisualTree.Walk(content).OfType<FrameworkElement>().OfType<Control>()
                 .SingleOrDefault(control => AutomationProperties.GetAutomationId(control) == "setting-" + key);
             if (field is null || field.ActualWidth <= 0 || field.ActualHeight <= 0)
                 throw new InvalidOperationException($"Advanced setting is not directly realized: {key}.");
@@ -261,17 +261,17 @@ internal static class UiLayoutProbe
     }
     private static int AssertSpectrumPresets(FrameworkElement content, string[] spectrumKeys)
     {
-        var preset = Walk(content).OfType<ComboBox>().SingleOrDefault(control => AutomationProperties.GetAutomationId(control) == "setting-spectrumPreset");
+        var preset = VisualTree.Walk(content).OfType<ComboBox>().SingleOrDefault(control => AutomationProperties.GetAutomationId(control) == "setting-spectrumPreset");
         if (preset is null || preset.ActualWidth <= 0 || preset.ActualHeight <= 0 || preset.Items.Count != 3)
             throw new InvalidOperationException("Spectrum preset selector was not realized.");
-        if (Walk(content).OfType<NumberBox>().Any(control => spectrumKeys.Any(key => AutomationProperties.GetAutomationId(control) == "setting-" + key)))
+        if (VisualTree.Walk(content).OfType<NumberBox>().Any(control => spectrumKeys.Any(key => AutomationProperties.GetAutomationId(control) == "setting-" + key)))
             throw new InvalidOperationException("Detailed spectrum tuning controls are still visible.");
         return preset.Items.Count;
     }
     private static async Task<object> AssertOverlayDrawerAsync(SettingsWindow window, FrameworkElement content, ScrollViewer scroll)
     {
-        var split = Walk(content).OfType<SplitView>().Single(item => Equals(item.Tag, "settings-split"));
-        var host = Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "settings-content-host"));
+        var split = VisualTree.Walk(content).OfType<SplitView>().Single(item => Equals(item.Tag, "settings-split"));
+        var host = VisualTree.Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "settings-content-host"));
         var widthBefore = host.ActualWidth;
         window.OpenModuleProperties("native_0");
         await SettleAsync(content);
@@ -309,16 +309,16 @@ internal static class UiLayoutProbe
     }
     private static ReorderRowMetrics AssertReorderRow(Border surface)
     {
-        var row = Walk(surface).OfType<Grid>().Single(grid => Equals(grid.Tag, "SourcePriorityRowContent") || Equals(grid.Tag, "CardPriorityRowContent"));
-        var handle = Walk(surface).OfType<PointerDragButton>().Single();
-        var toggle = Walk(surface).OfType<ToggleSwitch>().Single();
-        var more = Walk(surface).OfType<Button>().Single(button => button.Flyout is not null);
-        var labels = Walk(surface).OfType<StackPanel>().FirstOrDefault(panel => Walk(panel).OfType<TextBlock>().Count() >= 2);
+        var row = VisualTree.Walk(surface).OfType<Grid>().Single(grid => Equals(grid.Tag, "SourcePriorityRowContent") || Equals(grid.Tag, "CardPriorityRowContent"));
+        var handle = VisualTree.Walk(surface).OfType<PointerDragButton>().Single();
+        var toggle = VisualTree.Walk(surface).OfType<ToggleSwitch>().Single();
+        var more = VisualTree.Walk(surface).OfType<Button>().Single(button => button.Flyout is not null);
+        var labels = VisualTree.Walk(surface).OfType<StackPanel>().FirstOrDefault(panel => VisualTree.Walk(panel).OfType<TextBlock>().Count() >= 2);
         if (Math.Abs(handle.Width - 32) > .01 || Math.Abs(handle.Height - 36) > .01 ||
-            Walk(handle).OfType<Microsoft.UI.Xaml.Shapes.Ellipse>().Count() != 6 ||
+            VisualTree.Walk(handle).OfType<Microsoft.UI.Xaml.Shapes.Ellipse>().Count() != 6 ||
             toggle.ActualWidth <= 0 || labels is null || labels.ActualWidth <= 0 ||
             Math.Abs(more.Width - 36) > .01 || Math.Abs(more.Height - 36) > .01)
-            throw new InvalidOperationException($"A reorder row is missing its six-dot handle, labels, switch or compact menu: tag={surface.Tag}, handle={handle.Width:F1}x{handle.Height:F1}, dots={Walk(handle).OfType<Microsoft.UI.Xaml.Shapes.Ellipse>().Count()}, toggle={toggle.ActualWidth:F1}x{toggle.ActualHeight:F1}, labels={(labels is null ? "null" : $"{labels.ActualWidth:F1}x{labels.ActualHeight:F1}")}, menu={more.Width:F1}x{more.Height:F1}.");
+            throw new InvalidOperationException($"A reorder row is missing its six-dot handle, labels, switch or compact menu: tag={surface.Tag}, handle={handle.Width:F1}x{handle.Height:F1}, dots={VisualTree.Walk(handle).OfType<Microsoft.UI.Xaml.Shapes.Ellipse>().Count()}, toggle={toggle.ActualWidth:F1}x{toggle.ActualHeight:F1}, labels={(labels is null ? "null" : $"{labels.ActualWidth:F1}x{labels.ActualHeight:F1}")}, menu={more.Width:F1}x{more.Height:F1}.");
         return new ReorderRowMetrics(row.Padding, row.ColumnSpacing, row.MinHeight, $"{handle.Width:0}x{handle.Height:0}", $"{more.Width:0}x{more.Height:0}");
     }
     private static object AssertUnifiedReorderRows(IReadOnlyList<Border> cards, ReorderRowMetrics sourceMetrics)
@@ -340,11 +340,11 @@ internal static class UiLayoutProbe
     }
     private static string DescribeCardCell(Border cell)
     {
-        var row = Walk(cell).OfType<Grid>().FirstOrDefault(grid => Equals(grid.Tag, "CardPriorityRowContent"));
-        var labels = row is null ? null : Walk(row).OfType<StackPanel>().FirstOrDefault(panel => Walk(panel).OfType<TextBlock>().Count() >= 2);
-        var toggle = Walk(cell).OfType<ToggleSwitch>().FirstOrDefault();
-        var more = Walk(cell).OfType<Button>().FirstOrDefault(button => button.Flyout is not null);
-        var text = labels is null ? "" : string.Join("/", Walk(labels).OfType<TextBlock>().Select(item => $"{item.Text}:{item.ActualWidth:F1}x{item.ActualHeight:F1}"));
+        var row = VisualTree.Walk(cell).OfType<Grid>().FirstOrDefault(grid => Equals(grid.Tag, "CardPriorityRowContent"));
+        var labels = row is null ? null : VisualTree.Walk(row).OfType<StackPanel>().FirstOrDefault(panel => VisualTree.Walk(panel).OfType<TextBlock>().Count() >= 2);
+        var toggle = VisualTree.Walk(cell).OfType<ToggleSwitch>().FirstOrDefault();
+        var more = VisualTree.Walk(cell).OfType<Button>().FirstOrDefault(button => button.Flyout is not null);
+        var text = labels is null ? "" : string.Join("/", VisualTree.Walk(labels).OfType<TextBlock>().Select(item => $"{item.Text}:{item.ActualWidth:F1}x{item.ActualHeight:F1}"));
         return $"{cell.Tag}={cell.ActualHeight:F2} w={cell.ActualWidth:F1} row={(row?.ActualWidth ?? 0):F1}x{(row?.ActualHeight ?? 0):F1} " +
             $"labels={(labels?.ActualWidth ?? 0):F1}x{(labels?.ActualHeight ?? 0):F1} text=[{text}] toggle={(toggle?.ActualWidth ?? 0):F1}x{(toggle?.ActualHeight ?? 0):F1} menu={(more?.ActualWidth ?? 0):F1}x{(more?.ActualHeight ?? 0):F1}";
     }
@@ -362,20 +362,15 @@ internal static class UiLayoutProbe
     private static object[] Toggles(DependencyObject root)
     {
         var checks = new List<object>();
-        foreach (var toggle in Walk(root).OfType<ToggleSwitch>().Where(toggle => toggle.ActualWidth > 0 && toggle.ActualHeight > 0))
+        foreach (var toggle in VisualTree.Walk(root).OfType<ToggleSwitch>().Where(toggle => toggle.ActualWidth > 0 && toggle.ActualHeight > 0))
         {
             if (toggle.ActualHeight < 32) throw new InvalidOperationException("ToggleSwitch native spacing is compressed.");
             checks.Add(new { label = AutomationProperties.GetName(toggle), id = AutomationProperties.GetAutomationId(toggle), width = toggle.ActualWidth, height = toggle.ActualHeight });
         }
-        if (Walk(root).OfType<CheckBox>().Any(box => box.ActualWidth > 0 && box.ActualHeight > 0))
+        if (VisualTree.Walk(root).OfType<CheckBox>().Any(box => box.ActualWidth > 0 && box.ActualHeight > 0))
             throw new InvalidOperationException("Settings must not expose visible CheckBox controls.");
         if (checks.Count == 0) throw new InvalidOperationException("No realized settings ToggleSwitch was found.");
         return checks.ToArray();
-    }
-    private static IEnumerable<DependencyObject> Walk(DependencyObject root)
-    {
-        yield return root;
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++) foreach (var child in Walk(VisualTreeHelper.GetChild(root, index))) yield return child;
     }
     internal static async Task CaptureAsync(FrameworkElement content, string path)
     {

@@ -191,12 +191,12 @@ public sealed partial class SettingsWindow
     }
     private void FocusModule(string id)
     {
-        Button? Find(DependencyObject parent) {
-            if (parent is Button button && button.Tag is string key && key == id) return button;
-            for (var index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++) { var found = Find(VisualTreeHelper.GetChild(parent, index)); if (found is not null) return found; }
-            return null;
-        }
-        DispatcherQueue.TryEnqueue(() => Find(_page)?.Focus(FocusState.Keyboard));
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_closed) return;
+            VisualTree.Walk(_page).OfType<Button>().FirstOrDefault(button => button.Tag is string key && key == id)
+                ?.Focus(FocusState.Keyboard);
+        });
     }
     private void OpenModule(string id)
     {

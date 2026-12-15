@@ -38,7 +38,7 @@ public sealed partial class SettingsWindow
             // readback. This probe never connects to an installed backend.
             window.NavigateTo("quickCards");
             window._root.UpdateLayout();
-            var resourceMode = WalkTheme(window._page).OfType<ComboBox>().Single(box =>
+            var resourceMode = VisualTree.Walk(window._page, includeRoot: false).OfType<ComboBox>().Single(box =>
                 AutomationProperties.GetAutomationId(box) == "setting-quickCardResourceMode");
             var resourcePage = window.PageRenderCount;
             if (resourceMode.SelectedIndex != 0) throw new InvalidOperationException("Missing resource mode must default to Resident.");
@@ -60,7 +60,7 @@ public sealed partial class SettingsWindow
             window._root.UpdateLayout();
             var renders = window.PageRenderCount;
             var page = window._page.Children.First();
-            var editor = WalkTheme(window._page).OfType<NumberBox>()
+            var editor = VisualTree.Walk(window._page, includeRoot: false).OfType<NumberBox>()
                 .Single(box => AutomationProperties.GetAutomationId(box) == "setting-coverSize");
             window._split.IsPaneOpen = true;
             release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

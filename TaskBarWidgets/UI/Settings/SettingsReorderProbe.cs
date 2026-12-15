@@ -93,9 +93,9 @@ public sealed partial class SettingsWindow
 
             window.ShowPage("quickCards");
             await Task.Delay(120);
-            var speed = WalkTheme(window._page).OfType<Slider>().Single(control =>
+            var speed = VisualTree.Walk(window._page, includeRoot: false).OfType<Slider>().Single(control =>
                 AutomationProperties.GetAutomationId(control) == "setting-quickCardAnimationSpeedPercent");
-            var fps = WalkTheme(window._page).OfType<ComboBox>().Single(control =>
+            var fps = VisualTree.Walk(window._page, includeRoot: false).OfType<ComboBox>().Single(control =>
                 AutomationProperties.GetAutomationId(control) == "setting-quickCardAnimationFps");
             speed.Value = 220;
             fps.SelectedIndex = 4; // 120 FPS.
@@ -103,9 +103,9 @@ public sealed partial class SettingsWindow
                 throw new InvalidOperationException("Animation controls did not update the settings draft.");
             window.RenderPage();
             await Task.Delay(120);
-            speed = WalkTheme(window._page).OfType<Slider>().Single(control =>
+            speed = VisualTree.Walk(window._page, includeRoot: false).OfType<Slider>().Single(control =>
                 AutomationProperties.GetAutomationId(control) == "setting-quickCardAnimationSpeedPercent");
-            fps = WalkTheme(window._page).OfType<ComboBox>().Single(control =>
+            fps = VisualTree.Walk(window._page, includeRoot: false).OfType<ComboBox>().Single(control =>
                 AutomationProperties.GetAutomationId(control) == "setting-quickCardAnimationFps");
             if (speed.Value != 220 || fps.SelectedIndex != 4)
                 throw new InvalidOperationException("Animation draft was lost after rerendering settings.");

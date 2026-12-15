@@ -36,13 +36,13 @@ public sealed partial class SettingsWindow
         window.NavigateTo("general");
         var theme = window._media.Get("toolWindowTheme");
         window.ApplyTheme();
-        var selector = WalkTheme(window._page).OfType<ComboBox>().Single(box => box.Items.OfType<ComboBoxItem>().Any(item => (item.Tag as JsonNode)?.ToString() == "Dark"));
+        var selector = VisualTree.Walk(window._page, includeRoot: false).OfType<ComboBox>().Single(box => box.Items.OfType<ComboBoxItem>().Any(item => (item.Tag as JsonNode)?.ToString() == "Dark"));
         var checks = new List<object>();
         var section = window.Section("主题切换验证");
         var sectionCard = (Border)window._page.Children.Last();
         var colorEditor = window.FieldEditor(new JsonObject { ["key"] = "theme-probe.color", ["label"] = "未完成颜色", ["type"] = "color" }, window._native);
         section.Children.Add(colorEditor);
-        var input = WalkTheme(colorEditor).OfType<TextBox>().Single();
+        var input = VisualTree.Walk(colorEditor, includeRoot: false).OfType<TextBox>().Single();
         input.Text = "#12"; // An intentionally incomplete value must survive.
         var pane = UiThemeStyles.Apply(new Border { Width = 24, Height = 24, BorderThickness = new Thickness(1) }, "SettingsSourceSurface");
         window._properties.Children.Add(pane);
@@ -65,8 +65,8 @@ public sealed partial class SettingsWindow
                 if (requested == "Light") lightColor = drawer;
                 else if (requested == "Dark" && drawer == lightColor && !window._accessibility.HighContrast)
                     throw new InvalidOperationException("Existing drawer ThemeResource did not refresh for the new theme.");
-                var navigation = WalkTheme(window._navigation).OfType<Grid>()
-                    .Single(grid => grid.Name == "ContentGrid" && WalkTheme(grid).Contains(window._split));
+                var navigation = VisualTree.Walk(window._navigation, includeRoot: false).OfType<Grid>()
+                    .Single(grid => grid.Name == "ContentGrid" && VisualTree.Walk(grid, includeRoot: false).Contains(window._split));
                 var navigationColor = ((SolidColorBrush)navigation.Background).Color;
                 if (window._accessibility.HighContrast
                     ? surface.A != 255 || navigationColor.A != 255
@@ -99,7 +99,7 @@ public sealed partial class SettingsWindow
         CardMicaPreviewState? lastPreview = null;
         void OnPreview(CardMicaPreviewState state) => lastPreview = state;
         window.MicaPreviewChanged += OnPreview;
-        T? Find<T>(string id) where T : FrameworkElement => WalkTheme(window._page).OfType<T>()
+        T? Find<T>(string id) where T : FrameworkElement => VisualTree.Walk(window._page, includeRoot: false).OfType<T>()
             .SingleOrDefault(element => Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(element) == id);
         try
         {
@@ -208,13 +208,4 @@ public sealed partial class SettingsWindow
         }
     }
 
-    private static IEnumerable<DependencyObject> WalkTheme(DependencyObject parent)
-    {
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
-        {
-            var child = VisualTreeHelper.GetChild(parent, index);
-            yield return child;
-            foreach (var descendant in WalkTheme(child)) yield return descendant;
-        }
-    }
 }
