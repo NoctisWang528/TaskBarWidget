@@ -1,8 +1,9 @@
 #pragma once
 #include <string>
+#include <string_view>
 
-// Edit only a known boolean token. Every other byte (BOM, comments, credentials,
-// unknown settings and line endings) remains unchanged. Ambiguous keys are rejected.
+// Locate one allowlisted key without reserializing the file. Offsets refer to
+// the original bytes, including BOM, comments, credentials and mixed newlines.
 namespace PluginIniOptions
 {
     struct ValueToken { size_t start{}, length{}; std::string value; };
@@ -11,51 +12,90 @@ namespace PluginIniOptions
         size_t start{}, length{};
         bool value{}, numeric{};
     };
-    inline std::string Trim(std::string text)
+
+    namespace detail
     {
-        const auto first = text.find_first_not_of(" \t\r");
-        if (first == std::string::npos) return {};
-        return text.substr(first, text.find_last_not_of(" \t\r") - first + 1);
-    }
-    inline std::string Lower(std::string text)
-    {
-        for (auto& c : text) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        return text;
-    }
-    inline bool FindValue(const std::string& bytes, const std::string& section, const std::string& key, ValueToken& result, bool* missing = nullptr)
-    {
-        if (missing) *missing = false;
-        if (bytes.find('\0') != std::string::npos) return false;
-        size_t cursor = bytes.compare(0, 3, "\xef\xbb\xbf") == 0 ? 3 : 0;
-        std::string current;
-        int matches = 0;
-        while (cursor < bytes.size())
+        using View = std::string_view;
+
+        inline View Trim(View text)
         {
-            const size_t newline = bytes.find('\n', cursor);
-            const size_t end = newline == std::string::npos ? bytes.size() : newline;
-            const auto line = bytes.substr(cursor, end - cursor);
-            const auto trimmed = Trim(line);
-            if (!trimmed.empty() && trimmed.front() == '[')
-            {
-                const auto close = trimmed.find(']');
-                current = close == std::string::npos ? std::string{} : Lower(Trim(trimmed.substr(1, close - 1)));
-            }
-            else if (current == Lower(section) && !trimmed.empty() && trimmed.front() != ';' && trimmed.front() != '#')
-            {
-                const auto equals = line.find('=');
-                if (equals != std::string::npos && Lower(Trim(line.substr(0, equals))) == Lower(key))
-                {
-                    if (++matches > 1) return false;
-                    const auto value = Trim(line.substr(equals + 1));
-                    const auto start = value.empty() ? equals + 1 : line.find_first_not_of(" \t", equals + 1);
-                    result = {cursor + start, value.size(), value};
-                }
-            }
-            cursor = newline == std::string::npos ? bytes.size() : newline + 1;
+            const auto first = text.find_first_not_of(" \t\r");
+            if (first == View::npos) return {};
+            return text.substr(first, text.find_last_not_of(" \t\r") - first + 1);
         }
-        if (missing) *missing = matches == 0;
-        return matches == 1;
+
+        inline bool EqualName(View a, View b)
+        {
+            const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); ++i)
+                if (lower(a[i]) != lower(b[i])) return false;
+            return true;
+        }
+
+        inline bool CommentOrEmpty(View text)
+        {
+            return text.empty() || text.front() == ';' || text.front() == '#';
+        }
+
+        struct Location
+        {
+            size_t sectionEnd{View::npos}; // Insert after the first matching header.
+            size_t lineStart{View::npos}, lineEnd{}, valueStart{};
+            View rawValue;
+            bool Found() const { return lineStart != View::npos; }
+        };
+
+        enum class Syntax { String, Boolean };
+
+        // Success includes an absent key. Duplicates and unsupported encodings
+        // reject the entire edit, even if a valid occurrence was seen first.
+        inline bool Locate(View bytes, View section, View key, Location& result, Syntax syntax = Syntax::String)
+        {
+            if (bytes.find('\0') != View::npos) return false;
+            bool active = section.empty();
+            size_t cursor = bytes.starts_with("\xef\xbb\xbf") ? 3 : 0;
+            while (cursor < bytes.size())
+            {
+                const auto start = cursor;
+                const auto newline = bytes.find('\n', start);
+                const auto line = bytes.substr(start, newline - start);
+                cursor = newline == View::npos ? bytes.size() : newline + 1;
+                const auto trimmed = Trim(line);
+                if (CommentOrEmpty(trimmed)) continue;
+                if (trimmed.front() == '[')
+                {
+                    const auto close = trimmed.find(']');
+                    // Only booleans require a clean or commented header suffix.
+                    const bool valid = close != View::npos &&
+                        (syntax == Syntax::String || CommentOrEmpty(Trim(trimmed.substr(close + 1))));
+                    active = valid ? EqualName(Trim(trimmed.substr(1, close - 1)), section) : section.empty();
+                    if (valid && active && result.sectionEnd == View::npos) result.sectionEnd = cursor;
+                    continue;
+                }
+                if (!active) continue;
+                const auto equals = line.find('=');
+                if (equals == View::npos || !EqualName(Trim(line.substr(0, equals)), key)) continue;
+                if (result.Found()) return false;
+                result.lineStart = start;
+                result.lineEnd = cursor;
+                result.valueStart = start + equals + 1;
+                result.rawValue = line.substr(equals + 1);
+            }
+            return true;
+        }
     }
+
+    inline bool FindValue(const std::string& bytes, const std::string& section, const std::string& key, ValueToken& result)
+    {
+        detail::Location match;
+        if (!detail::Locate(bytes, section, key, match) || !match.Found()) return false;
+        const auto value = detail::Trim(match.rawValue);
+        const auto start = value.empty() ? 0 : match.rawValue.find_first_not_of(" \t");
+        result = {match.valueStart + start, value.size(), std::string(value)};
+        return true;
+    }
+
     inline bool SetValue(std::string& bytes, const std::string& section, const std::string& key, const std::string& value)
     {
         ValueToken token;
@@ -63,107 +103,51 @@ namespace PluginIniOptions
         bytes.replace(token.start, token.length, value);
         return true;
     }
-    // Remove one unambiguous key line while preserving BOM, comments and the
-    // file's existing line-ending style. Missing keys are already migrated.
+
     inline bool DeleteValue(std::string& bytes, const std::string& section, const std::string& key)
     {
-        if (bytes.find('\0') != std::string::npos) return false;
-        size_t cursor = bytes.compare(0, 3, "\xef\xbb\xbf") == 0 ? 3 : 0;
-        std::string current;
-        int matches = 0; size_t matchStart{}, matchEnd{};
-        while (cursor < bytes.size())
-        {
-            const size_t newline = bytes.find('\n', cursor);
-            const size_t end = newline == std::string::npos ? bytes.size() : newline;
-            const auto line = bytes.substr(cursor, end - cursor);
-            const auto trimmed = Trim(line);
-            if (!trimmed.empty() && trimmed.front() == '[')
-            {
-                const auto close = trimmed.find(']');
-                current = close == std::string::npos ? std::string{} : Lower(Trim(trimmed.substr(1, close - 1)));
-            }
-            else if (current == Lower(section) && !trimmed.empty() && trimmed.front() != ';' && trimmed.front() != '#')
-            {
-                const auto equals = line.find('=');
-                if (equals != std::string::npos && Lower(Trim(line.substr(0, equals))) == Lower(key))
-                {
-                    if (++matches > 1) return false;
-                    matchStart = cursor; matchEnd = newline == std::string::npos ? bytes.size() : newline + 1;
-                }
-            }
-            cursor = newline == std::string::npos ? bytes.size() : newline + 1;
-        }
-        if (matches != 1) return false;
-        bytes.erase(matchStart, matchEnd - matchStart);
+        detail::Location match;
+        if (!detail::Locate(bytes, section, key, match) || !match.Found()) return false;
+        bytes.erase(match.lineStart, match.lineEnd - match.lineStart);
         return true;
     }
-    // Add only an absent allowlisted key; ambiguous/unsupported files stay untouched.
+
     inline bool EnsureValue(std::string& bytes, const std::string& section, const std::string& key, const std::string& value)
     {
-        ValueToken token; bool missing{};
-        if (FindValue(bytes, section, key, token, &missing)) return true;
-        if (!missing || value.find_first_of("\r\n\0", 0, 3) != std::string::npos) return false;
+        detail::Location match;
+        if (!detail::Locate(bytes, section, key, match)) return false;
+        if (match.Found()) return true;
+        if (value.find_first_of("\r\n\0", 0, 3) != std::string::npos) return false;
         const std::string newline = bytes.find("\r\n") == std::string::npos ? "\n" : "\r\n";
-        size_t cursor = bytes.compare(0, 3, "\xef\xbb\xbf") == 0 ? 3 : 0;
-        while (cursor < bytes.size())
+        const auto line = key + "=" + value + newline;
+        if (match.sectionEnd != std::string::npos)
         {
-            const auto next = bytes.find('\n', cursor);
-            const auto end = next == std::string::npos ? bytes.size() : next;
-            const auto line = Trim(bytes.substr(cursor, end - cursor));
-            const auto close = line.find(']');
-            if (!line.empty() && line.front() == '[' && close != std::string::npos
-                && Lower(Trim(line.substr(1, close - 1))) == Lower(section))
-            {
-                const auto insert = next == std::string::npos ? bytes.size() : next + 1;
-                bytes.insert(insert, (next == std::string::npos ? newline : "") + key + "=" + value + newline);
-                return true;
-            }
-            cursor = next == std::string::npos ? bytes.size() : next + 1;
+            const bool terminated = bytes[match.sectionEnd - 1] == '\n';
+            bytes.insert(match.sectionEnd, terminated ? line : newline + line);
         }
-        bytes += (bytes.empty() || bytes.back() == '\n' ? "" : newline) + "[" + section + "]" + newline + key + "=" + value + newline;
+        else
+        {
+            if (!bytes.empty() && bytes.back() != '\n') bytes += newline;
+            bytes += "[" + section + "]" + newline + line;
+        }
         return true;
     }
+
     inline bool FindBoolean(const std::string& bytes, const std::string& section,
         const std::string& key, BooleanToken& result)
     {
-        if (bytes.find('\0') != std::string::npos) return false; // UTF-16 needs the native editor.
-        size_t cursor = bytes.compare(0, 3, "\xef\xbb\xbf") == 0 ? 3 : 0;
-        std::string current;
-        int matches = 0;
-        while (cursor < bytes.size())
-        {
-            const size_t newline = bytes.find('\n', cursor);
-            const size_t end = newline == std::string::npos ? bytes.size() : newline;
-            const std::string line = bytes.substr(cursor, end - cursor);
-            const std::string trimmed = Trim(line);
-            if (!trimmed.empty() && trimmed.front() == '[')
-            {
-                const auto close = trimmed.find(']');
-                const auto suffix = close == std::string::npos ? std::string{} : Trim(trimmed.substr(close + 1));
-                current = close != std::string::npos && (suffix.empty() || suffix.front() == ';' || suffix.front() == '#')
-                    ? Lower(Trim(trimmed.substr(1, close - 1))) : std::string{};
-            }
-            else if (current == Lower(section) && !trimmed.empty() && trimmed.front() != ';' && trimmed.front() != '#')
-            {
-                const size_t equals = line.find('=');
-                if (equals != std::string::npos && Lower(Trim(line.substr(0, equals))) == Lower(key))
-                {
-                    if (++matches > 1) return false;
-                    const size_t start = line.find_first_not_of(" \t", equals + 1);
-                    if (start == std::string::npos) return false;
-                    const size_t tokenEnd = line.find_first_of(" \t\r;#", start);
-                    const size_t stop = tokenEnd == std::string::npos ? line.size() : tokenEnd;
-                    const std::string token = line.substr(start, stop - start);
-                    const std::string suffix = Trim(line.substr(stop));
-                    if (!suffix.empty() && suffix.front() != ';' && suffix.front() != '#') return false;
-                    if (token != "0" && token != "1" && token != "true" && token != "false") return false;
-                    result = {cursor + start, stop - start, token == "1" || token == "true", token == "0" || token == "1"};
-                }
-            }
-            cursor = newline == std::string::npos ? bytes.size() : newline + 1;
-        }
-        return matches == 1;
+        detail::Location match;
+        if (!detail::Locate(bytes, section, key, match, detail::Syntax::Boolean) || !match.Found()) return false;
+        const auto start = match.rawValue.find_first_not_of(" \t");
+        if (start == std::string::npos) return false;
+        const auto end = match.rawValue.find_first_of(" \t\r;#", start);
+        const auto token = match.rawValue.substr(start, end - start);
+        if (end != std::string::npos && !detail::CommentOrEmpty(detail::Trim(match.rawValue.substr(end)))) return false;
+        if (token != "0" && token != "1" && token != "true" && token != "false") return false;
+        result = {match.valueStart + start, token.size(), token == "1" || token == "true", token == "0" || token == "1"};
+        return true;
     }
+
     inline bool SetBoolean(std::string& bytes, const std::string& section, const std::string& key, bool value)
     {
         BooleanToken token;

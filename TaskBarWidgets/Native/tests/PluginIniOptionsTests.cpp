@@ -3,8 +3,46 @@
 #include <cassert>
 #include <iostream>
 
+static void TestIniLineBoundaries()
+{
+    using namespace PluginIniOptions;
+    ValueToken value;
+    BooleanToken boolean;
+    // The legacy string reader accepts a header suffix and treats comments as
+    // data. The boolean reader requires a valid header and an isolated token.
+    std::string loose = "[ Config ] unexpected\r\nx= 1 ; text\r\n";
+    assert(FindValue(loose, "config", "X", value) && value.value == "1 ; text");
+    assert(!FindBoolean(loose, "config", "x", boolean));
+    assert(SetValue(loose, "config", "x", "no"));
+    assert(loose == "[ Config ] unexpected\r\nx= no\r\n");
+
+    std::string mixed = "\xef\xbb\xbf[Config] # note\r\n# header\n[config]\n  X = false\t; keep";
+    assert(EnsureValue(mixed, "config", "key", "added"));
+    assert(mixed == "\xef\xbb\xbf[Config] # note\r\nkey=added\r\n# header\n[config]\n  X = false\t; keep");
+    assert(SetBoolean(mixed, "config", "x", true));
+    assert(mixed.ends_with("  X = true\t; keep"));
+    assert(DeleteValue(mixed, "config", "x"));
+    assert(mixed.ends_with("[config]\n"));
+
+    std::string finalHeader = "[other]\ny=42\n[config]";
+    assert(EnsureValue(finalHeader, "config", "x", ""));
+    assert(SetValue(finalHeader, "config", "x", "42"));
+    assert(finalHeader == "[other]\ny=42\n[config]\nx=42\n");
+    for (const auto& invalid : { std::string("[config]\nx=1\n[CONFIG]\nX=2"),
+        std::string("[config]\nx=1") + '\0' + "tail" })
+    {
+        auto copy = invalid;
+        assert(!EnsureValue(copy, "config", "x", "0"));
+        assert(!SetValue(copy, "config", "x", "0"));
+        assert(!SetBoolean(copy, "config", "x", false));
+        assert(!DeleteValue(copy, "config", "x"));
+        assert(copy == invalid);
+    }
+}
+
 int main()
 {
+    TestIniLineBoundaries();
     TestBuiltinIniOptions();
     using namespace PluginIniOptions;
     // Synthetic credentials only; the test never reads installed plugin files.
