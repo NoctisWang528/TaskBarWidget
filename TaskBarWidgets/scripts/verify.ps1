@@ -4,22 +4,66 @@ $ErrorActionPreference = 'Stop'
 $productRoot = Split-Path -Parent $PSScriptRoot
 $logDirectory = Join-Path $productRoot 'artifacts\logs'
 New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
+
+function Invoke-Regression([string]$Name, [scriptblock]$Run) {
+    $log = Join-Path $logDirectory "$Name.log"
+    try {
+        & $Run *> $log
+        if ($LASTEXITCODE -ne 0) { throw "Exit code $LASTEXITCODE" }
+    }
+    catch {
+        Get-Content -LiteralPath $log -Tail 35 -ErrorAction SilentlyContinue | Write-Host
+        throw "Failed $Name. See $log. $_"
+    }
+    Get-Content -LiteralPath $log -Tail 3 | Write-Host
+    Write-Host "Passed $Name"
+}
+
 Push-Location $productRoot
 try {
-    & (Join-Path $PSScriptRoot 'check-boundaries.ps1')
-    & python -B (Join-Path $PSScriptRoot 'check_architecture.tests.py')
-    if ($LASTEXITCODE -ne 0) { throw 'Architecture guard tests failed.' }
-    & (Join-Path $PSScriptRoot 'check-factory-defaults.ps1')
-    & (Join-Path $PSScriptRoot 'import-traffic-history.tests.ps1') *> (Join-Path $logDirectory 'history-import-tests.log')
-    Get-Content (Join-Path $logDirectory 'history-import-tests.log') -Tail 1 | Write-Host
-    & (Join-Path $productRoot 'Native\tests\run-native-tests.ps1') *> (Join-Path $logDirectory 'native-state-tests.log')
-    Get-Content (Join-Path $logDirectory 'native-state-tests.log') -Tail 2 | Write-Host
-    foreach ($project in Get-ChildItem -LiteralPath 'tests' -Recurse -Filter '*.csproj' | Where-Object FullName -NotMatch '\\(bin|obj)\\') {
-        $log = Join-Path $logDirectory ($project.BaseName + '-tests.log')
-        & dotnet test $project.FullName -c $Configuration -p:BuildInParallel=false --verbosity minimal *> $log
-        if ($LASTEXITCODE -ne 0) { Get-Content -LiteralPath $log -Tail 35 | Write-Host; throw "Tests failed: $($project.Name). See $log" }
-        Get-Content -LiteralPath $log -Tail 4 | Write-Host
+    & "$PSScriptRoot/check-boundaries.ps1"
+    Invoke-Regression 'architecture-tests' { python -B scripts/check_architecture.tests.py }
+    & "$PSScriptRoot/check-factory-defaults.ps1"
+    Invoke-Regression 'history-import-tests' { & "$PSScriptRoot/import-traffic-history.tests.ps1" }
+    Invoke-Regression 'peripheral-sync-tests' { python -B tests/PeripheralHost.Tests/test_sync.py }
+
+    # This builds NativePipeIntegrationClient before the managed cross-language tests.
+    Invoke-Regression 'native-state-tests' { & ./Native/tests/run-native-tests.ps1 }
+    Invoke-Regression 'taskbar-double-click-tests' { & ./Native/tests/run-taskbar-double-click-tests.ps1 }
+    Invoke-Regression 'startup-definition-tests' { & ./Native/tests/run-startup-registration-tests.ps1 }
+
+    # dotnet test silently succeeds after just restoring an executable project.
+    # Run each executable's real scenario, rejecting unknown test runners.
+    $projects = Get-ChildItem -LiteralPath 'tests', 'UI.Tests' -Recurse -Filter '*.csproj' |
+        Where-Object { $_.FullName.Substring($productRoot.Length) -notmatch '[\\/](bin|obj)[\\/]' } |
+        Sort-Object FullName
+    if (-not $projects) { throw 'No managed regression projects were found.' }
+    foreach ($project in $projects) {
+        $name = $project.BaseName
+        $xml = [xml](Get-Content -LiteralPath $project.FullName -Raw)
+        if ($xml.Project.PropertyGroup.IsTestProject -contains 'true') {
+            Invoke-Regression "$name-tests" {
+                dotnet test $project.FullName -c $Configuration -p:BuildInParallel=false --verbosity minimal
+            }
+        }
+        elseif ($name -eq 'TaskBarWidgets.UI.Tests') {
+            Invoke-Regression "$name-tests" {
+                dotnet run --project $project.FullName -c $Configuration -p:BuildInParallel=false
+            }
+        }
+        elseif ($name -eq 'Peripheral.Provider.Tests') {
+            Invoke-Regression "$name-tests" { & ./Native/tests/run-peripheral-provider-tests.ps1 -Configuration $Configuration }
+        }
+        else { throw "No regression runner configured for $($project.FullName)" }
     }
-    Write-Host 'Automated verification passed. Run scripts/smoke-media.ps1 after packaging for helper IPC validation. Real desktop behavior still requires user acceptance.'
+
+    $hostOutput = Join-Path $productRoot "artifacts/tests/PeripheralHost/$Configuration"
+    $hostExe = Join-Path $hostOutput 'TaskBarWidgets.PeripheralHost.exe'
+    Invoke-Regression 'peripheral-host-build' {
+        dotnet build PeripheralHost -c $Configuration -p:BuildInParallel=false -o $hostOutput --verbosity minimal
+    }
+    Invoke-Regression 'peripheral-host-replay' { & $hostExe --self-test }
+    Invoke-Regression 'peripheral-host-lifecycle' { python -B tests/PeripheralHost.Tests/lifecycle_test.py --host $hostExe }
+    Write-Host 'Automated verification passed. Real desktop behavior still requires separate acceptance.'
 }
 finally { Pop-Location }

@@ -1,4 +1,4 @@
-param()
+param([ValidateSet('Debug', 'Release')][string]$Configuration = 'Release')
 $ErrorActionPreference = 'Stop'
 $productRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $output = Join-Path $productRoot 'artifacts/peripheral-provider-tests'
@@ -14,5 +14,5 @@ $commands = @('@echo off', ('call "' + (Join-Path $installation 'VC/Auxiliary/Bu
 [IO.File]::WriteAllLines($batch, $commands, [Text.Encoding]::Default)
 & $env:ComSpec /d /c $batch
 if ($LASTEXITCODE) { throw 'Synthetic peripheral pipe peer did not build.' }
-& dotnet run --project (Join-Path $productRoot 'tests/Peripheral.Provider.Tests/Peripheral.Provider.Tests.csproj') -c Release -p:BuildInParallel=false -- $output
+& dotnet run --project (Join-Path $productRoot 'tests/Peripheral.Provider.Tests/Peripheral.Provider.Tests.csproj') -c $Configuration -p:BuildInParallel=false -- $output
 if ($LASTEXITCODE) { throw 'Peripheral provider process contract failed.' }
