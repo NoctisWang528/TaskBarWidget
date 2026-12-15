@@ -5,6 +5,12 @@ using Microsoft::WRL::ComPtr;
 
 namespace Cards::Draw
 {
+    winrt::Windows::UI::Color FallbackColor(bool dark)
+    {
+        return dark ? winrt::Windows::UI::Color{ 255, 32, 32, 32 }
+            : winrt::Windows::UI::Color{ 255, 243, 243, 243 };
+    }
+
     Palette Colors(const CardEnvironment& environment)
     {
         Palette palette;

@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$BuildDirectory,
-    [ValidateSet('Regression', 'Measure', 'SurfaceIsolation', 'LiquidGlass', 'HostContract', 'Resident', 'OnDemand')][string]$Mode = 'Regression',
+    [ValidateSet('Regression', 'Measure', 'SurfaceIsolation', 'LiquidGlass', 'HostContract','Gallery', 'Resident', 'OnDemand')][string]$Mode = 'Regression',
     [switch]$NaturalIdle
 )
 $ErrorActionPreference = 'Stop'
@@ -44,6 +44,10 @@ if ($Mode -in 'Resident','OnDemand') {
     $measurement = Join-Path $measurements ("cards-" + [DateTimeOffset]::UtcNow.ToString('yyyyMMdd-HHmmss-fff') + '.json')
     $launch.ArgumentList = @('--measure-cards', ('"{0}"' -f $measurement))
     Write-Host "Isolated synthetic card measurements: $measurement"
+} elseif ($Mode -eq 'Gallery') {
+    $gallery = Join-Path $productRoot ("artifacts/previews/gallery-" + [DateTimeOffset]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
+    $launch.ArgumentList = @('--card-gallery', ('"{0}"' -f $gallery))
+    Write-Host "Native painter gallery: $gallery"
 } elseif ($Mode -eq 'HostContract') {
     $launch.ArgumentList = @('--host-contract')
 } elseif ($Mode -eq 'SurfaceIsolation') {

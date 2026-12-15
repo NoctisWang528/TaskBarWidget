@@ -409,6 +409,7 @@ struct Services : Cards::CardHostServices
 void WriteTrafficPreviews(Cards::Graphics& graphics, const wchar_t* directory);
 void WritePeripheralPreviews(Cards::Graphics& graphics, const wchar_t* directory);
 void TestCardRenderingStability(Cards::Graphics& graphics);
+void ExportCardGallery(Cards::Graphics& graphics, const wchar_t* outputDirectory);
 void TestPeripheralAliasesAndLayout(Cards::Graphics& graphics);
 void TestCardSnapshotOwnership();
 void TestMediaRedraw(Cards::CardEnvironment environment);
@@ -953,12 +954,14 @@ int wmain(int argc, wchar_t** argv)
             winrt::uninit_apartment();
             return 0;
         }
-        if (argc == 3 && (wcscmp(argv[1], L"--traffic-preview") == 0 || wcscmp(argv[1], L"--peripheral-preview") == 0))
+        if (argc == 3 && (wcscmp(argv[1], L"--traffic-preview") == 0 || wcscmp(argv[1], L"--peripheral-preview") == 0 ||
+            wcscmp(argv[1], L"--card-gallery") == 0))
         {
             {
                 Cards::Graphics graphics;
                 Require(graphics.Initialize(), "preview graphics initialization");
-                if (wcscmp(argv[1], L"--peripheral-preview") == 0) WritePeripheralPreviews(graphics, argv[2]);
+                if (wcscmp(argv[1], L"--card-gallery") == 0) ExportCardGallery(graphics, argv[2]);
+                else if (wcscmp(argv[1], L"--peripheral-preview") == 0) WritePeripheralPreviews(graphics, argv[2]);
                 else WriteTrafficPreviews(graphics, argv[2]);
             }
             winrt::uninit_apartment();

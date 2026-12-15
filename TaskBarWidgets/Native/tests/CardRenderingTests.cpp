@@ -5,6 +5,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <stdexcept>
 
@@ -47,11 +48,13 @@ namespace
         return text.str();
     }
 
+    enum class FrameBackground { Theme, Transparent, Gallery };
+
     // A dedicated context avoids disturbing the caller's target/state. It shares
     // the real Graphics device, text formats and mask resources with the painters.
     Frame Render(Graphics& graphics, Kind kind, const Snapshot& snapshot, bool dark,
         float scale, D2D1_POINT_2F offset, const Paint::Interaction& interaction = {},
-        const Paint::CoverTransition& coverTransition = {}, bool transparent = false,
+        const Paint::CoverTransition& coverTransition = {}, FrameBackground background = FrameBackground::Theme,
         int peripheralPage = 0, bool highContrast = false, bool reducedMotion = false)
     {
         const auto label = Label(kind, scale, dark, offset);
@@ -95,10 +98,23 @@ namespace
             transform._11 == scale && transform._22 == scale && transform._12 == 0 && transform._21 == 0 &&
             transform.dx == offset.x && transform.dy == offset.y, label + ": Configure left stale DPI/transform");
         context->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        const auto system = GetSysColor(COLOR_WINDOW);
-        context->Clear(transparent ? D2D1::ColorF(0, 0, 0, 0) : highContrast ?
-            D2D1::ColorF(GetRValue(system) / 255.f, GetGValue(system) / 255.f, GetBValue(system) / 255.f) :
-            dark ? D2D1::ColorF(0.12f, 0.13f, 0.14f) : D2D1::ColorF(0.94f, 0.95f, 0.96f));
+        if (background == FrameBackground::Gallery)
+        {
+            // Draw the host's fallback on an opaque matte to expose the silhouette.
+            context->Clear(D2D1::ColorF(dark ? 0x101010u : 0xD8D8D8u));
+            const auto color = Draw::FallbackColor(dark);
+            Draw::FillRound(context.Get(), Draw::Rect(0, 0, width, height), Layout::CornerRadius,
+                Color{color.R / 255.f, color.G / 255.f, color.B / 255.f, 1});
+        }
+        else if (background == FrameBackground::Transparent)
+            context->Clear(D2D1::ColorF(0, 0, 0, 0));
+        else if (highContrast)
+        {
+            const auto system = GetSysColor(COLOR_WINDOW);
+            context->Clear(D2D1::ColorF(GetRValue(system) / 255.f, GetGValue(system) / 255.f, GetBValue(system) / 255.f));
+        }
+        else
+            context->Clear(dark ? D2D1::ColorF(0.12f, 0.13f, 0.14f) : D2D1::ColorF(0.94f, 0.95f, 0.96f));
         switch (kind)
         {
         case Kind::Weather: Paint::Weather(context.Get(), snapshot, environment, frame.regions, width, height, interaction); break;
@@ -140,10 +156,10 @@ namespace
         WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
         Check(output->SetPixelFormat(&format), "SetPixelFormat", label);
         Require(IsEqualGUID(format, GUID_WICPixelFormat32bppBGRA), label + ": encoder changed pixel format");
-        // Render clears to an opaque theme background, so its premultiplied BGRA
-        // bytes also satisfy PNG's straight-alpha input without a conversion.
+        // Opaque premultiplied BGRA also satisfies PNG's straight-alpha input.
+        const auto opacityError = label + ": preview must be opaque";
         for (size_t i = 3; i < frame.pixels.size(); i += 4)
-            Require(frame.pixels[i] == 255, label + ": preview must be opaque");
+            Require(frame.pixels[i] == 255, opacityError);
         Check(output->WritePixels(frame.height, frame.width * 4, static_cast<UINT>(frame.pixels.size()),
             const_cast<BYTE*>(frame.pixels.data())), "WritePixels", label);
         Check(output->Commit(), "Commit frame", label);
@@ -494,6 +510,94 @@ namespace
         return uri;
     }
 
+    Snapshot GalleryFixture()
+    {
+        auto snapshot = Fixture();
+        auto& weather = snapshot.weather;
+        weather.observedAt = L"2026-10-20T12:00:00+08:00";
+        weather.feelsLike = L"24";
+        weather.humidity = L"62";
+        weather.wind = L"东南风";
+        weather.windSpeed = L"11";
+        weather.airQuality = L"38";
+        weather.airCategory = L"优";
+        weather.uvIndex = L"4";
+        weather.precipProbability = L"30";
+        weather.sunrise = L"06:12";
+        weather.sunset = L"17:36";
+        constexpr const wchar_t* symbols[] = {L"cloudy", L"rain", L"overcast", L"clear", L"cloudy"};
+        for (size_t i = 0; i < weather.forecast.size(); ++i)
+        {
+            weather.forecast[i].date = L"2026-10-" + std::to_wstring(20 + i);
+            weather.forecast[i].dayKind = symbols[i % std::size(symbols)];
+        }
+
+        auto& traffic = snapshot.traffic;
+        for (auto& day : traffic.days)
+        {
+            day.isToday = day.date == traffic.today;
+            day.level = (day.week * 5 + day.weekday * 3 + day.week * day.weekday) % 6;
+            day.totalKiB = day.level * day.level * 128.0 * 1024;
+            traffic.totalKiB += day.totalKiB;
+            traffic.peakKiB = std::max(traffic.peakKiB, day.totalKiB);
+        }
+        traffic.Select(traffic.today);
+
+        // The product AI calendar anchors its 12 weeks to the local date.
+        // Keep its date-dependent pixels in their own PNG for regression diffs.
+        auto& usage = snapshot.aiUsage;
+        usage.sourceLabel = L"示例订阅";
+        usage.status = L"ready";
+        usage.updatedAt = weather.observedAt;
+        usage.lifetimeTokens = 2840000;
+        int index = 0;
+        for (auto& entry : usage.days)
+        {
+            const int level = (++index * 7) % 13;
+            entry.second = 100 * level * level;
+        }
+
+        snapshot.audio.outputs.front().name = L"桌面扬声器";
+        snapshot.audio.inputs.front().name = L"桌面麦克风";
+        snapshot.audio.inputs.front().volume = 0.82;
+        snapshot.media.title = L"示例音频";
+        snapshot.media.coverDataUrl = SolidCover(65, 129, 160);
+        snapshot.lyrics.current = L"当前行文字示例";
+        snapshot.lyrics.next = L"下一行文字示例";
+        snapshot.lyrics.fontItalic = snapshot.lyrics.fontUnderline = snapshot.lyrics.fontStrikeOut = false;
+
+        auto& devices = snapshot.peripheralBattery.devices;
+        devices[0].name = L"无线鼠标";
+        devices[0].connection = L"usb-2.4g";
+        devices[1].name = L"蓝牙键盘";
+        devices[1].batteries.front().percentage = 78;
+        devices[2].name = L"无线耳机";
+        devices[2].batteries = {{L"left", 72, L"", false, false},
+            {L"right", 85, L"", false, false}, {L"case", 50, L"", false, true}};
+        for (auto& device : devices) device.updatedAt = weather.observedAt;
+        snapshot.update.message = L"更新包已通过校验";
+        return snapshot;
+    }
+
+    void CheckGalleryFrame(const Frame& frame, float scale, const std::string& label)
+    {
+        const UINT left = static_cast<UINT>((frame.kind == Kind::Media ? 92.f : Layout::Padding) * scale);
+        const UINT right = left + static_cast<UINT>(64 * scale);
+        const UINT bottom = static_cast<UINT>(42 * scale);
+        Require(frame.width >= right && frame.height >= bottom, label + ": card smaller than header");
+        const auto background = frame.Pixel(frame.width / 2, 2)[1];
+        Require(frame.Pixel(0, 0)[1] != background, label + ": missing rounded fallback background");
+        Require(!frame.regions.All().empty(), label + ": painter produced no regions");
+
+        // Sample the leading header text only. Skip the media cover so a decoded
+        // bitmap cannot masquerade as a working DirectWrite path.
+        size_t ink = 0;
+        for (UINT y = static_cast<UINT>(16 * scale); y < bottom; ++y)
+        for (UINT x = left; x < right; ++x)
+            if (std::abs(frame.Pixel(x, y)[1] - background) > 48) ++ink;
+        Require(ink > 10, label + ": header text missing");
+    }
+
     void CheckImageCache(Graphics& graphics)
     {
         auto source = SolidCover(255, 0, 0, 256, 128);
@@ -554,7 +658,7 @@ namespace
                 snapshot.media.coverDataUrl = covers[current];
                 const auto render = [&](const Paint::CoverTransition& transition) {
                     return Render(graphics, Kind::Media, snapshot, dark, scale, D2D1::Point2F(17, 29),
-                        {}, transition, true); // Transparent clear exposes accidental alpha holes.
+                        {}, transition, FrameBackground::Transparent); // Transparent clear exposes accidental alpha holes.
                 };
                 const auto label = std::string(current == 1 ? "cover A->B" : "cover B->C (no stale A)") +
                     " scale=" + std::to_string(scale) + (dark ? " dark" : " light");
@@ -612,7 +716,10 @@ namespace
         {
             snapshot.peripheralBattery.mode = mode;
             const auto render = [&](const Snapshot& value, int page = 0, D2D1_POINT_2F offset = {})
-            { return Render(graphics, Kind::PeripheralBattery, value, dark, scale, offset, {}, {}, false, page, contrast); };
+            {
+                return Render(graphics, Kind::PeripheralBattery, value, dark, scale, offset, {}, {},
+                    FrameBackground::Theme, page, contrast);
+            };
             const auto label = std::string("peripheral ") + WideToUtf8(mode) + (contrast ? " high contrast" : " normal");
             const auto baseline = render(snapshot);
             if (snapshot.peripheralBattery.mode == L"compact")
@@ -636,8 +743,8 @@ namespace
                 }
             }
             if (contrast)
-                Compare(baseline, Render(graphics, Kind::PeripheralBattery, snapshot, !dark, scale, {}, {}, {}, false, 0, true),
-                    scale, label + " current Windows high-contrast palette overrides app dark flag");
+                Compare(baseline, Render(graphics, Kind::PeripheralBattery, snapshot, !dark, scale, {}, {}, {},
+                    FrameBackground::Theme, 0, true), scale, label + " current Windows high-contrast palette overrides app dark flag");
             Require(baseline.width == UINT(std::ceil(384 * scale)) &&
                 baseline.height == UINT(std::ceil((snapshot.peripheralBattery.mode == L"detailed" ? 288 : 184) * scale)),
                 label + ": fixed mode dimensions");
@@ -826,7 +933,10 @@ namespace
             glass.glass = true; glass.compositedGlass = true; glass.dark = dark;
             glass.reducedMotion = reduced; glass.glassControls = &controls;
             const auto render = [&](const Paint::Interaction& interaction, bool contrast = false)
-            { return Render(graphics, Kind::AiUsage, snapshot, dark, scale, {}, interaction, {}, true, 0, contrast, reduced); };
+            {
+                return Render(graphics, Kind::AiUsage, snapshot, dark, scale, {}, interaction, {},
+                    FrameBackground::Transparent, 0, contrast, reduced);
+            };
             auto unavailable = glass; unavailable.compositedGlass = false;
             const auto fallback = render(unavailable);
             Require(controls.empty(), label + ": unavailable composition collected controls");
@@ -935,6 +1045,26 @@ namespace
 
 // Static product-painter images only: no card HWND, compositor animation, IPC,
 // peripheral service, device enumeration or product startup.
+void ExportCardGallery(Cards::Graphics& graphics, const wchar_t* outputDirectory)
+{
+    Require(graphics.Ready(), "Graphics must already be initialized in the caller's apartment");
+    Require(outputDirectory && *outputDirectory, "missing gallery output directory");
+    const auto folder = std::filesystem::absolute(outputDirectory);
+    std::filesystem::create_directories(folder);
+    const auto snapshot = GalleryFixture();
+    for (bool dark : {false, true})
+    for (int percent : {100, 150})
+    for (Kind kind : AllKinds)
+    {
+        const float scale = percent / 100.f;
+        const auto frame = Render(graphics, kind, snapshot, dark, scale, {}, {}, {}, FrameBackground::Gallery);
+        CheckGalleryFrame(frame, scale, Label(kind, scale, dark, {}));
+        const auto name = L"gallery-" + std::wstring(IdOf(kind)) + (dark ? L"-dark-" : L"-light-") +
+            std::to_wstring(percent) + L".png";
+        WritePng(graphics, frame, folder / name, scale);
+    }
+}
+
 void WritePeripheralPreviews(Cards::Graphics& graphics, const wchar_t* directory)
 {
     auto snapshot = Fixture();
@@ -982,7 +1112,10 @@ void WritePeripheralPreviews(Cards::Graphics& graphics, const wchar_t* directory
         snapshot.peripheralBattery.mode = mode;
         const float scale = percent / 100.f;
         const auto render = [&](bool reduced)
-        { return Render(graphics, Cards::Kind::PeripheralBattery, snapshot, dark, scale, {}, {}, {}, false, 0, contrast, reduced); };
+        {
+            return Render(graphics, Cards::Kind::PeripheralBattery, snapshot, dark, scale, {}, {}, {},
+                FrameBackground::Theme, 0, contrast, reduced);
+        };
         const auto normal = render(false), reduced = render(true);
         if (normal.pixels != reduced.pixels)
         {
@@ -1072,14 +1205,14 @@ void TestCardRenderingStability(Cards::Graphics& graphics)
     for (bool dark : {false, true})
     for (bool contrast : {false, true})
     {
-        const auto baseline = Render(graphics, Kind::Weather, noCredits, dark, 1, {}, {}, {}, false, 0, contrast);
+        const auto baseline = Render(graphics, Kind::Weather, noCredits, dark, 1, {}, {}, {}, FrameBackground::Theme, 0, contrast);
         auto withCredits = noCredits;
         withCredits.weather.provider = L"和风天气";
         for (bool fallbackOnly : {false, true})
         {
             withCredits.weather.alertsAttribution = fallbackOnly ? L"" : L"https://developer.qweather.com/attribution.html";
             withCredits.weather.airAttribution = fallbackOnly ? L"" : L"Synthetic API provenance";
-            const auto frame = Render(graphics, Kind::Weather, withCredits, dark, 1, {}, {}, {}, false, 0, contrast);
+            const auto frame = Render(graphics, Kind::Weather, withCredits, dark, 1, {}, {}, {}, FrameBackground::Theme, 0, contrast);
             Require(!frame.regions.Find(402) && !frame.regions.Find(403) && !frame.regions.Find(451),
                 "weather branding has no pointer, keyboard or accessibility regions");
             Compare(baseline, frame, 1, "weather API provenance and provider fallback do not paint card branding");

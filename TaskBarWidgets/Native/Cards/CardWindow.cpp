@@ -167,12 +167,6 @@ namespace Cards
         }
 
         muxc::MicaKind MicaKindFor(bool dark) { return dark ? muxc::MicaKind::BaseAlt : muxc::MicaKind::Base; }
-
-        winrt::Windows::UI::Color FallbackColor(bool dark)
-        {
-            return dark ? winrt::Windows::UI::Color{ 255, 32, 32, 32 }
-                : winrt::Windows::UI::Color{ 255, 243, 243, 243 };
-        }
     }
 
     struct CardWindow::Impl
@@ -521,7 +515,7 @@ namespace Cards
                 impl->micaConfiguration.IsInputActive(true);
                 impl->mica.SetSystemBackdropConfiguration(impl->micaConfiguration);
                 impl->micaConfiguration.Theme(environment.dark ? muxc::SystemBackdropTheme::Dark : muxc::SystemBackdropTheme::Light);
-                const auto fallback = FallbackColor(environment.dark);
+                const auto fallback = Draw::FallbackColor(environment.dark);
                 if (tuning.vivid)
                 {
                     impl->mica.Kind(MicaKindFor(environment.dark));
@@ -577,7 +571,7 @@ namespace Cards
         const COLORREF system = GetSysColor(COLOR_WINDOW);
         const auto color = environment.highContrast
             ? winrt::Windows::UI::Color{255, GetRValue(system), GetGValue(system), GetBValue(system)}
-            : impl->micaReady ? winrt::Windows::UI::Color{10, 255, 255, 255} : FallbackColor(environment.dark);
+            : impl->micaReady ? winrt::Windows::UI::Color{10, 255, 255, 255} : Draw::FallbackColor(environment.dark);
         impl->wash.Brush(impl->compositor.CreateColorBrush(color));
     }
 

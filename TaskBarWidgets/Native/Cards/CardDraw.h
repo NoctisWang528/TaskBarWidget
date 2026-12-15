@@ -27,6 +27,7 @@ namespace Cards::Draw
     };
 
     Palette Colors(const CardEnvironment& environment);
+    winrt::Windows::UI::Color FallbackColor(bool dark);
 
     ID2D1SolidColorBrush* Brush(ID2D1DeviceContext* context, Color color);
     void FillRect(ID2D1DeviceContext* context, D2D1_RECT_F rect, Color color);
