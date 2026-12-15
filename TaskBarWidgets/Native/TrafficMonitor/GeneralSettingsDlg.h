@@ -13,8 +13,6 @@ public:
     CGeneralSettingsDlg(CWnd* pParent = NULL);   // standard constructor
     virtual ~CGeneralSettingsDlg();
 
-    static void CheckTaskbarDisplayItem();
-
     //选项设置数据
     GeneralSettingData m_data;
 

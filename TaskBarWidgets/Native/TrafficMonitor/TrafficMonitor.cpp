@@ -159,27 +159,7 @@ void CTrafficMonitorApp::LoadConfig()
     m_taskbar_data.show_taskbar_wnd_in_secondary_display = ini.GetBool(L"task_bar", L"show_taskbar_wnd_in_secondary_display", false);
     m_taskbar_data.secondary_display_index = ini.GetInt(L"task_bar", L"secondary_display_index", 0);
 
-    //不含温度监控的版本，不显示温度监控相关项目
-#ifdef WITHOUT_TEMPERATURE
-    m_taskbar_data.display_item.Remove(TDI_CPU_TEMP);
-    m_taskbar_data.display_item.Remove(TDI_GPU_TEMP);
-    m_taskbar_data.display_item.Remove(TDI_HDD_TEMP);
-    m_taskbar_data.display_item.Remove(TDI_MAIN_BOARD_TEMP);
-#endif
-
-    //如果选项设置中关闭了某个硬件监控，则不显示对应的温度监控相关项目
-    if (!m_general_data.IsHardwareEnable(HI_CPU))
-        m_taskbar_data.display_item.Remove(TDI_CPU_TEMP);
-    if (!m_general_data.IsHardwareEnable(HI_GPU))
-    {
-        m_taskbar_data.display_item.Remove(TDI_GPU_TEMP);
-    }
-    if (!m_general_data.IsHardwareEnable(HI_HDD))
-    {
-        m_taskbar_data.display_item.Remove(TDI_HDD_TEMP);
-    }
-    if (!m_general_data.IsHardwareEnable(HI_MBD))
-        m_taskbar_data.display_item.Remove(TDI_MAIN_BOARD_TEMP);
+    m_taskbar_data.display_item.RemoveUnavailable(m_general_data.hardware_monitor_item);
 
     //m_taskbar_data.swap_up_down = ini.GetBool(_T("task_bar"), _T("task_bar_swap_up_down"), false);
 

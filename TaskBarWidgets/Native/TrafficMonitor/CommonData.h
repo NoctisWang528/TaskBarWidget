@@ -48,15 +48,6 @@ enum class SpeedUnit
 };
 
 
-//硬件监控的项目
-enum HardwareItem
-{
-    HI_CPU = 1 << 0,        //CPU
-    HI_GPU = 1 << 1,        //显卡
-    HI_HDD = 1 << 2,        //硬盘
-    HI_MBD = 1 << 3         //主板
-};
-
 #define DEF_CH L'\"'        //写入和读取ini文件字符串时，在字符串前后添加的字符
 struct DispStrings      //显示的文本
 {

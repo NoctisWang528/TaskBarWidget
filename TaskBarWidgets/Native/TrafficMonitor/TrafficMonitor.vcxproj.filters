@@ -523,6 +523,9 @@
     <ClInclude Include="DisplayItem.h">
       <Filter>源文件和头文件\公共的类\DisplayItem</Filter>
     </ClInclude>
+    <ClInclude Include="DisplayItemSet.h">
+      <Filter>源文件和头文件\公共的类\DisplayItem</Filter>
+    </ClInclude>
     <ClInclude Include="WineTaskbarDlg.h">
       <Filter>源文件和头文件\TaskBarDlg</Filter>
     </ClInclude>

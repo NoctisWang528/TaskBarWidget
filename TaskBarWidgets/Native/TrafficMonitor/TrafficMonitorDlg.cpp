@@ -769,7 +769,7 @@ bool CTrafficMonitorDlg::ApplyUnifiedSettings(const TaskBarSettingData& taskbar,
     if (applied) *applied = true;
     theApp.SendSettingsToPlugin();
 
-    CGeneralSettingsDlg::CheckTaskbarDisplayItem();
+    theApp.m_taskbar_data.display_item.RemoveUnavailable(theApp.m_general_data.hardware_monitor_item);
 
     SetTextFont();
 

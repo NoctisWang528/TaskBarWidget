@@ -1,4 +1,5 @@
 #include "../TrafficMonitor/NativeSettingsValidation.h"
+#include "../TrafficMonitor/DisplayItemSet.h"
 #include "../TrafficMonitor/MediaDisplayState.h"
 #include "../TrafficMonitor/TrafficHistorySnapshot.h"
 #include <cassert>
@@ -31,8 +32,48 @@ void TestTrafficHistory()
     assert(leap.size() == 2 && leap[0].totalKiB == 3 && leap[1].totalKiB == 0);
 }
 
+void TestDisplayItemPolicy()
+{
+    // Pinned IDs in saved INIs and in native_<id> settings messages.
+    const DisplayItem ids[]{ TDI_UP, TDI_DOWN, TDI_CPU, TDI_MEMORY, TDI_GPU_USAGE, TDI_CPU_TEMP,
+        TDI_GPU_TEMP, TDI_HDD_TEMP, TDI_MAIN_BOARD_TEMP, TDI_HDD_USAGE, TDI_TOTAL_SPEED, TDI_CPU_FREQ, TDI_TODAY_TRAFFIC };
+    for (int id = 0; id < 13; ++id)
+    {
+        assert(ids[id] == id);
+        DisplayItemSet one{ ids[id] };
+        assert(one.ToInt() == (1 << id));
+        one.Remove(ids[id]);
+        assert(one.IsEmpty());
+    }
+
+    for (unsigned int hardware = 0; hardware < 16; ++hardware)
+    {
+        DisplayItemSet items;
+        items.FromInt(-1);
+        items.RemoveUnavailable(hardware);
+        // Only bits 5..8 depend on sensors. GPU/disk usage and CPU frequency survive.
+#ifdef WITHOUT_TEMPERATURE
+        const int expected = 0x1e1f;
+#else
+        const int expected = 0x1e1f | (hardware << 5);
+#endif
+        assert(items.ToInt() == expected);
+        int previous = -1;
+        for (auto item : AllDisplayItems)
+        {
+            assert(item > previous);
+            assert(items.Contains(item) == IsDisplayItemAvailable(item, hardware));
+            previous = item;
+        }
+        items.FromInt(3);
+        items.RemoveUnavailable(hardware);
+        assert(items.ToInt() == 3);
+    }
+}
+
 int main()
 {
+    TestDisplayItemPolicy();
     using namespace NativeSettingsValidation;
     assert(Integer(200, 200, 30000) && Integer(30000, 200, 30000));
     assert(!Integer(199, 200, 30000) && !Integer(30001, 200, 30000));

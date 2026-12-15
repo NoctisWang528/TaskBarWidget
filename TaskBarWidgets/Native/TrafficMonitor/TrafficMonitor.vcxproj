@@ -789,6 +789,7 @@
     <ClInclude Include="D3D10Support1.h" />
     <ClInclude Include="DCompositionSupport.h" />
     <ClInclude Include="DisplayItem.h" />
+    <ClInclude Include="DisplayItemSet.h" />
     <ClInclude Include="DisplayTextSettingDlg.h" />
     <ClInclude Include="DllFunctions.h" />
     <ClInclude Include="DrawCommonEx.h" />

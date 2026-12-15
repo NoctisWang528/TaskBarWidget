@@ -121,20 +121,7 @@ CString CTaskbarItemOrderHelper::GetItemDisplayName(CommonDisplayItem item)
 
 bool CTaskbarItemOrderHelper::IsItemDisplayed(CommonDisplayItem item)
 {
-    bool displayed = true;
-    if (!item.IsPlugin())
-    {
-        if ((item == TDI_CPU_TEMP) && !theApp.m_general_data.IsHardwareEnable(HI_CPU))
-            displayed = false;
-        if ((item == TDI_GPU_TEMP) && !theApp.m_general_data.IsHardwareEnable(HI_GPU))
-            displayed = false;
-        if ((item == TDI_HDD_TEMP) && !theApp.m_general_data.IsHardwareEnable(HI_HDD))
-            displayed = false;
-        if (item == TDI_MAIN_BOARD_TEMP && !theApp.m_general_data.IsHardwareEnable(HI_MBD))
-            displayed = false;
-    }
-
-    return displayed;
+    return item.IsPlugin() || IsDisplayItemAvailable(item.ItemType(), theApp.m_general_data.hardware_monitor_item);
 }
 
 void CTaskbarItemOrderHelper::NormalizeItemOrder()
