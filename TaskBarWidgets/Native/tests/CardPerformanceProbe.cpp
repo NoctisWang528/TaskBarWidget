@@ -1,6 +1,7 @@
 #include "CardPch.h"
 #include "CardRuntime.h"
 #include "CardWindow.h"
+#include "CardHost.h"
 #include <psapi.h>
 #include <filesystem>
 #include <fstream>
@@ -55,13 +56,13 @@ namespace
 
     struct Sample
     {
-        SIZE_T privateBytes{}, workingSet{};
+        SIZE_T privateBytes{}, workingSet{}, privateWorkingSet{};
         double cpuMs{};
     };
 
     Sample ReadSample()
     {
-        PROCESS_MEMORY_COUNTERS_EX memory{};
+        PROCESS_MEMORY_COUNTERS_EX2 memory{};
         memory.cb = sizeof(memory);
         Require(K32GetProcessMemoryInfo(GetCurrentProcess(),
             reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)) != FALSE,
@@ -72,12 +73,13 @@ namespace
         const auto ticks = [](FILETIME time) {
             return (static_cast<uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
         };
-        return {memory.PrivateUsage, memory.WorkingSetSize, (ticks(kernel) + ticks(user)) / 10000.0};
+        return {memory.PrivateUsage, memory.WorkingSetSize, memory.PrivateWorkingSetSize, (ticks(kernel) + ticks(user)) / 10000.0};
     }
 
     void WriteSample(std::ostream& output, const Sample& sample)
     {
         output << "{\"privateBytes\":" << sample.privateBytes
+            << ",\"privateWorkingSet\":" << sample.privateWorkingSet
             << ",\"workingSet\":" << sample.workingSet << ",\"cpuMs\":" << sample.cpuMs << '}';
     }
 
@@ -265,5 +267,139 @@ void MeasureCardPerformance(const wchar_t* outputPath)
         << ",\"privateBytesDelta\":" << static_cast<int64_t>(final.privateBytes) - static_cast<int64_t>(baseline.privateBytes)
         << ",\"workingSetDelta\":" << static_cast<int64_t>(final.workingSet) - static_cast<int64_t>(baseline.workingSet)
         << ",\"contentPaintCount\":" << totalPaints << ",\"stages\":[" << stages.str() << "]}\n";
+    output.close();
+}
+
+std::vector<HWND> ProbeWindows(const wchar_t* className);
+
+// Exercise the same STA, layout, HWNDs and timers as the taskbar, with no
+// backend, hooks, live capture or foreground activation. Never infer displayed
+// frame rate from these offscreen window position timestamps.
+void MeasureCardHost(const wchar_t* outputPath, bool resident, bool naturalExpiry)
+{
+    const auto before = ReadSample();
+    Cards::CardHost host;
+    const auto started = Clock::now();
+    Require(host.Start(nullptr, GetModuleHandleW(nullptr), true), "Start isolated card host");
+    const double startMs = Milliseconds(started);
+    const auto ready = ReadSample();
+    const auto hosts = ProbeWindows(L"TaskBarWidgetsCardHost");
+    Require(hosts.size() == 1, "Expected one isolated card host");
+    const auto tid = GetWindowThreadProcessId(hosts.front(), nullptr);
+    const auto windows = [tid] {
+        std::vector<HWND> found;
+        EnumThreadWindows(tid, [](HWND window, LPARAM data) -> BOOL {
+            wchar_t name[80]{};
+            GetClassNameW(window, name, ARRAYSIZE(name));
+            if (wcscmp(name, L"TaskBarWidgetsCardWindow") == 0)
+                reinterpret_cast<std::vector<HWND>*>(data)->push_back(window);
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&found));
+        return found;
+    };
+    Cards::Config config;
+    config.resourceMode = resident ? L"Resident" : L"OnDemand";
+    for (auto& [id, enabled] : config.enabled) enabled = true;
+    config.SetAnimation(150, 120);
+    host.ApplyConfig(config);
+    Pump(1500);
+    const auto preloaded = ReadSample();
+    auto cards = windows();
+    Require(cards.size() == 4 && !host.Visible(), "Expected four preloaded cards");
+    const POINT anchor{ GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN) };
+    std::ofstream output(std::filesystem::path(outputPath), std::ios::binary | std::ios::trunc);
+    output.exceptions(std::ios::failbit | std::ios::badbit);
+    output.imbue(std::locale::classic());
+    output << std::fixed << std::setprecision(3)
+        << "{\"schemaVersion\":1,\"sequence\":\"host-v1\",\"offscreen\":true,\"mode\":\""
+        << (resident ? "Resident" : "OnDemand") << "\",\"naturalIdle\":" << (naturalExpiry ? "true" : "false")
+        << ",\"targetFps\":120,\"speedPercent\":150,\"startMs\":" << startMs << ",\"before\":";
+    WriteSample(output, before);
+    output << ",\"ready\":"; WriteSample(output, ready);
+    output << ",\"preloaded\":"; WriteSample(output, preloaded);
+    winrt::handle timer{CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS)};
+    Require(static_cast<bool>(timer), "Create profile sampling timer");
+    const auto sampleDelay = [&] {
+        LARGE_INTEGER due{};
+        due.QuadPart = -4000; // 0.4 ms without changing system timer resolution.
+        Require(SetWaitableTimer(timer.get(), &due, 0, nullptr, nullptr, FALSE) &&
+            WaitForSingleObject(timer.get(), 1000) == WAIT_OBJECT_0, "Wait for sample");
+    };
+    const auto open = [&] {
+        const auto click = Clock::now();
+        host.Toggle(anchor);
+        for (;;)
+        {
+            if (cards.size() != 4) cards = windows();
+            if (cards.size() == 4 && std::all_of(cards.begin(), cards.end(), IsWindowVisible)) break;
+            Require(Milliseconds(click) < 5000, "Opening the card group timed out");
+            sampleDelay();
+        }
+        const double visibleMs = Milliseconds(click);
+        double lastMove = 0, firstMove = 0;
+        RECT previous{};
+        Require(GetWindowRect(cards.front(), &previous), "Read initial bounds");
+        std::vector<double> intervals;
+        while (Milliseconds(click) < visibleMs + 350)
+        {
+            sampleDelay();
+            RECT current{};
+            Require(GetWindowRect(cards.front(), &current), "Read card position");
+            if (current.top == previous.top) continue;
+            const double now = Milliseconds(click);
+            if (lastMove > 0) intervals.push_back(now - lastMove);
+            else firstMove = now;
+            lastMove = now;
+            previous = current;
+        }
+        output << "{\"allVisibleMs\":" << visibleMs << ",\"firstMoveMs\":" << firstMove
+            << ",\"lastMoveMs\":" << lastMove << ",\"positionIntervalsMs\":[";
+        for (size_t i = 0; i < intervals.size(); ++i) output << (i ? "," : "") << intervals[i];
+        output << "]}";
+    };
+    const auto hide = [&] {
+        host.Toggle(anchor);
+        const auto since = Clock::now();
+        do
+        {
+            Require(Milliseconds(since) < 5000, "Hiding the card group timed out");
+            Pump(5);
+        } while (host.Visible() || std::any_of(cards.begin(), cards.end(), IsWindowVisible));
+    };
+    output << ",\"opens\":[";
+    for (int i = 0; i < 10; ++i)
+    {
+        if (i) output << ',';
+        open();
+        hide();
+    }
+    output << "],\"hiddenAfterToggle\":";
+    const auto hidden = Clock::now();
+    Pump(1500);
+    WriteSample(output, ReadSample());
+    output.flush();
+    if (naturalExpiry)
+    {
+        while (Milliseconds(hidden) < 610000 && (resident || !windows().empty())) Pump(500);
+        Require(Milliseconds(hidden) >= 599000, "Cards released before the configured idle timeout");
+    }
+    else
+    {
+        Require(PostMessageW(hosts.front(), WM_TIMER, 0xCD03, 0), "Dispatch idle timer");
+    }
+    Pump(1500);
+    const auto afterIdle = ReadSample();
+    output << ",\"hiddenWaitMs\":" << Milliseconds(hidden) << ",\"afterIdle\":";
+    WriteSample(output, afterIdle);
+    cards = windows();
+    Require(cards.size() == (resident ? 4u : 0u), "Resource mode did not retain/release hidden cards");
+    output << ",\"idleWindowCount\":" << cards.size() << ",\"reopen\":";
+    open();
+    hide();
+    host.Stop();
+    Pump(1000);
+    output << ",\"stopped\":";
+    WriteSample(output, ReadSample());
+    output << "}\n";
     output.close();
 }

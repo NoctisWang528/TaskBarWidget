@@ -80,7 +80,7 @@ static int VisibleProbeCards()
     return count;
 }
 
-static std::vector<HWND> ProbeWindows(const wchar_t* className)
+std::vector<HWND> ProbeWindows(const wchar_t* className)
 {
     struct Query { const wchar_t* name; std::vector<HWND> windows; } query{className};
     EnumWindows([](HWND window, LPARAM data) -> BOOL
@@ -408,6 +408,7 @@ void TestLiquidGlassRendering(Cards::Graphics& graphics,
     winrt::Windows::UI::Composition::Compositor const& compositor,
     winrt::Windows::UI::Composition::CompositionGraphicsDevice const& device);
 void MeasureCardPerformance(const wchar_t* outputPath);
+void MeasureCardHost(const wchar_t* outputPath, bool resident, bool naturalExpiry);
 void TestCardSurfaceIsolation(Cards::Graphics& graphics,
     winrt::Windows::UI::Composition::Compositor const& compositor,
     winrt::Windows::UI::Composition::CompositionGraphicsDevice const& device);
@@ -996,6 +997,16 @@ int wmain(int argc, wchar_t** argv)
             appRuntime.Reset();
             winrt::uninit_apartment();
             std::cout << "Isolated AI usage parser, configuration, geometry and native rendering checks passed.\n";
+            return 0;
+        }
+        if ((argc == 4 || argc == 5) && wcscmp(argv[1], L"--measure-host") == 0)
+        {
+            const bool resident = wcscmp(argv[2], L"Resident") == 0;
+            Require(resident || wcscmp(argv[2], L"OnDemand") == 0, "Unknown resource mode");
+            Require(argc == 4 || wcscmp(argv[4], L"--natural-idle") == 0, "Unknown idle timing");
+            MeasureCardHost(argv[3], resident, argc == 5);
+            appRuntime.Reset();
+            winrt::uninit_apartment();
             return 0;
         }
         if (argc == 3 && wcscmp(argv[1], L"--measure-cards") == 0)

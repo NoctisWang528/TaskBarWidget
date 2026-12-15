@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$BuildDirectory,
-    [ValidateSet('Regression', 'Measure', 'SurfaceIsolation', 'LiquidGlass')][string]$Mode = 'Regression'
+    [ValidateSet('Regression', 'Measure', 'SurfaceIsolation', 'LiquidGlass', 'Resident', 'OnDemand')][string]$Mode = 'Regression',
+    [switch]$NaturalIdle
 )
 $ErrorActionPreference = 'Stop'
 $source = [IO.Path]::GetFullPath($BuildDirectory)
@@ -30,7 +31,14 @@ $launch = @{
     RedirectStandardOutput = Join-Path $source "native-card-$Mode.log"
     RedirectStandardError = Join-Path $source "native-card-$Mode-error.log"
 }
-if ($Mode -eq 'Measure') {
+if ($Mode -in 'Resident','OnDemand') {
+    $measurements = Join-Path $productRoot 'artifacts/measurements'
+    New-Item -ItemType Directory -Path $measurements -Force | Out-Null
+    $measurement = Join-Path $measurements ("host-$Mode-" + [DateTimeOffset]::UtcNow.ToString('yyyyMMdd-HHmmss-fff') + '.json')
+    $launch.ArgumentList = @('--measure-host', $Mode, ('"{0}"' -f $measurement))
+    if ($NaturalIdle) { $launch.ArgumentList += '--natural-idle' }
+    Write-Host "Isolated host measurements: $measurement"
+} elseif ($Mode -eq 'Measure') {
     $measurements = Join-Path $productRoot 'artifacts/measurements'
     New-Item -ItemType Directory -Path $measurements -Force | Out-Null
     $measurement = Join-Path $measurements ("cards-" + [DateTimeOffset]::UtcNow.ToString('yyyyMMdd-HHmmss-fff') + '.json')
@@ -43,7 +51,8 @@ if ($Mode -eq 'Measure') {
 }
 $process = Start-Process @launch
 # The full regression includes all-card pixel comparisons before the host lifecycle checks.
-$timeoutSeconds = if ($Mode -eq 'Regression') { 90 } else { 45 }
+$timeoutSeconds = if ($NaturalIdle -and $Mode -in 'Resident','OnDemand') { 690 }
+    elseif ($Mode -eq 'Regression') { 90 } else { 45 }
 if (-not $process.WaitForExit($timeoutSeconds * 1000)) { Stop-Process -Id $process.Id; throw "Isolated card probe did not exit in $timeoutSeconds seconds." }
 $process.Refresh()
 Get-Content -LiteralPath $launch.RedirectStandardOutput
