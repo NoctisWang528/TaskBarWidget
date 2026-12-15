@@ -189,6 +189,15 @@ namespace NativeMedia
         m_brushes.clear();
         m_covers.clear();
         m_usedCoverKeys.clear();
+        m_usedLayouts.clear();
+        m_layouts.clear();
+        m_formats.clear();
+        m_colors.clear();
+        m_ellipsis.Reset();
+        m_wic.Reset();
+        m_writeFactory.Reset();
+        m_device.Reset();
+        m_factory.Reset();
     }
 
     D2D1_COLOR_F NativeMediaPainter::ParseColor(const std::wstring& value, D2D1_COLOR_F fallback)

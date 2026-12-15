@@ -16,6 +16,8 @@ namespace NativeMedia
 {
     namespace
     {
+        constexpr std::uint64_t HiddenReleaseDelayMs = 30'000;
+
         bool SameDouble(double left, double right)
         {
             return std::abs(left - right) < 0.00001;
@@ -368,19 +370,6 @@ namespace NativeMedia
         m_diagnostic.clear();
         m_retryAttempt = 0;
         m_nextRetry = 0;
-        if (!host) return;
-        if (m_ready)
-        {
-            if (!CreateCompositionTarget())
-            {
-                // This path never reaches Fail(), so consume a pending step here
-                // instead of letting it label a later, unrelated failure.
-                m_stepOp = FailureOp::None;
-                ScheduleRetry(GetTickCount64(), E_FAIL);
-                return;
-            }
-            MarkAllDirty();
-        }
     }
 
     void NativeMediaRenderer::DetachHost()
@@ -390,10 +379,8 @@ namespace NativeMedia
             m_compositionTarget->SetRoot(nullptr);
             if (m_compositionDevice) m_compositionDevice->Commit();
         }
-        ReleaseLayers();
-        m_compositionTarget.Reset();
-        m_rootVisual.Reset();
-        m_ready = false;
+        ReleaseDevice();
+        m_host = nullptr;
         m_requestedVisible = false;
         m_fade = CompositionFade{};
     }
@@ -720,6 +707,9 @@ namespace NativeMedia
 
     void NativeMediaRenderer::ReleaseDevice()
     {
+        m_hiddenReleaseAt = 0;
+        m_sleeping = false;
+        if (m_context) m_context->SetTarget(nullptr);
         ReleaseLayers();
         m_compositionTarget.Reset();
         m_rootVisual.Reset();
@@ -1314,6 +1304,7 @@ namespace NativeMedia
         const bool wasVisible = m_requestedVisible;
         if (m_requestedVisible == visible && m_ready) return;
         m_requestedVisible = visible;
+        if (visible) m_hiddenReleaseAt = 0;
         const bool revealing = visible && !wasVisible;
         // Reset the presentation state before touching composition resources: a
         // reveal may happen while layers are being recreated, and the retained
@@ -1401,9 +1392,8 @@ namespace NativeMedia
 
     bool NativeMediaRenderer::Present(std::uint64_t now)
     {
-        if (!m_hasState) return false;
         if (!m_headlessTest && !m_ready) return false;
-        if (!m_headlessTest && !m_requestedVisible && !m_fade.Active())
+        if (!m_headlessTest && IsFullyHidden())
         {
             m_framePending = false;
             m_displayedFrame = m_pendingFrame;
@@ -1413,9 +1403,22 @@ namespace NativeMedia
             m_coverFadeActive = false;
             m_animationActive = false;
             m_lastPresent = now;
+
+            // Only a completed fade starts the grace period. Hidden frame updates
+            // must neither postpone it nor require a new frame to wake the renderer.
+            if (!m_hiddenReleaseAt)
+                m_hiddenReleaseAt = now + HiddenReleaseDelayMs;
+            else if (now >= m_hiddenReleaseAt)
+            {
+                ReleaseDevice();
+                m_sleeping = true;
+            }
             return false;
         }
-        bool animation = false;
+        // A fade can finish while painting. Keep the final tick that observes
+        // full hiding and arms the deadline even if the last opacity sample is done.
+        bool animation = !m_headlessTest && !m_requestedVisible;
+        if (!m_hasState) return animation;
         if (m_framePending)
         {
             m_framePending = false;

@@ -122,6 +122,8 @@ namespace NativeMedia
         bool HitTest(float x, float y, HitAction& action);
 
         bool IsReady() const { return m_ready; }
+        bool IsSleeping() const { return m_sleeping; }
+        std::uint64_t HiddenReleaseDeadline() const { return m_hiddenReleaseAt; }
         bool IsRequestedVisible() const { return m_requestedVisible; }
         bool IsFullyHidden() const { return !m_requestedVisible && m_fade.Finished(); }
         bool FadeActive() const { return m_fade.Active(); }
@@ -179,6 +181,8 @@ namespace NativeMedia
         NativeMediaPainter m_painter;
         CompositionFade m_fade;
         bool m_ready{};
+        bool m_sleeping{};
+        std::uint64_t m_hiddenReleaseAt{};
         bool m_headlessTest{};
         bool m_requestedVisible{};
         std::wstring m_diagnostic;

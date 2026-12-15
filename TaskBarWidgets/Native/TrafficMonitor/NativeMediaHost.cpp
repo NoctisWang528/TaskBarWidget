@@ -1327,13 +1327,22 @@ struct NativeMediaHost::Impl
         if (!owner || !IsWindow(owner)) return;
         UINT interval{};
         if (animate) interval = 16;
-        // A queued request must always have a tick to drain it, even if its wake message was
-        // lost with the window it was posted to.
-        else if (retrying || !renderer.IsReady() || HasIncoming()) interval = 250;
+        // Pending input needs a fallback tick if its posted wake went to a
+        // retired HWND. An intentionally released device needs no retries.
+        else if (HasIncoming() || (!renderer.IsSleeping() && (retrying || !renderer.IsReady()))) interval = 250;
+        else if (const auto deadline = renderer.HiddenReleaseDeadline())
+        {
+            const auto now = GetTickCount64();
+            interval = deadline > now ? static_cast<UINT>(deadline - now) : USER_TIMER_MINIMUM;
+            // A long timer already targets the same fixed deadline. A reveal
+            // or device loss clears the deadline before another hide can arm it.
+            if (timerInterval > 250 && interval > 250) return;
+        }
         if (interval == timerInterval) return;
         if (timerInterval) KillTimer(owner, MEDIA_ANIMATION_TIMER);
-        timerInterval = interval;
-        if (interval) SetTimer(owner, MEDIA_ANIMATION_TIMER, interval, nullptr);
+        timerInterval = interval && SetTimer(owner, MEDIA_ANIMATION_TIMER, interval, nullptr) ? interval : 0;
+        if (interval > 250 && !timerInterval && SetTimer(owner, MEDIA_ANIMATION_TIMER, 250, nullptr))
+            timerInterval = 250;
     }
 
     void ApplyPresentation(bool desired)
@@ -1424,7 +1433,7 @@ struct NativeMediaHost::Impl
             stateDirty = false;
             coverDirty = false;
         }
-        if (!initialized)
+        if (!initialized && !renderer.IsSleeping())
         {
             rendererNeedsState = true;
             if (mediaPresented)
@@ -1442,6 +1451,7 @@ struct NativeMediaHost::Impl
         // Present can finish a fade-out; enable the monitoring surface before
         // the animation timer is stopped.
         ApplyPresentation(desired);
+        if (renderer.IsSleeping()) rendererNeedsState = true;
         if (!animating && renderer.IsRequestedVisible() && !renderer.IsFullyHidden())
             EnsureTimer(false, false);
         else

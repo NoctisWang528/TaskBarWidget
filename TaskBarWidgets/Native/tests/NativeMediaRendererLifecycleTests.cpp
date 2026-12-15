@@ -26,6 +26,22 @@ namespace NativeMedia
             if (!renderer.HitTest(1, 1, action) || action != HitAction::Panel)
                 throw std::runtime_error("Visible panel hit testing.");
         }
+        static bool DevicesReleased(const NativeMediaRenderer& renderer)
+        {
+            return !renderer.m_d3dDevice && !renderer.m_dxgiDevice && !renderer.m_d2dDevice &&
+                !renderer.m_context && !renderer.m_d2dFactory && !renderer.m_writeFactory &&
+                !renderer.m_compositionDevice && !renderer.m_compositionTarget && !renderer.m_rootVisual;
+        }
+        static bool RestoredLyrics(const NativeMediaRenderer& renderer)
+        {
+            return renderer.m_lyrics.hasContent && renderer.m_lyrics.width == 500 &&
+                renderer.m_lyrics.height == 60 && renderer.m_displayedScan == 0.62;
+        }
+        static void LoseDevice(NativeMediaRenderer& renderer)
+        {
+            renderer.HandleDeviceLost(DXGI_ERROR_DEVICE_RESET, FailureOp::Present,
+                L"testing hidden device loss", nullptr);
+        }
         static bool ActiveCoverWasPainted(NativeMediaRenderer& renderer)
         {
             const auto& layer = renderer.m_coverFrontIsActive ? renderer.m_coverFront : renderer.m_coverBack;
@@ -431,6 +447,63 @@ try
                 Require(NativeMediaRendererTestAccess::ActiveCoverWasPainted(covers),
                     "Both swapped cover layers repaint correctly after hide/reveal.");
             }
+
+            // Drive the idle clock explicitly. Immediate fades keep the boundary
+            // deterministic regardless of the desktop's animation preference.
+            covers.SetVisible(false, false);
+            Require(!covers.Present(++now), "Hidden grace period needs no animation frames.");
+            const auto cancelled = covers.HiddenReleaseDeadline();
+            Require(cancelled == now + 30'000, "Grace starts after full hide.");
+            cover.dataUri = L"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC"
+                L"AAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+            covers.Apply(update);
+            covers.Present(cancelled - 1);
+            Require(covers.IsReady() && covers.HiddenReleaseDeadline() == cancelled,
+                "Hidden updates neither release early nor postpone reclamation.");
+            covers.SetVisible(true, false);
+            covers.Present(cancelled);
+            const auto warm = covers.Footprint();
+            Require(!covers.HiddenReleaseDeadline() && warm.layers == 6 && warm.swapChains == 6 &&
+                warm.textLayouts && warm.textFormats && warm.brushes && warm.covers && warm.coverBytes,
+                "A quick reveal cancels the old deadline and populates all caches.");
+
+            covers.SetVisible(false, false);
+            covers.Present(cancelled + 1);
+            const auto deadline = covers.HiddenReleaseDeadline();
+            Require(deadline > cancelled + 1, "A second hide starts a fresh grace period.");
+            frame = MakePausedFrame(401, Scene::Lyrics, 2, 0.3, 0.62);
+            covers.Apply(update);
+            covers.Present(deadline);
+            const auto cold = covers.Footprint();
+            HitAction action{};
+            Require(covers.IsSleeping() && !covers.IsReady() && !covers.HiddenReleaseDeadline() &&
+                !covers.NextRetry() && !covers.Failed() && !covers.HitTest(1, 1, action) &&
+                NativeMediaRendererTestAccess::DevicesReleased(covers),
+                "Idle release leaves no device, click interception or retry.");
+            Require(!cold.layers && !cold.swapChains && !cold.textLayouts && !cold.textFormats &&
+                !cold.brushes && !cold.covers && !cold.coverBytes,
+                "The deadline releases every layer and painter cache.");
+            covers.UpdateGeometry(500, 60, 1.25f);
+            Require(!covers.Present(deadline + 1) && covers.IsSleeping(),
+                "Geometry changes and stray ticks do not wake a sleeping renderer.");
+            Require(covers.EnsureInitialized(deadline + 2) && !covers.IsSleeping(),
+                "The same HWND accepts a fresh composition target.");
+            covers.SetVisible(true, false);
+            covers.Present(deadline + 2);
+            const auto restored = covers.Footprint();
+            Require(restored.swapChains == 6 && restored.coverBytes == warm.coverBytes &&
+                NativeMediaRendererTestAccess::ActiveCoverWasPainted(covers) &&
+                NativeMediaRendererTestAccess::RestoredLyrics(covers),
+                "The first frame restores the latest paused scan and cover at the new geometry.");
+            NativeMediaRendererTestAccess::RequireVisibleHit(covers, action);
+
+            covers.SetVisible(false, false);
+            covers.Present(deadline + 3);
+            NativeMediaRendererTestAccess::LoseDevice(covers);
+            const auto retry = covers.NextRetry();
+            Require(!covers.IsSleeping() && !covers.HiddenReleaseDeadline() && retry &&
+                !covers.EnsureInitialized(retry - 1) && covers.EnsureInitialized(retry),
+                "Device loss cancels idle release and keeps the normal retry deadline.");
         }
         DestroyWindow(window);
         CoUninitialize();
