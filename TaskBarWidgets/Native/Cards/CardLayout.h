@@ -20,6 +20,12 @@ namespace Cards
         constexpr float Gap{ 12.0f };
         constexpr float Padding{ 16.0f };
         constexpr float HeightTraffic{ 284.0f };
+        constexpr int TrafficWeeks{ 14 };
+        constexpr float TrafficCalendarTop{ 54.f };
+        constexpr float TrafficGridTop{ 76.f };
+        constexpr float TrafficWeekWidth{ 23.f };
+        constexpr float TrafficCalendarBottom{ TrafficGridTop + 7 * TrafficWeekWidth + 2.f };
+        constexpr int TrafficPrevious{ 3900 }, TrafficToday{ 3901 }, TrafficNext{ 3902 };
         constexpr float HeightDevice{ 244.0f };   // fallback when measurement is unavailable
         constexpr float HeightMedia{ 248.0f };
         constexpr float HeightWeather{ 388.0f };  // fallback when measurement is unavailable

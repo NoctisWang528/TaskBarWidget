@@ -207,10 +207,8 @@ void WriteTrafficPreviews(Cards::Graphics& graphics, const wchar_t* directory)
     Cards::Snapshot snapshot;
     auto& traffic = snapshot.traffic;
     traffic.available = true;
-    traffic.today = traffic.selectedDate = L"2026-10-24";
+    traffic.today = L"2026-10-24";
     traffic.scopeLabel = L"已记录的监测网卡（上传 + 下载）";
-    traffic.detail = L"2026-10-24 · 30.56 GB";
-    traffic.totalKiB = 1528.88 * 1024 * 1024;
     traffic.peakKiB = 202.1 * 1024 * 1024;
     for (int i = 0; i < 84; ++i)
     {
@@ -225,6 +223,8 @@ void WriteTrafficPreviews(Cards::Graphics& graphics, const wchar_t* directory)
             day.level = 0;
         if (i == 40) day.level = 5;
         day.isToday = i == 82; day.isFuture = i == 83;
+        day.known = !day.isFuture && day.level > 0;
+        day.totalKiB = day.isToday ? 30.56 * 1024 * 1024 : traffic.peakKiB * day.level / 5;
         traffic.days.push_back(day);
     }
     const auto folder = std::filesystem::path(directory);

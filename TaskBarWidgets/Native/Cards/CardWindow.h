@@ -166,7 +166,7 @@ namespace Cards
         D2D1_RECT_F PageContentBounds() const;
         void CapturePage();
         void AnimatePageContent(float direction);
-        void ResetPageAnimation();
+        void ResetPageAnimation(bool reuseSurface = false);
         bool UpdatePeripheralNames(const std::vector<Paint::PeripheralName>& names);
         void SetPeripheralNamesRunning(bool running);
         void ClearPeripheralNames();
@@ -268,9 +268,10 @@ namespace Cards
         void AiUsage(ID2D1DeviceContext* context, const Snapshot& snapshot,
             const CardEnvironment& environment, Layout::Table& regions, float widthDip, float heightDip,
             const Interaction& interaction = {});
+        enum class TrafficLayer { All, Summary, Calendar };
         void Traffic(ID2D1DeviceContext* context, const Snapshot& snapshot,
             const CardEnvironment& environment, Layout::Table& regions, float widthDip, float heightDip,
-            const Interaction& interaction = {});
+            const Interaction& interaction = {}, TrafficLayer layer = TrafficLayer::All);
         void Weather(ID2D1DeviceContext* context, const Snapshot& snapshot,
             const CardEnvironment& environment, Layout::Table& regions, float widthDip, float heightDip,
             const Interaction& interaction = {});

@@ -132,7 +132,8 @@ namespace Cards
         bool backdropConfigurePending{};
         struct HookBounds
         {
-            HWND weather{}, peripheral{};
+            HWND weather{}, peripheral{}, traffic{};
+            RECT calendar{};
             RECT menu{};
             bool menuVisible{};
         };
@@ -144,6 +145,8 @@ namespace Cards
         uint32_t hookWheelGeneration{};
         uint32_t dispatchedWheelGeneration{};
         Layout::PageWheel pageWheel;
+        std::wstring trafficRequest;
+        int requestedWeek{}, desiredWeek{};
         HHOOK keyboardHook{};
         bool shuttingDown{ false };
         bool dark{ true };
@@ -278,6 +281,15 @@ namespace Cards
             return true;
         }
 
+        static RECT TrafficBounds(const CardWindow& card)
+        {
+            auto area = card.Bounds();
+            auto scale = card.DpiScale();
+            area.bottom = area.top + static_cast<LONG>(std::lround(Layout::TrafficCalendarBottom * scale));
+            area.top += static_cast<LONG>(std::lround(Layout::TrafficCalendarTop * scale));
+            return area;
+        }
+
         HWND WheelTarget(POINT point) const
         {
             if (!visible) return nullptr;
@@ -288,6 +300,11 @@ namespace Cards
                 DWORD process{};
                 GetWindowThreadProcessId(hit, &process);
                 return process == GetCurrentProcessId() ? window.load() : nullptr;
+            }
+            if (auto* traffic = Card(Kind::Traffic); traffic && traffic->Visible() && hit == traffic->Handle())
+            {
+                const auto bounds = TrafficBounds(*traffic);
+                return PtInRect(&bounds, point) ? hit : nullptr;
             }
             for (const auto& [kind, card] : cards)
                 if (card->Visible() && hit == card->Handle() &&
@@ -309,7 +326,8 @@ namespace Cards
             for (const auto& [kind, card] : cards)
                 if (card->Visible() && card->Handle() == target)
                 {
-                    card->TurnPage(pages);
+                    if (kind == Kind::Traffic) BrowseTraffic(-pages);
+                    else card->TurnPage(pages);
                     break;
                 }
         }
@@ -384,6 +402,8 @@ namespace Cards
         void WarmHiddenCards();
         void UpdateIdleTimer();
         void RequestInitialState();
+        std::wstring RequestTraffic(bool browse = false);
+        void BrowseTraffic(int weeks, bool today = false);
         void ApplyConfig(const Config& value);
         void ConfigurationChanged();
         void Status(const wchar_t* message);
@@ -416,14 +436,48 @@ namespace Cards
         client.Request(L"cardSnapshot", "{\"artworkDelta\":true}", L"state");
     }
 
+    std::wstring CardHost::Impl::RequestTraffic(bool browse)
+    {
+        if (!trafficRequest.empty()) return trafficRequest;
+        if (!browse) desiredWeek = snapshot.traffic.weeksBack;
+        requestedWeek = desiredWeek;
+        const auto query = "{\"weeks\":" + std::to_string(Layout::TrafficWeeks) +
+            ",\"weeksBack\":" + std::to_string(requestedWeek) + ",\"browse\":" + (browse ? "true}" : "false}");
+        trafficRequest = client.Request(L"getTrafficHistory", query, L"traffic");
+        return trafficRequest;
+    }
+
+    void CardHost::Impl::BrowseTraffic(int weeks, bool today)
+    {
+        auto& state = snapshot.traffic;
+        if (!visible || !state.available) return;
+        const int base = trafficRequest.empty() ? state.weeksBack : desiredWeek;
+        const int target = today ? 0 : static_cast<int>(std::clamp<long long>(
+            static_cast<long long>(base) + weeks, 0, state.maxWeeksBack));
+        if (today)
+        {
+            state.FollowToday();
+            if (auto* card = Card(Kind::Traffic)) card->SetSnapshot(snapshot);
+        }
+        if (target == base) return;
+        // During rapid scrolling keep only the most recent destination, never
+        // fill the command queue with obsolete intermediate requests.
+        desiredWeek = target;
+        if (trafficRequest.empty()) RequestTraffic(true);
+    }
+
     void CardHost::Impl::RequestInitialState()
     {
         // Resident caches are refreshed by Media before the group opens. The
         // visibility subscription revalidates them without duplicate requests.
+        // A first click can beat prewarm, including on a freshly reconnected
+        // resident host. Negotiate the viewport before relying on refreshes.
+        if (config.IsEnabled(Kind::Traffic) &&
+            (config.OnDemand() || snapshot.traffic.revision < 0 || !snapshot.traffic.maxWeeksBack))
+            RequestTraffic();
         if (config.OnDemand())
         {
             client.Request(L"getAudio", {}, L"audio");
-            client.Request(L"getTrafficHistory", {}, L"traffic");
             client.Request(L"weatherCommand", "{\"operation\":\"status\"}", L"weather");
         }
         client.Request(L"getState", "{\"artworkDelta\":true}", L"state");
@@ -1295,8 +1349,11 @@ namespace Cards
             // Read-only cache preparation: never mark hidden cards visible or refresh weather.
             if (!diagnosticOffscreen)
             {
-                auto history = client.Request(L"getTrafficHistory", {}, L"traffic");
-                if (!history.empty()) startupRequests.push_back(std::move(history));
+                if (config.IsEnabled(Kind::Traffic))
+                {
+                    auto history = RequestTraffic();
+                    if (!history.empty()) startupRequests.push_back(std::move(history));
+                }
                 if (config.OnDemand())
                     for (auto id : { client.Request(L"getAudio", {}, L"audio"),
                         client.Request(L"weatherCommand", "{\"operation\":\"status\"}", L"weather") })
@@ -1371,6 +1428,8 @@ namespace Cards
     void CardHost::Impl::ConfigurationChanged()
     {
         warmupConfigReady = true;
+        if (!diagnosticOffscreen && !startupWarmup && (visible || !config.OnDemand()) &&
+            config.IsEnabled(Kind::Traffic) && !snapshot.traffic.maxWeeksBack) RequestTraffic();
         if (config.OnDemand() && !startupWarmup) CancelWarmup();
         UpdateIdleTimer();
         UpdateEnvironment(true);
@@ -1456,6 +1515,14 @@ namespace Cards
             {
                 const auto reply = Protocol::ParseReply(message);
                 if (std::erase(startupRequests, reply.requestId) != 0) ScheduleWarmup();
+                if (!trafficRequest.empty() && reply.requestId == trafficRequest)
+                {
+                    trafficRequest.clear();
+                    // A failed intermediate hop must not discard a newer
+                    // destination. Never retry a failed window on its own.
+                    if (visible && desiredWeek != requestedWeek && !RequestTraffic(true).empty() && !reply.success)
+                        continue;
+                }
                 for (auto iter = pendingSliders.begin(); iter != pendingSliders.end();)
                 {
                     if (iter->second != reply.requestId) { ++iter; continue; }
@@ -1546,12 +1613,13 @@ namespace Cards
             else if (message.kind == Protocol::Kind::Event && message.action == L"connectionStarted")
             {
                 Protocol::ResetRevisions(snapshot);
+                trafficRequest.clear();
                 pendingSliders.clear();
                 if (visible) RequestInitialState();
                 // History belongs to the native host and needs no player or
                 // device discovery. Warm its cache once per connection so the
                 // first click can use it instead of starting from an empty grid.
-                else if (!config.OnDemand() && !startupWarmup) client.Request(L"getTrafficHistory", {}, L"traffic");
+                else if (!config.OnDemand() && !startupWarmup && config.IsEnabled(Kind::Traffic)) RequestTraffic();
             }
             else if (message.kind == Protocol::Kind::Event && message.action == L"shutdown")
             {
@@ -1668,10 +1736,16 @@ namespace Cards
         if (visible)
         {
             if (auto* card = Card(Kind::Weather); card && card->Visible()) next.weather = card->Handle();
+            if (auto* card = Card(Kind::Traffic); card && card->Visible())
+            {
+                next.traffic = card->Handle();
+                next.calendar = TrafficBounds(*card);
+            }
             if (auto* card = Card(Kind::PeripheralBattery); card && card->Visible()) next.peripheral = card->Handle();
             if (popup && popup->Visible()) { next.menuVisible = true; next.menu = popup->Bounds(); }
         }
         if (hookBoundsOwner && hookBoundsOwner->weather == next.weather && hookBoundsOwner->peripheral == next.peripheral &&
+            hookBoundsOwner->traffic == next.traffic && EqualRect(&hookBoundsOwner->calendar, &next.calendar) &&
             hookBoundsOwner->menuVisible == next.menuVisible && EqualRect(&hookBoundsOwner->menu, &next.menu)) return;
         auto replacement = std::make_unique<HookBounds>(next);
         auto previous = std::move(hookBoundsOwner);
@@ -1702,6 +1776,7 @@ namespace Cards
             GetWindowThreadProcessId(hit, &process);
             return process == GetCurrentProcessId() ? window.load() : nullptr;
         }
+        if (hit && hit == snapshot.traffic && PtInRect(&snapshot.calendar, point)) return hit;
         return hit && (hit == snapshot.weather || hit == snapshot.peripheral) ? hit : nullptr;
     }
 
@@ -1953,6 +2028,11 @@ namespace Cards
         {
             if (jsonPayload == L"collapse" || IsMenuExpanded(action)) { CloseMenu(); return; }
             ShowDeviceMenu(action.substr(12));
+            return;
+        }
+        else if (action == L"traffic:older" || action == L"traffic:newer" || action == L"traffic:today")
+        {
+            BrowseTraffic(action == L"traffic:older" ? 4 : -4, action == L"traffic:today");
             return;
         }
         else if (action == L"selectDay" || action.starts_with(L"selectDay:"))

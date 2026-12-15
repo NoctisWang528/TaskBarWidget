@@ -21,6 +21,9 @@ int main(int argc, char** argv)
     GetLocalTime(&local);
     const std::chrono::sys_days today{std::chrono::year{local.wYear}/local.wMonth/local.wDay};
     const auto previous = std::chrono::year_month_day{today - std::chrono::days{1}};
+    const auto monday = TrafficHistorySnapshot::MondayOf(today);
+    const auto oldest = monday - std::chrono::weeks{109} + std::chrono::days{2};
+    const auto afterWindow = monday - std::chrono::weeks{43};
     auto write = [](std::ofstream& file, std::chrono::year_month_day date, const char* value)
     {
         char line[96]{};
@@ -29,20 +32,27 @@ int main(int argc, char** argv)
     };
     {
         std::ofstream file{path};
-        file << "lines: \"3\"\n";
+        file << "lines: \"6\"\n";
         write(file, std::chrono::year_month_day{today}, "0/0");
         write(file, previous, "123");
         write(file, previous, "10/20");
+        write(file, std::chrono::year_month_day{oldest}, "456");
+        write(file, std::chrono::year_month_day{afterWindow - std::chrono::days{1}}, "11/22");
+        write(file, std::chrono::year_month_day{afterWindow}, "2/3");
     }
     CHistoryTrafficFile history{path.wstring()};
     history.Load();
-    assert(history.Size() == 2 && history.GetTodayTraffic().kBytes() == 0);
+    assert(history.Size() == 5 && history.GetTodayTraffic().kBytes() == 0);
     assert(history.GetHistoryTraffics().front().kBytes() == 153);
     assert(!history.GetHistoryTraffics().front().mixed);
     history.Save();
     history.Load();
     const auto snapshot = TrafficHistorySnapshot::Build(today, history.GetHistoryTraffics(), history.GetTodayTraffic());
-    assert(snapshot.size() == 2 && snapshot.front().totalKiB == 153 && snapshot.back().totalKiB == 0);
+    const auto legacy = TrafficHistorySnapshot::Select(snapshot, today);
+    assert(!legacy.window && legacy.days.size() == 2 && legacy.days.front().totalKiB == 153 && legacy.days.back().totalKiB == 0);
+    const auto page = TrafficHistorySnapshot::Select(snapshot, today, TrafficHistorySnapshot::ParseWindow(66, 1000));
+    assert(page.oldestDate == oldest && page.window->weeks == 66 && page.window->weeksBack == 44);
+    assert(page.days.size() == 2 && page.days.front().totalKiB == 456 && page.days.back().totalKiB == 33);
     // A previous first-line zero day remains a known record when today is elsewhere.
     {
         std::ofstream file{path};

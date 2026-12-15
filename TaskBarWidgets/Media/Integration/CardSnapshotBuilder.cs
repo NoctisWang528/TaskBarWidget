@@ -32,12 +32,13 @@ internal sealed class CardSnapshotBuilder(AppSettings initial)
     internal long WeatherRevision => Interlocked.Read(ref _weatherRevision);
     internal long AudioRevision => Interlocked.Read(ref _audioRevision);
 
-    internal object SetTraffic(JsonElement payload)
+    // Parse before advancing the revision so a failed request preserves the last view.
+    internal object SetTraffic(JsonElement payload) => SetTraffic(TrafficHeatmap.Parse(payload));
+
+    internal object SetTraffic(TrafficHeatmap heatmap)
     {
-        // Invalid/partial responses are failures, not a newer empty heatmap.
-        var heatmap = TrafficHeatmap.Parse(payload);
-        Interlocked.Increment(ref _trafficRevision);
-        return _lastTraffic = DescribeTraffic(heatmap);
+        var revision = Interlocked.Increment(ref _trafficRevision);
+        return _lastTraffic = DescribeTraffic(heatmap, revision);
     }
 
     internal object SetWeather(JsonElement payload)
@@ -197,9 +198,7 @@ internal sealed class CardSnapshotBuilder(AppSettings initial)
         canInstall = snapshot?.CanInstall ?? false,
     };
 
-    // The traffic display model stays in Media: 84 days, relative to the twelve
-    // week peak, with future, unknown, recorded zero and positive kept distinct.
-    private object DescribeTraffic(TrafficHeatmap heatmap)
+    private static object DescribeTraffic(TrafficHeatmap heatmap, long revision)
     {
         var days = heatmap.Days.Select(day => new
         {
@@ -214,9 +213,12 @@ internal sealed class CardSnapshotBuilder(AppSettings initial)
         }).ToArray();
         return new
         {
-            revision = TrafficRevision,
+            revision,
             today = heatmap.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             scopeLabel = heatmap.ScopeLabel,
+            weeks = heatmap.Weeks,
+            weeksBack = heatmap.WeeksBack,
+            maxWeeksBack = heatmap.MaxWeeksBack,
             totalKiB = heatmap.TotalKiB,
             peakKiB = heatmap.PeakKiB,
             available = true,

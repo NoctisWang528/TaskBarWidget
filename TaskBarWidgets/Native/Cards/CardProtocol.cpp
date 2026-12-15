@@ -270,9 +270,11 @@ namespace Cards::Protocol
             state.revision = revision;
             state.today = Text(traffic, L"today");
             state.scopeLabel = Text(traffic, L"scopeLabel");
+            state.weeks = std::clamp(Integer(traffic, L"weeks", 12), 1, 52);
+            state.maxWeeksBack = std::max(0, Integer(traffic, L"maxWeeksBack", 0));
+            state.weeksBack = std::clamp(Integer(traffic, L"weeksBack", 0), 0, state.maxWeeksBack);
             state.days.clear();
-            state.totalKiB = 0;
-            state.peakKiB = 0;
+            state.days.reserve(state.weeks * 7);
             if (const auto days = Array(traffic, L"days"))
             {
                 for (const auto& entry : days)
@@ -282,6 +284,7 @@ namespace Cards::Protocol
                     TrafficDay day;
                     day.week = Integer(item, L"week");
                     day.weekday = Integer(item, L"weekday");
+                    if (day.week < 0 || day.week >= state.weeks || day.weekday < 0 || day.weekday >= 7) continue;
                     day.date = Text(item, L"date");
                     day.isFuture = Boolean(item, L"isFuture");
                     day.known = Boolean(item, L"known");
@@ -291,12 +294,9 @@ namespace Cards::Protocol
                     state.days.push_back(std::move(day));
                 }
             }
-            state.totalKiB = Number(traffic, L"totalKiB");
             state.peakKiB = Number(traffic, L"peakKiB");
             state.available = Boolean(traffic, L"available", !state.days.empty());
-            const auto selected = std::find_if(state.days.begin(), state.days.end(),
-                [&state](const TrafficDay& day) { return !day.isFuture && day.date == state.selectedDate; });
-            state.Select(selected != state.days.end() ? state.selectedDate : state.today);
+            state.RefreshSelection();
             return true;
         }
 

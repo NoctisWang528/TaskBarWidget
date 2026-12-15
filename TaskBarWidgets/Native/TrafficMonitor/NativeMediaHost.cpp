@@ -762,12 +762,20 @@ struct NativeMediaHost::Impl
                 std::chrono::system_clock::now().time_since_epoch()).count();
             if (!NativeSettingsValidation::Unexpired(request.GetNamedNumber(L"expiresAt", 0), now))
                 throw std::invalid_argument("Traffic history request expired; retry the operation.");
+            std::optional<TrafficHistorySnapshot::Window> window;
+            if (!IsNullOrMissing(request, L"payload"))
+            {
+                const auto options = request.GetNamedObject(L"payload");
+                if (options.HasKey(L"weeks") || options.HasKey(L"weeksBack"))
+                    window = TrafficHistorySnapshot::ParseWindow(options.GetNamedNumber(L"weeks"),
+                        options.HasKey(L"weeksBack") ? options.GetNamedNumber(L"weeksBack") : 0);
+            }
             const auto* monitor = CTrafficMonitorDlg::Instance();
             if (!monitor) throw std::runtime_error("Traffic monitor is unavailable.");
             SYSTEMTIME local{};
             GetLocalTime(&local);
             const auto today = std::chrono::year{ local.wYear } / local.wMonth / local.wDay;
-            const auto first = TrafficHistorySnapshot::FirstDay(std::chrono::sys_days{ today });
+            const auto page = monitor->GetTrafficHistorySnapshot(std::chrono::sys_days{ today }, window);
             const auto format = [](std::chrono::year_month_day date)
             {
                 wchar_t text[16]{};
@@ -776,9 +784,8 @@ struct NativeMediaHost::Impl
                 return JsonValue::CreateStringValue(text);
             };
             JsonArray days;
-            for (const auto& day : monitor->GetTrafficHistorySnapshot())
+            for (const auto& day : page.days)
             {
-                if (day.date < first || day.date > std::chrono::sys_days{ today }) continue;
                 JsonObject item;
                 item.SetNamedValue(L"date", format(std::chrono::year_month_day{ day.date }));
                 item.SetNamedValue(L"totalKiB",
@@ -793,6 +800,12 @@ struct NativeMediaHost::Impl
             payload.SetNamedValue(L"scopeLabel", JsonValue::CreateStringValue(chinese
                 ? L"\u5df2\u8bb0\u5f55\u7684\u76d1\u6d4b\u7f51\u5361\uff08\u4e0a\u4f20 + \u4e0b\u8f7d\uff09"
                 : L"Recorded monitored adapters (upload + download)"));
+            if (page.window)
+            {
+                payload.SetNamedValue(L"weeks", JsonValue::CreateNumberValue(page.window->weeks));
+                payload.SetNamedValue(L"weeksBack", JsonValue::CreateNumberValue(page.window->weeksBack));
+                payload.SetNamedValue(L"oldestDate", format(std::chrono::year_month_day{ page.oldestDate }));
+            }
             reply.SetNamedValue(L"payload", payload);
             reply.SetNamedValue(L"success", JsonValue::CreateBooleanValue(true));
             reply.SetNamedValue(L"error", JsonValue::CreateStringValue(L""));

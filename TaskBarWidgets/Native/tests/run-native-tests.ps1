@@ -8,7 +8,7 @@ $fixture = Join-Path $PSScriptRoot 'Invoke-NativeFixture.ps1'
 & $fixture NativeMediaProtocolTests -Options /MD -LinkOptions windowsapp.lib,ole32.lib
 & $fixture PluginIniOptionsTests
 & $fixture HistoryTrafficFileTests -Mfc -Options ('/I"{0}"' -f (Join-Path $nativeRoot 'include')) -Arguments $output
-Write-Host 'Native numeric, color, expiry, media-state and 12-week traffic-history regression tests passed.'
+Write-Host 'Native numeric, color, expiry, media-state and paged and legacy traffic-history regression tests passed.'
 
 & $fixture CompositionResizeTests
 

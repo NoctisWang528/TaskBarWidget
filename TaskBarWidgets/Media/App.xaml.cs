@@ -33,7 +33,8 @@ public partial class App : System.Windows.Application
     private int _peripheralPublishPending;
     private AudioSnapshot? _lastAudio;
     private readonly SemaphoreSlim _audioRequests = new(1, 1);
-    private bool _cardRefreshRunning, _cardWeatherRunning, _cardTrafficRunning, _cardWasVisible;
+    private bool _cardRefreshRunning, _cardWeatherRunning, _cardWasVisible;
+    private readonly CardTrafficHistory _trafficHistory;
     private DateTimeOffset _nextCardAudio, _nextCardWeather, _nextCardTraffic;
     private System.Windows.Threading.DispatcherTimer? _cardTimer;
     private UpdateCoordinator? _updates;
@@ -52,6 +53,7 @@ public partial class App : System.Windows.Application
     internal App(Process host, string pipeName, string? dataRoot = null)
     {
         _host = host; _pipeName = pipeName; _dataRoot = dataRoot;
+        _trafficHistory = new CardTrafficHistory(GetTrafficHistoryAsync);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
     }
 
@@ -308,7 +310,7 @@ public partial class App : System.Windows.Application
             }
             case "getTrafficHistory":
             {
-                var history = await GetTrafficHistoryAsync(token);
+                var history = await _trafficHistory.ReadAsync(generation, payload, token);
                 if (!_cards.IsConnectionCurrent(generation)) throw new OperationCanceledException("卡片连接已失效。");
                 var traffic = _cardSnapshot.SetTraffic(history);
                 _cards.PublishSnapshot();
@@ -419,16 +421,15 @@ public partial class App : System.Windows.Application
     private async Task RefreshCardTrafficAsync()
     {
         var cards = _cards;
-        if (_shutdownRequested || cards is null || !ShouldRefreshCard("traffic") || _cardTrafficRunning ||
+        if (_shutdownRequested || cards is null || !ShouldRefreshCard("traffic") || _trafficHistory.Loading ||
             _nativeSettings is null || DateTimeOffset.UtcNow < _nextCardTraffic) return;
-        _cardTrafficRunning = true;
         var succeeded = false;
         try
         {
             var generation = cards.ConnectionGeneration;
             using var request = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             request.CancelAfter(TimeSpan.FromSeconds(5));
-            var traffic = await GetTrafficHistoryAsync(request.Token);
+            var traffic = await _trafficHistory.ReadAsync(generation, null, request.Token);
             if (!cards.IsConnectionCurrent(generation) || !ShouldRefreshCard("traffic")) return;
             _cardSnapshot.SetTraffic(traffic);
             cards.PublishSnapshot();
@@ -442,7 +443,6 @@ public partial class App : System.Windows.Application
         finally
         {
             _nextCardTraffic = DateTimeOffset.UtcNow.AddSeconds(succeeded ? 60 : 2);
-            _cardTrafficRunning = false;
         }
     }
 
@@ -569,7 +569,7 @@ public partial class App : System.Windows.Application
             case "openPanel": OpenAudioPanel(); return new { success = true };
             case "getNativeSettings": return await GetNativeSettingsAsync();
             case "applyNativeSettings": return await ApplyNativeSettingsAsync(payload);
-            case "getTrafficHistory": return await GetTrafficHistoryAsync(token);
+            case "getTrafficHistory": return await GetTrafficHistoryAsync(null, token);
             case "weatherCommand":
                 if (_nativeSettings is null) throw new InvalidOperationException("天气服务尚未连接主程序。");
                 return await _nativeSettings.RequestAsync("weatherCommand", payload.Clone(), token);
@@ -646,8 +646,8 @@ public partial class App : System.Windows.Application
     internal Task<JsonElement> GetNativeSettingsAsync() => _nativeSettings is not null
         ? _nativeSettings.RequestAsync("getNativeSettings")
         : Task.FromException<JsonElement>(new InvalidOperationException("主程序设置连接尚未准备好。"));
-    internal Task<JsonElement> GetTrafficHistoryAsync(CancellationToken cancellationToken) => _nativeSettings is not null
-        ? _nativeSettings.RequestAsync("getTrafficHistory", cancellationToken: cancellationToken)
+    private Task<JsonElement> GetTrafficHistoryAsync(JsonElement? window, CancellationToken cancellationToken) => _nativeSettings is not null
+        ? _nativeSettings.RequestAsync("getTrafficHistory", window, cancellationToken)
         : Task.FromException<JsonElement>(new InvalidOperationException("流量历史连接尚未准备好。"));
     internal Task<JsonElement> ApplyNativeSettingsAsync(JsonElement values) => _nativeSettings is not null
         ? _nativeSettings.RequestAsync("applyNativeSettings", values.Clone())

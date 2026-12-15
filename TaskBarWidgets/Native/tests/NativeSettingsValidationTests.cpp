@@ -10,7 +10,9 @@ void TestTrafficHistory()
     using namespace std::chrono;
     struct Record { int year, month, day; uint64_t up_kBytes, down_kBytes; bool mixed; };
     const sys_days today{ year{ 2026 } / 10 / 13 };
-    assert(TrafficHistorySnapshot::FirstDay(today) == sys_days{ year{ 2026 } / 7 / 27 });
+    using TrafficHistorySnapshot::Build;
+    using TrafficHistorySnapshot::ParseWindow;
+    using TrafficHistorySnapshot::Select;
     const std::vector<Record> history{
         {2026, 7, 26, 1, 1, false}, // Before the 12 calendar weeks.
         {2026, 7, 27, 0, 0, false}, // A known zero must survive.
@@ -21,15 +23,60 @@ void TestTrafficHistory()
         {2026, 9, 31, 10, 20, false} // Invalid dates cannot become calendar cells.
     };
     const Record current{2026, 10, 13, 150, 250, false};
-    const auto days = TrafficHistorySnapshot::Build(today, history, current);
-    assert(days.size() == 4);
-    assert(days[0].totalKiB == 0 && days[1].totalKiB == 123 && days[2].totalKiB == 30 && days[3].totalKiB == 400);
-    assert(days[3].date == today);
+    const auto snapshot = Build(today, history, current);
+    assert(snapshot.size() == 5 && snapshot.back().date == today);
+    const auto legacy = Select(snapshot, today);
+    assert(!legacy.window && legacy.days.size() == 4);
+    assert(legacy.days[0].date == sys_days{ year{ 2026 } / 7 / 27 } && legacy.days[0].totalKiB == 0);
+    assert(legacy.days[1].totalKiB == 123 && legacy.days[2].totalKiB == 30);
+    assert(legacy.days[3].date == today && legacy.days[3].totalKiB == 400);
+    const auto explicitTwelve = Select(snapshot, today, ParseWindow(12, 0));
+    assert(explicitTwelve.window && explicitTwelve.window->weeks == 12 && explicitTwelve.window->weeksBack == 0);
+    assert(explicitTwelve.days.size() == legacy.days.size() && explicitTwelve.oldestDate == sys_days{ year{ 2026 } / 7 / 26 });
     assert(TrafficHistorySnapshot::Total(Record{2026, 10, 11, 999, 123, true}) == 123);
-    assert(TrafficHistorySnapshot::FirstDay(sys_days{year{2024}/3/3}) == sys_days{year{2023}/12/11});
-    const auto leap = TrafficHistorySnapshot::Build(sys_days{year{2024}/3/3},
-        std::vector<Record>{{2024, 2, 29, 1, 2, false}}, Record{2024, 3, 3, 0, 0, false});
-    assert(leap.size() == 2 && leap[0].totalKiB == 3 && leap[1].totalKiB == 0);
+    const sys_days sunday{ year{ 2024 } / 3 / 3 };
+    const auto leap = Select(Build(sunday, std::vector<Record>{
+        {2023, 12, 10, 1, 1, false}, {2023, 12, 11, 1, 1, false}, {2024, 2, 29, 1, 2, false}
+    }, Record{2024, 3, 3, 0, 0, false}), sunday);
+    assert(leap.days.size() == 3 && leap.days[0].date == sys_days{ year{ 2023 } / 12 / 11 });
+    assert(leap.days[1].totalKiB == 3 && leap.days[2].totalKiB == 0);
+
+    const sys_days january{ year{ 2025 } / 1 / 8 };
+    const auto sparse = Build(january, std::vector<Record>{
+        {2025, 1, 6, 1, 1, false}, {2025, 1, 5, 1, 2, false}, {2025, 1, 1, 999, 3, true},
+        {2024, 12, 30, 2, 1, false}, {2024, 12, 29, 1, 1, false}, {2025, 1, 1, 2, 3, false},
+        {2024, 12, 15, 0, 0, false}, {2023, 2, 29, 1, 1, false}, {2022, 257, 1, 1, 1, false},
+        {2021, 1, 257, 1, 1, false}, {0, 1, 1, 1, 1, false}
+    }, Record{2025, 1, 8, 4, 5, false});
+    const auto previous = Select(sparse, january, ParseWindow(1, 1));
+    assert(previous.window->weeksBack == 1 && previous.days.size() == 3);
+    assert(previous.days.front().date == sys_days{ year{ 2024 } / 12 / 30 });
+    assert(previous.days[1].date == sys_days{ year{ 2025 } / 1 / 1 } && previous.days[1].totalKiB == 8);
+    assert(previous.days.back().date == sys_days{ year{ 2025 } / 1 / 5 });
+    const auto gap = Select(sparse, january, ParseWindow(1, 3));
+    assert(gap.days.empty() && gap.window->weeksBack == 3);
+    const auto earliest = Select(sparse, january, ParseWindow(2, INT_MAX));
+    assert(earliest.window->weeksBack == 3 && earliest.oldestDate == sys_days{ year{ 2024 } / 12 / 15 });
+    assert(earliest.days.size() == 1 && earliest.days.front().totalKiB == 0);
+    const auto wide = Select(sparse, january, ParseWindow(104, 999));
+    assert(wide.window->weeksBack == 0 && wide.days.size() == 7);
+    const auto empty = Select({}, january, ParseWindow(66, 10));
+    assert(empty.days.empty() && empty.window->weeksBack == 0 && empty.oldestDate == january);
+    // Reading a snapshot published before a clock correction must never expose a future day.
+    const auto monday = january - days{ 2 };
+    const auto rollback = Select(sparse, monday, ParseWindow(1, 0));
+    assert(rollback.days.size() == 1 && rollback.days.front().date == monday);
+    const auto beforeHistory = Select(sparse, january - weeks{ 8 }, ParseWindow(1, 1));
+    assert(beforeHistory.days.empty() && beforeHistory.oldestDate == january - weeks{ 8 });
+
+    const auto rejected = [](double count, double back)
+    {
+        try { ParseWindow(count, back); }
+        catch (const std::invalid_argument&) { return true; }
+        return false;
+    };
+    assert(rejected(0, 0) && rejected(105, 0) && rejected(1.5, 0));
+    assert(rejected(1, -1) && rejected(1, 0.5) && rejected(1, INT_MAX + 1.0));
 }
 
 void TestDisplayItemPolicy()

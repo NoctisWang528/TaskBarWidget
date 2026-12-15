@@ -163,6 +163,13 @@ static void CheckStartupPreloadData()
             incoming.erase(0, end + 1);
             const auto body = message.GetNamedObject(L"payload");
             const std::wstring action = body.GetNamedString(L"action").c_str();
+            if (action == L"getTrafficHistory")
+            {
+                const auto range = body.GetNamedObject(L"payload");
+                Require(range.GetNamedNumber(L"weeks") == Cards::Layout::TrafficWeeks &&
+                    range.GetNamedNumber(L"weeksBack") == 0 && !range.GetNamedBoolean(L"browse"),
+                    "preload negotiates the live traffic window");
+            }
             Require(action != L"subscribeCardLyrics", "preload must not subscribe visible lyrics");
             if (action == L"weatherCommand")
                 Require(body.GetNamedObject(L"payload").GetNamedString(L"operation") == L"status",
@@ -256,6 +263,16 @@ static void CheckGroupMotion(Cards::CardHost& host, POINT anchor, const Cards::C
         }
         return frame;
     };
+    const auto stableFrame = [&](const GroupBounds& frame)
+    {
+        if (frame.size() != rest.size()) return false;
+        // Two back-to-back reads can both land between the same two HWND
+        // updates when the card thread is descheduled in EndDeferWindowPos.
+        DWORD_PTR ignored{};
+        Require(SendMessageTimeoutW(rest.begin()->first, WM_NULL, 0, 0, SMTO_BLOCK, 3000, &ignored) != 0,
+            "card STA responds between window samples");
+        return SameBounds(frame, readBounds());
+    };
     RECT groupBounds{};
     for (const auto& [window, bounds] : rest) UnionRect(&groupBounds, &groupBounds, &bounds);
     BOOL animations = FALSE;
@@ -276,7 +293,7 @@ static void CheckGroupMotion(Cards::CardHost& host, POINT anchor, const Cards::C
     {
         const auto frame = readBounds();
         if (frame.empty() && !host.Visible()) break;
-        if (frame.size() == rest.size() && SameBounds(frame, readBounds()))
+        if (stableFrame(frame))
         {
             const LONG dy = frame.begin()->second.top - rest.at(frame.begin()->first).top;
             for (const auto& [window, bounds] : frame)
@@ -302,13 +319,17 @@ static void CheckGroupMotion(Cards::CardHost& host, POINT anchor, const Cards::C
     {
         const auto frame = readBounds();
         // Avoid sampling halfway across a window-position transaction.
-        if (frame.size() == rest.size() && SameBounds(frame, readBounds()))
+        if (stableFrame(frame))
         {
             const LONG dy = frame.begin()->second.top - rest.at(frame.begin()->first).top;
             for (const auto& [window, bounds] : frame)
             {
                 auto expected = rest.at(window);
                 OffsetRect(&expected, 0, dy);
+                if (!EqualRect(&expected, &bounds))
+                    std::cerr << "Entry expected (" << expected.left << "," << expected.top << "," << expected.right <<
+                        "," << expected.bottom << "), observed (" << bounds.left << "," << bounds.top << "," <<
+                        bounds.right << "," << bounds.bottom << ")\n";
                 Require(EqualRect(&expected, &bounds), "all four full windows move by one common Y offset");
             }
             Require(dy >= 0, "entrance comes from below the final group position");
@@ -370,7 +391,7 @@ static void CheckGroupMotion(Cards::CardHost& host, POINT anchor, const Cards::C
                     if (firstMovement) elapsed = GetTickCount64() - firstMovement;
                     break;
                 }
-                if (frame.size() == rest.size() && SameBounds(frame, readBounds()))
+                if (stableFrame(frame))
                 {
                     const LONG offset = frame.begin()->second.top - rest.at(frame.begin()->first).top;
                     if (offset > 0 && offset != previous)
@@ -436,6 +457,102 @@ static void CheckCardPaging(Cards::CardEnvironment environment)
     Require(wheel.Consume(second, -60) == 0, "leaving a card resets partial detents");
     wheel.Reset();
     Require(wheel.Consume(first, 240) == -2, "wheel direction and multiple detents");
+
+    {
+        Services service;
+        Snapshot history;
+        auto& state = history.traffic;
+        state.available = true;
+        state.weeks = Layout::TrafficWeeks;
+        state.maxWeeksBack = 38;
+        const auto start = std::chrono::sys_days{std::chrono::year{2026}/7/20};
+        const auto populate = [&](int back)
+        {
+            state.days.clear();
+            state.weeksBack = back;
+            for (int i = 0; i < state.weeks * 7; ++i)
+            {
+                const auto date = std::chrono::year_month_day{start + std::chrono::days{i} - std::chrono::weeks{back}};
+                wchar_t key[16]{};
+                swprintf_s(key, L"%04d-%02u-%02u", int(date.year()), unsigned(date.month()), unsigned(date.day()));
+                TrafficDay day;
+                day.week = i / 7; day.weekday = i % 7; day.date = key;
+                day.isFuture = !back && i > 96; day.isToday = !back && i == 96;
+                day.known = !day.isFuture && i != 3; day.totalKiB = i * 1024;
+                day.level = day.isFuture ? -1 : !day.known ? 0 : i == 0 ? 1 : 3;
+                if (day.isToday) state.today = key;
+                state.days.push_back(day);
+            }
+        };
+        populate(0);
+        const LONG x = GetSystemMetrics(SM_XVIRTUALSCREEN) - 1200;
+        const LONG y = GetSystemMetrics(SM_YVIRTUALSCREEN) - 1200;
+        auto appearance = environment;
+        appearance.reducedMotion = appearance.highContrast = false;
+        appearance.material.kind = MaterialKind::Solid;
+        CardWindow traffic(Kind::Traffic, service);
+        Require(traffic.Create(appearance, GetModuleHandleW(nullptr)), "create traffic interaction fixture");
+        traffic.SetSnapshot(history);
+        traffic.Place({x, y, x + 480, y + 355}, 1.25f);
+        traffic.Show(false);
+        const auto& regions = traffic.Regions();
+        const auto id = [&](int index) { return state.CellId(state.days.at(index)); };
+        Require(regions.All().size() == 101 && regions.Find(id(97)) && !regions.Find(id(97))->enabled &&
+            regions.Find(id(96))->selected && regions.Find(id(96))->name.find(L"96 MB") != std::wstring::npos &&
+            regions.Find(id(3))->name.find(L"未记录") != std::wstring::npos &&
+            regions.Find(Layout::TrafficPrevious)->enabled && !regions.Find(Layout::TrafficNext)->enabled,
+            "98 heatmap cells plus paging buttons, accessible values and bounds");
+        const auto point = [&](int target)
+        {
+            const auto rect = regions.Find(target)->bounds;
+            return POINT{ x + static_cast<LONG>((rect.left + rect.right) * .625f),
+                y + static_cast<LONG>((rect.top + rect.bottom) * .625f) };
+        };
+        const auto click = [&](int target)
+        {
+            const auto at = point(target);
+            service.action.clear();
+            traffic.OnPointer(WM_LBUTTONDOWN, at, true);
+            traffic.OnPointer(WM_LBUTTONUP, at, false);
+        };
+        const int original = id(15);
+        click(original);
+        Require(service.action == L"selectDay:" + state.days[15].date, "scaled cell maps to its exact date");
+        state.Select(state.days[15].date);
+        traffic.SetSnapshot(history);
+        Require(regions.Find(original)->selected && !regions.Find(id(96))->selected &&
+            traffic.CurrentSnapshot().traffic.SelectedUsage() == L"15 MB", "selection moves the daily headline");
+        click(id(97));
+        Require(service.action.empty(), "future dates cannot be selected");
+        click(Layout::TrafficPrevious);
+        Require(service.action == L"traffic:older", "older traffic control");
+        populate(1);
+        traffic.SetSnapshot(history);
+        Require(traffic.PageTransitionRunning() && regions.Find(Layout::TrafficNext)->enabled &&
+            original == id(22) && regions.Find(original)->selected, "animated calendar retains date identity");
+        for (int back : {3, 2, 7, 4})
+        {
+            populate(back);
+            traffic.SetSnapshot(history);
+            Require(traffic.PageTransitionRunning(), "interrupted week slide remains responsive");
+        }
+        const auto down = point(id(5));
+        service.action.clear();
+        traffic.OnPointer(WM_LBUTTONDOWN, down, true);
+        Require(!traffic.PageTransitionRunning(), "a press settles a moving calendar");
+        populate(6);
+        traffic.SetSnapshot(history);
+        traffic.OnPointer(WM_LBUTTONUP, down, false);
+        Require(service.action.empty(), "calendar movement cannot retarget a pending click");
+        Require(traffic.OnKey(VK_HOME, false, false) && service.action == L"traffic:today", "return to today by keyboard");
+        appearance.reducedMotion = true;
+        traffic.ApplyEnvironment(appearance);
+        populate(state.maxWeeksBack);
+        traffic.SetSnapshot(history);
+        Require(!traffic.PageTransitionRunning() && !regions.Find(Layout::TrafficPrevious)->enabled &&
+            !regions.Find(original), "reduced motion updates immediately and retires old dates");
+        traffic.Hide(false);
+    }
 
     Snapshot fixture;
     fixture.peripheralBattery.mode = L"detailed";
@@ -992,6 +1109,40 @@ int wmain(int argc, wchar_t** argv)
             Require(Cards::ReadCardConfiguration(JsonObject::Parse(
                 LR"({"type":"frame","quickCards":{"resourceMode":"OnDemand"}})"), control) && control.OnDemand(),
                 "legacy unversioned configuration frame");
+        }
+        {
+            Cards::TrafficState traffic;
+            Require(Cards::Protocol::ApplyTrafficReply(traffic,
+                LR"({"revision":2,"today":"2026-12-15","weeks":14,"weeksBack":0,"maxWeeksBack":38,"totalKiB":999999,"peakKiB":3072,"days":[{"week":12,"weekday":5,"date":"2026-12-12","known":true,"totalKiB":3072},{"week":12,"weekday":6,"date":"2026-12-13","known":true,"totalKiB":0},{"week":13,"weekday":0,"date":"2026-12-14","known":false},{"week":13,"weekday":1,"date":"2026-12-15","known":true,"totalKiB":1024,"isToday":true},{"week":13,"weekday":2,"date":"2026-12-16","isFuture":true}]})"),
+                "scrollable traffic reply");
+            Require(traffic.SelectedUsage() == L"1 MB" && traffic.weeks == 14 && traffic.maxWeeksBack == 38,
+                "traffic defaults to today, not the all-days total");
+            traffic.Select(L"2026-12-13");
+            Require(traffic.SelectedUsage() == L"0 MB", "a recorded zero is visible");
+            traffic.Select(L"2026-12-14");
+            Require(traffic.SelectedUsage() == L"未记录", "no reading differs from a recorded zero");
+            traffic.Select(L"2026-12-12");
+            traffic.Select(L"2026-12-16");
+            Require(traffic.SelectedUsage() == L"3 MB", "future cannot replace explicit selection");
+            Require(!Cards::Protocol::ApplyTrafficReply(traffic, LR"({"revision":1,"days":[]})") &&
+                traffic.SelectedUsage() == L"3 MB", "older traffic reply ignored");
+            Require(Cards::Protocol::ApplyTrafficReply(traffic,
+                LR"({"revision":3,"today":"2026-12-15","weeks":14,"weeksBack":1,"maxWeeksBack":38,"days":[{"week":13,"weekday":5,"date":"2026-12-12","known":true,"totalKiB":4096}]})") &&
+                traffic.SelectedUsage() == L"4 MB" && traffic.weeksBack == 1, "page shift keeps the selected date");
+            Require(Cards::Protocol::ApplyTrafficReply(traffic,
+                LR"({"revision":4,"today":"2026-12-15","weeks":14,"weeksBack":24,"maxWeeksBack":38,"days":[{"week":13,"weekday":0,"date":"2026-06-29","known":true,"totalKiB":1024}]})") &&
+                traffic.Selected()->date == L"2026-12-12" && traffic.SelectedUsage() == L"4 MB",
+                "scrolling past a clicked date keeps its refreshed value, never the boundary day");
+            Require(Cards::Protocol::ApplyTrafficReply(traffic,
+                LR"({"revision":5,"today":"2026-12-15","days":[{"week":11,"weekday":1,"date":"2026-12-15","isToday":true,"known":true,"totalKiB":2048}]})") &&
+                traffic.weeks == 12 && traffic.maxWeeksBack == 0 && traffic.SelectedUsage() == L"2 MB",
+                "legacy traffic data remains selectable");
+            traffic.Select(L"2026-12-15");
+            Require(Cards::Protocol::ApplyTrafficReply(traffic,
+                LR"({"revision":6,"today":"2026-12-16","weeks":14,"weeksBack":0,"maxWeeksBack":38,"days":[{"week":13,"weekday":1,"date":"2026-12-15","known":true,"totalKiB":4096},{"week":13,"weekday":2,"date":"2026-12-16","isToday":true,"known":true,"totalKiB":3072}]})") &&
+                traffic.SelectedUsage() == L"4 MB", "a clicked date remains selected across midnight");
+            traffic.FollowToday();
+            Require(traffic.SelectedUsage() == L"3 MB", "today explicitly resumes following the local day");
         }
         if (argc == 2 && wcscmp(argv[1], L"--host-contract") == 0)
         {

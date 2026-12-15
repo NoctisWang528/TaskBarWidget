@@ -396,7 +396,7 @@ void TestCardSurfaceIsolation(Cards::Graphics& graphics,
         day.known = true; day.level = i % 5; day.totalKiB = 1024 * (i + 1);
         snapshot.traffic.days.push_back(day);
     }
-    snapshot.traffic.today = snapshot.traffic.selectedDate = snapshot.traffic.days.back().date;
+    snapshot.traffic.today = snapshot.traffic.days.back().date;
     snapshot.peripheralBattery.revision = 1;
     for (int i = 0; i < 5; ++i)
     {

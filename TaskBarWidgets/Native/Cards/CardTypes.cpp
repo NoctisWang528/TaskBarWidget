@@ -155,28 +155,56 @@ namespace Cards
         return visible[(index + (direction < 0 ? count - 1 : 1)) % count]->id;
     }
 
+    int TrafficState::CellId(const TrafficDay& day) const
+    {
+        // A retained automation element must keep pointing to its own date
+        // when the viewport moves. Static legacy views used fixed slot IDs.
+        const int slot = 300 + day.week * 7 + day.weekday;
+        if (!maxWeeksBack || day.date.size() != 10) return slot;
+        int key = 0;
+        for (size_t i = 0; i < day.date.size(); ++i)
+        {
+            if (i == 4 || i == 7) continue;
+            const auto digit = day.date[i];
+            if (digit < L'0' || digit > L'9') return slot;
+            key = key * 10 + (digit - L'0');
+        }
+        return key + 10000;
+    }
+
     const TrafficDay* TrafficState::Selected() const
     {
+        const TrafficDay* latest{};
         for (const auto& day : days)
-            if (day.selected && !day.isFuture) return &day;
-        for (const auto& day : days)
-            if (day.isToday) return &day;
-        return nullptr;
+        {
+            if (day.isFuture || day.date.empty()) continue;
+            if (day.date == (selection ? selection->date : today)) return &day;
+            latest = &day;
+        }
+        return selection ? &*selection : latest;
+    }
+
+    void TrafficState::RefreshSelection()
+    {
+        if (!selection) return;
+        // A legacy view cannot page back to a date that has fallen out of range.
+        if (!available || selection->date > today) { FollowToday(); return; }
+        const auto* current = Selected();
+        if (current != &*selection) selection = *current;
+        else if (!maxWeeksBack) FollowToday();
+    }
+
+    std::wstring TrafficState::SelectedUsage() const
+    {
+        const auto* value = Selected();
+        if (!available || !value) return L"—";
+        return value->known ? FormatBytes(value->totalKiB) : L"未记录";
     }
 
     void TrafficState::Select(const std::wstring& date)
     {
-        selectedDate = date;
-        for (auto& day : days)
-            day.selected = !day.isFuture && day.date == date;
-        const auto* selected = Selected();
-        detail = selected ? selected->date : std::wstring{};
-        if (selected)
-        {
-            if (selected->isFuture) detail += L" \u00b7 \u672a\u6765\u65e5\u671f";
-            else if (!selected->known) detail += L" \u00b7 \u6ca1\u6709\u8bb0\u5f55";
-            else detail += L" \u00b7 " + FormatBytes(selected->totalKiB);
-        }
+        for (const auto& day : days)
+            if (!day.isFuture && !day.date.empty() && day.date == date) { selection = day; return; }
     }
 
     bool PeripheralDevice::Eligible(bool hideDisconnected) const

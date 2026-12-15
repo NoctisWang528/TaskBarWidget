@@ -677,6 +677,19 @@ namespace Cards
         // this window, especially when other cards carry large image URIs.
         if (kind != Kind::Media)
         {
+            const int shift = kind == Kind::Traffic && snapshot.traffic.available && value.traffic.available
+                ? snapshot.traffic.weeksBack - value.traffic.weeksBack : 0;
+            const bool calendarChanged = kind == Kind::Traffic && (shift != 0 ||
+                snapshot.traffic.today != value.traffic.today || snapshot.traffic.weeks != value.traffic.weeks ||
+                snapshot.traffic.available != value.traffic.available);
+            if (calendarChanged)
+            {
+                CancelPointer();
+                impl->hover.clear();
+                impl->hotRegion = 0;
+                if (shift != 0) CapturePage();
+                else ResetPageAnimation();
+            }
             switch (kind)
             {
             case Kind::Weather:
@@ -698,6 +711,16 @@ namespace Cards
             UpdateTimer();
             impl->dirty = true;
             if (visible) Paint();
+            if (calendarChanged && visible)
+            {
+                if (impl->focusedRegion && !regions.Find(impl->focusedRegion))
+                {
+                    impl->focusedRegion = 0;
+                    accessibility.NotifyFocus(nullptr);
+                }
+                accessibility.NotifyStructureChanged();
+                if (shift != 0) AnimatePageContent(shift > 0 ? 1.f : -1.f);
+            }
             return;
         }
         const auto now = GetTickCount64();
@@ -969,17 +992,22 @@ namespace Cards
                 snapshot.weather.ClampOffset(snapshot.weather.forecastOffset) + direction * snapshot.weather.PageSize());
     }
 
-    bool CardWindow::HasPageContent() const { return kind == Kind::Weather || kind == Kind::PeripheralBattery; }
+    bool CardWindow::HasPageContent() const
+    {
+        return kind == Kind::Weather || kind == Kind::PeripheralBattery || kind == Kind::Traffic;
+    }
 
     D2D1_RECT_F CardWindow::PageContentBounds() const
     {
+        if (kind == Kind::Traffic)
+            return Draw::Rect(36, Layout::TrafficCalendarTop, ContentWidthDip() - 12, Layout::TrafficCalendarBottom);
         return kind == Kind::Weather ? Draw::Rect(0, 212, ContentWidthDip(), 324) :
             Draw::Rect(0, 44, ContentWidthDip(), Layout::PeripheralPagingTop(ContentHeightDip()));
     }
 
     bool CardWindow::PageTransitionRunning() const { return impl->pageBatch != nullptr; }
 
-    void CardWindow::ResetPageAnimation()
+    void CardWindow::ResetPageAnimation(bool reuseSurface)
     {
         impl->pageToken = ++pageGeneration;
         if (impl->pageBatch) { impl->pageBatch.Completed(impl->pageCompleted); impl->pageBatch = nullptr; }
@@ -1000,13 +1028,31 @@ namespace Cards
         }
         impl->outgoingNames.clear();
         if (impl->outgoingPage) impl->outgoingPage.Brush(nullptr);
-        impl->outgoingSurface.Release();
+        if (!reuseSurface) impl->outgoingSurface.Release();
     }
 
     void CardWindow::CapturePage()
     {
-        ResetPageAnimation();
-        if (!visible || environment.reducedMotion || environment.highContrast || !impl->pageViewport) return;
+        const bool canAnimate = visible && !environment.reducedMotion && !environment.highContrast && impl->pageViewport;
+        // Glass cells have separate stationary lenses. Replace their content
+        // atomically instead of translating a second set of highlights.
+        const bool rotate = canAnimate && kind == Kind::Traffic && !impl->glassActive &&
+            impl->dynamicSurface.Ready() && impl->dynamicContent.Brush();
+        ResetPageAnimation(rotate);
+        if (!canAnimate) return;
+        if (kind == Kind::Traffic)
+        {
+            if (!rotate) return;
+            // Keep the exact committed calendar as the outgoing layer. In a
+            // burst the retired surface becomes the next drawing target.
+            std::swap(impl->outgoingSurface, impl->dynamicSurface);
+            impl->outgoingPage.Size({static_cast<float>(impl->outgoingSurface.Width()),
+                static_cast<float>(impl->outgoingSurface.Height())});
+            impl->outgoingPage.Brush(impl->dynamicContent.Brush());
+            impl->dynamicContent.Brush(nullptr);
+            impl->boundDynamicSurface = nullptr;
+            return;
+        }
         const int width = std::max(1, static_cast<int>(std::ceil(ContentWidthDip() * scale)));
         const int height = std::max(1, static_cast<int>(std::ceil(ContentHeightDip() * scale)));
         impl->outgoingSurface.Ensure(environment.device, width, height);
@@ -1059,17 +1105,19 @@ namespace Cards
             const auto handle = window;
             impl->pageCompleted = impl->pageBatch.Completed([handle, token](auto const&, auto const&)
                 { PostMessageW(handle, PageMotionCompleted, token, 0); });
+            const auto duration = std::chrono::milliseconds(kind == Kind::Traffic ? 145 : 180);
+            const float distance = direction * (kind == Kind::Traffic ? Layout::TrafficWeekWidth : 12.f) * scale;
             for (bool incoming : {false, true})
             {
                 auto visual = incoming ? impl->dynamicContent : impl->outgoingPage;
                 auto fade = impl->compositor.CreateScalarKeyFrameAnimation();
-                fade.Duration(std::chrono::milliseconds(180));
+                fade.Duration(duration);
                 fade.InsertKeyFrame(0, incoming ? 0.f : 1.f);
                 fade.InsertKeyFrame(1, incoming ? 1.f : 0.f, ease);
                 auto slide = impl->compositor.CreateScalarKeyFrameAnimation();
-                slide.Duration(std::chrono::milliseconds(180));
-                slide.InsertKeyFrame(0, incoming ? direction * 12.f * scale : 0.f);
-                slide.InsertKeyFrame(1, incoming ? 0.f : -direction * 12.f * scale, ease);
+                slide.Duration(duration);
+                slide.InsertKeyFrame(0, incoming ? distance : 0.f);
+                slide.InsertKeyFrame(1, incoming ? 0.f : -distance, ease);
                 visual.StartAnimation(L"Opacity", fade);
                 visual.StartAnimation(L"Offset.X", slide);
             }
@@ -1413,7 +1461,7 @@ namespace Cards
                 }
                 auto interaction = CurrentInteraction();
                 interaction.compositedGlass = impl->glassActive && !impl->glassControlsFailed;
-                if (!HasPageContent() || layer == 0)
+                if (!HasPageContent() || layer == 0 || kind == Kind::Traffic)
                     interaction.glassControls = &impl->controlDescriptions[layer];
                 Layout::Table discardedRegions;
                 auto& layerRegions = HasPageContent() && layer == 1 ? discardedRegions : regions;
@@ -1433,7 +1481,8 @@ namespace Cards
                     Paint::AiUsage(context, painted, environment, regions, widthDip, heightDip, interaction);
                     break;
                 case Kind::Traffic:
-                    Paint::Traffic(context, painted, environment, regions, widthDip, heightDip, interaction);
+                    Paint::Traffic(context, painted, environment, regions, widthDip, heightDip, interaction,
+                        layer == 0 ? Paint::TrafficLayer::Summary : Paint::TrafficLayer::Calendar);
                     break;
                 case Kind::Weather:
                     Paint::Weather(context, painted, environment, layerRegions, widthDip, heightDip, interaction);
@@ -1528,8 +1577,8 @@ namespace Cards
         if (HasPageContent())
         {
             const auto area = PageContentBounds();
-            auto clip = impl->compositor.CreateInsetClip(0, area.top * scale, 0,
-                std::max(0.f, heightPixels - area.bottom * scale));
+            auto clip = impl->compositor.CreateInsetClip(area.left * scale, area.top * scale,
+                std::max(0.f, widthPixels - area.right * scale), std::max(0.f, heightPixels - area.bottom * scale));
             impl->pageViewport.Size({static_cast<float>(widthPixels), static_cast<float>(heightPixels)});
             impl->pageViewport.RelativeSizeAdjustment({0, 0});
             impl->pageViewport.Clip(clip);
@@ -1652,6 +1701,10 @@ namespace Cards
             TRACKMOUSEEVENT event{ sizeof(event), TME_LEAVE, window, 0 };
             TrackMouseEvent(&event); impl->trackingLeave = true;
         }
+        // A press always refers to the settled grid. Finish a running slide
+        // before arming it, and cancel the press if the viewport changes again.
+        if (kind == Kind::Traffic && PageTransitionRunning() &&
+            (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK)) ResetPageAnimation();
         const auto* hit = regions.Hit(dip);
         const GlassControl* thumbHit = nullptr;
         if (impl->glassActive && !impl->glassControlsFailed)
@@ -1780,6 +1833,15 @@ namespace Cards
         {
             host.OnRequest(L"escape", L"");
             return true;
+        }
+        if (kind == Kind::Traffic && snapshot.traffic.maxWeeksBack > 0)
+        {
+            if (virtualKey == VK_HOME) { host.OnRequest(L"traffic:today", L""); return true; }
+            if (virtualKey == VK_PRIOR || virtualKey == VK_NEXT)
+            {
+                host.OnRequest(virtualKey == VK_PRIOR ? L"traffic:older" : L"traffic:newer", L"");
+                return true;
+            }
         }
         if (virtualKey == VK_TAB)
         {

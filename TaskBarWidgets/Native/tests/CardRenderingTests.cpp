@@ -353,7 +353,7 @@ namespace
         snapshot.audio.inputs.push_back(endpoint);
         snapshot.traffic.available = true;
         snapshot.traffic.scopeLabel = L"上传 + 下载";
-        snapshot.traffic.detail = L"固定流量详情";
+
         for (int i = 0; i < 84; ++i)
         {
             TrafficDay day;
@@ -368,7 +368,7 @@ namespace
             day.level = 3;
             snapshot.traffic.days.push_back(day);
         }
-        snapshot.traffic.today = snapshot.traffic.selectedDate = snapshot.traffic.days.back().date;
+        snapshot.traffic.today = snapshot.traffic.days.back().date;
         snapshot.aiUsage.providerId = L"codex";
         snapshot.aiUsage.providerName = L"ChatGPT";
         snapshot.aiUsage.enabledServices[L"openai"] = true;
@@ -533,15 +533,28 @@ namespace
         }
 
         auto& traffic = snapshot.traffic;
+        traffic.weeks = Layout::TrafficWeeks;
+        traffic.maxWeeksBack = 90;
+        traffic.days.resize(7 * traffic.weeks);
+        int nextDay = 0;
         for (auto& day : traffic.days)
         {
+            const auto date = std::chrono::year_month_day{std::chrono::sys_days{
+                std::chrono::year{2026}/7/20} + std::chrono::days{ nextDay }};
+            wchar_t key[16]{};
+            swprintf_s(key, L"%04d-%02u-%02u", int(date.year()), unsigned(date.month()), unsigned(date.day()));
+            day.date = key;
+            day.week = nextDay / 7;
+            day.weekday = nextDay % 7;
             day.isToday = day.date == traffic.today;
             day.level = (day.week * 5 + day.weekday * 3 + day.week * day.weekday) % 6;
-            day.totalKiB = day.level * day.level * 128.0 * 1024;
-            traffic.totalKiB += day.totalKiB;
+            if (day.isToday) day.level = 4;
+            day.known = day.level != 0;
+            day.totalKiB = day.level < 2 ? 0 : (day.level - 1) * 826.0 * 1024;
             traffic.peakKiB = std::max(traffic.peakKiB, day.totalKiB);
+            ++nextDay;
         }
-        traffic.Select(traffic.today);
+        traffic.Select(traffic.days.at(65).date);
 
         // The product AI calendar anchors its 12 weeks to the local date.
         // Keep its date-dependent pixels in their own PNG for regression diffs.

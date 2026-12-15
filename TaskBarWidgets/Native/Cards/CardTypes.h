@@ -167,7 +167,6 @@ namespace Cards
         bool isFuture{ false };
         bool known{ false };
         bool isToday{ false };
-        bool selected{ false };
         double totalKiB{ 0 };
         int level{ -1 };
     };
@@ -177,16 +176,23 @@ namespace Cards
         std::wstring today;
         std::wstring scopeLabel;
         std::vector<TrafficDay> days;
-        std::wstring detail;
-        std::wstring selectedDate;
-        double totalKiB{ 0 };
+        int weeks{ 12 }; // Payloads before scroll support had twelve columns.
+        int weeksBack{};
+        int maxWeeksBack{};
         double peakKiB{ 0 };
         long long revision{ -1 };
         bool available{ false };
 
-        // The sticky selection falls back to today; future days are never shown.
+        int CellId(const TrafficDay& day) const;
         const TrafficDay* Selected() const;
+        std::wstring SelectedUsage() const;
         void Select(const std::wstring& date);
+        void FollowToday() { selection.reset(); }
+        void RefreshSelection();
+
+    private:
+        // Keep the last reading for the chosen date even outside the viewport.
+        std::optional<TrafficDay> selection;
     };
 
     struct WeatherAlert

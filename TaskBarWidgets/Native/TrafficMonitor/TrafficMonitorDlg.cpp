@@ -611,22 +611,23 @@ bool CTrafficMonitorDlg::FlushForUpdate()
     return theApp.SaveConfig() && SaveHistoryTrafficFull();
 }
 
-std::vector<TrafficHistorySnapshot::Day> CTrafficMonitorDlg::GetTrafficHistorySnapshot() const
+TrafficHistorySnapshot::Page CTrafficMonitorDlg::GetTrafficHistorySnapshot(std::chrono::sys_days today,
+    std::optional<TrafficHistorySnapshot::Window> window) const
 {
     std::lock_guard lock(m_traffic_snapshot_mutex);
-    return m_traffic_snapshot;
+    return TrafficHistorySnapshot::Select(m_traffic_snapshot, today, window);
 }
 
 void CTrafficMonitorDlg::PublishTrafficHistorySnapshot(bool rebuild)
 {
-    // The monitoring writer owns history; UI readers only copy this bounded projection.
+    // Rebuild only at load and rollover. Normal samples update just the live day.
     const auto& current = m_history_traffic.GetTodayTraffic();
     const auto date = std::chrono::sys_days{ TrafficHistorySnapshot::Date(current) };
     if (rebuild)
     {
         auto snapshot = TrafficHistorySnapshot::Build(date, m_history_traffic.GetHistoryTraffics(), current);
         std::lock_guard lock(m_traffic_snapshot_mutex);
-        m_traffic_snapshot = std::move(snapshot);
+        m_traffic_snapshot.swap(snapshot);
     }
     else
     {

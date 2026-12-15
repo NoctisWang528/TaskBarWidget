@@ -39,7 +39,8 @@ public:
         bool* applied = nullptr, std::wstring* error = nullptr);
 
     static CTrafficMonitorDlg* Instance();
-    std::vector<TrafficHistorySnapshot::Day> GetTrafficHistorySnapshot() const;
+    TrafficHistorySnapshot::Page GetTrafficHistorySnapshot(std::chrono::sys_days today,
+        std::optional<TrafficHistorySnapshot::Window> window) const;
 
     // 对话框数据
 #ifdef AFX_DESIGN_TIME
