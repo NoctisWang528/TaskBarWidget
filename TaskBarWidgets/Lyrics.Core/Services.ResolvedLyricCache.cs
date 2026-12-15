@@ -324,46 +324,18 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
 
     private bool PersistEntries(IReadOnlyDictionary<string, ResolvedLyricCacheEntry> entries)
     {
-        string? temporaryPath = null;
         try
         {
-            var directory = Path.GetDirectoryName(_filePath);
-            if (!string.IsNullOrWhiteSpace(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            temporaryPath = _filePath + $".{Guid.NewGuid():N}.tmp";
-            using (var stream = new FileStream(
-                       temporaryPath,
-                       FileMode.CreateNew,
-                       FileAccess.Write,
-                       FileShare.None,
-                       4096,
-                       FileOptions.WriteThrough))
-            {
-                JsonSerializer.Serialize(
-                    stream,
-                    new ResolvedLyricCacheEnvelope(CurrentVersion, entries),
-                    SerializerOptions);
-                stream.Flush(flushToDisk: true);
-            }
-
-            File.Move(temporaryPath, _filePath, overwrite: true);
-            temporaryPath = null;
+            AtomicFile.Write(_filePath, stream => JsonSerializer.Serialize(
+                stream,
+                new ResolvedLyricCacheEnvelope(CurrentVersion, entries),
+                SerializerOptions));
             return true;
         }
         catch (Exception exception) when (IsPersistenceFailure(exception))
         {
             Log.Warn($"Failed to persist resolved lyric cache '{_filePath}': {exception.Message}");
             return false;
-        }
-        finally
-        {
-            if (temporaryPath is not null)
-            {
-                DeleteFile(temporaryPath, "resolved lyric cache temporary file");
-            }
         }
     }
 

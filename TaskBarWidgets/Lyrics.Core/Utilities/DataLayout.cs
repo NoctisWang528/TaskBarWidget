@@ -107,7 +107,7 @@ public static class DataLayout
     public static void Save(DataLayoutState state)
     {
         AppDataPaths.EnsureDirectories();
-        AtomicWriteJson(AppDataPaths.LayoutFile, state);
+        WriteJson(AppDataPaths.LayoutFile, state);
     }
 
     public static T ReadJson<T>(string path)
@@ -118,9 +118,8 @@ public static class DataLayout
 
     public static void WriteJson<T>(string path, T value)
     {
-        var directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-        AtomicWriteJson(path, value);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, JsonOptions);
+        AtomicFile.Write(path, stream => stream.Write(bytes));
     }
 
     public static string Sha256(string path)
@@ -217,26 +216,4 @@ public static class DataLayout
     public static string NewMigrationId() =>
         DateTimeOffset.UtcNow.ToString("yyyyMMdd'T'HHmmssfff'Z'", CultureInfo.InvariantCulture) + "-" +
         Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
-
-    private static void AtomicWriteJson<T>(string path, T value)
-    {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, JsonOptions);
-        var directory = Path.GetDirectoryName(path) ?? AppDataPaths.RootDirectory;
-        Directory.CreateDirectory(directory);
-        var temporary = Path.Combine(directory, "." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N") + ".tmp");
-        try
-        {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                       4096, FileOptions.WriteThrough))
-            {
-                stream.Write(bytes);
-                stream.Flush(true);
-            }
-            File.Move(temporary, path, true);
-        }
-        finally
-        {
-            if (File.Exists(temporary)) File.Delete(temporary);
-        }
-    }
 }

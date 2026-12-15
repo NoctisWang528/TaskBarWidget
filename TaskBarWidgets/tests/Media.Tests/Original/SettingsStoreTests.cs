@@ -618,6 +618,29 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public void LockedSettingsRetainTheirBytesAndReportWhichStepFailed()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var directory = Directory.CreateTempSubdirectory("tbw-save-lock-");
+        try
+        {
+            var file = Path.Combine(directory.FullName, "settings.json");
+            File.WriteAllText(file, "previous");
+            var store = new SettingsStore(file);
+            using (File.OpenRead(file))
+            {
+                Assert.False(store.Save(new AppSettings(), out var failure));
+                Assert.Matches("^publish (IOException|UnauthorizedAccessException) 0x[0-9A-F]{8}$", failure);
+                Assert.Equal("previous", File.ReadAllText(file));
+                Assert.Empty(directory.EnumerateFiles("*.tmp"));
+            }
+            Assert.True(store.Save(new AppSettings(), out var recovered), recovered);
+            Assert.Null(recovered);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
     public void SaveWhenTargetCannotBeReplacedReportsFailure()
     {
         var directory = Path.Combine(AppContext.BaseDirectory, $"settings-store-{Guid.NewGuid():N}");
@@ -940,7 +963,7 @@ public sealed class SettingsStoreTests
             Assert.Equal(12, loaded.XOffset);
             Assert.Equal(-4, loaded.YOffset);
 
-            Assert.True(store.Save(loaded));
+            Assert.True(store.Save(loaded, out var failure), failure);
             var saved = File.ReadAllText(filePath);
             Assert.Contains("\"UseFloatingWindow\": false", saved, StringComparison.Ordinal);
             Assert.Contains("\"WindowWidth\": 400", saved, StringComparison.Ordinal);

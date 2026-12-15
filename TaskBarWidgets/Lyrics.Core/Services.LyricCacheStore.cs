@@ -190,48 +190,13 @@ public sealed class JsonLyricCacheStore<TPayload> : ILyricCacheStore<TPayload>
 
     private void SaveDisk()
     {
-        string? temporaryPath = null;
         try
         {
-            var directory = Path.GetDirectoryName(_filePath);
-            if (!string.IsNullOrWhiteSpace(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            temporaryPath = _filePath + $".{Guid.NewGuid():N}.tmp";
-            using (var stream = new FileStream(
-                       temporaryPath,
-                       FileMode.CreateNew,
-                       FileAccess.Write,
-                       FileShare.None,
-                       4096,
-                       FileOptions.WriteThrough))
-            {
-                JsonSerializer.Serialize(stream, _disk, SerializerOptions);
-                stream.Flush(flushToDisk: true);
-            }
-
-            File.Move(temporaryPath, _filePath, overwrite: true);
-            temporaryPath = null;
+            AtomicFile.Write(_filePath, stream => JsonSerializer.Serialize(stream, _disk, SerializerOptions));
         }
         catch (Exception exception) when (IsCacheAccessFailure(exception))
         {
             Log.Warn($"Failed to save lyric cache '{_filePath}': {exception.Message}");
-        }
-        finally
-        {
-            if (!string.IsNullOrWhiteSpace(temporaryPath))
-            {
-                try
-                {
-                    File.Delete(temporaryPath);
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                {
-                    Log.Warn($"Failed to remove lyric cache temp file '{temporaryPath}': {exception.Message}");
-                }
-            }
         }
     }
 

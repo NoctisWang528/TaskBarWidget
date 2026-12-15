@@ -55,59 +55,26 @@ public sealed class SettingsStore
         settings.NormalizeQuickCards();
     }
 
-    public bool Save(AppSettings settings)
+    public bool Save(AppSettings settings) => Save(settings, out _);
+
+    internal bool Save(AppSettings settings, out string? failure)
     {
-        string? temporaryPath = null;
+        var phase = "normalize";
         try
         {
             NormalizeForStorage(settings);
-            var directory = Path.GetDirectoryName(_filePath);
-            if (!string.IsNullOrWhiteSpace(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            var settingsDirectory = string.IsNullOrWhiteSpace(directory)
-                ? AppContext.BaseDirectory
-                : directory;
-            temporaryPath = Path.Combine(
-                settingsDirectory,
-                $".{Path.GetFileName(_filePath)}.{Guid.NewGuid():N}.tmp");
-            var serializedSettings = JsonSerializer.SerializeToUtf8Bytes(settings, SerializerOptions);
-            using (var stream = new FileStream(
-                       temporaryPath,
-                       FileMode.CreateNew,
-                       FileAccess.Write,
-                       FileShare.None,
-                       bufferSize: 4096,
-                       FileOptions.WriteThrough))
-            {
-                stream.Write(serializedSettings);
-                stream.Flush(flushToDisk: true);
-            }
-
-            File.Move(temporaryPath, _filePath, overwrite: true);
-            temporaryPath = null;
+            phase = "serialize";
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(settings, SerializerOptions);
+            phase = "publish";
+            AtomicFile.Write(_filePath, stream => stream.Write(bytes));
+            failure = null;
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
-            Log.Error($"Failed to save settings to '{_filePath}': {exception}");
+            failure = $"{phase} {exception.GetType().Name} 0x{exception.HResult:X8}";
+            Log.Error($"Failed to save settings to '{_filePath}' ({failure}): {exception}");
             return false;
-        }
-        finally
-        {
-            if (!string.IsNullOrWhiteSpace(temporaryPath))
-            {
-                try
-                {
-                    File.Delete(temporaryPath);
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                {
-                    Log.Warn($"Failed to remove temporary settings file '{temporaryPath}': {exception.Message}");
-                }
-            }
         }
     }
 
