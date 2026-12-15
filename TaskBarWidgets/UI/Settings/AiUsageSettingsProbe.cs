@@ -238,7 +238,7 @@ public sealed partial class SettingsWindow
             for (var index = 0; index < serviceIds.Length; index++)
             {
                 var toggle = Find<ToggleSwitch>("ai-usage-enabled-" + serviceIds[index]);
-                if (!Equals(toggle.Header, expectedNames[index])) throw new InvalidOperationException("AI service names were not exact.");
+                if (toggle.IsOn) throw new InvalidOperationException("An AI service switch was on by default.");
                 toggle.IsOn = true;
                 await Task.Delay(100);
                 if (!Find<ComboBox>("ai-usage-provider").Items.OfType<ComboBoxItem>().Select(item => item.Content as string).SequenceEqual(expectedNames.Take(index + 1)))
@@ -246,6 +246,38 @@ public sealed partial class SettingsWindow
             }
             if (Find<ComboBox>("ai-usage-provider").Items.Count != 4 || Find<ToggleSwitch>("ai-usage-show-api").IsOn || Find<StackPanel>("ai-usage-credentials").Visibility != Visibility.Collapsed)
                 throw new InvalidOperationException("API providers or credential controls were enabled by default.");
+            var switchNames = expectedNames.Append("显示 API 用量").ToArray();
+            var switchIds = serviceIds.Select(id => "ai-usage-enabled-" + id).Append("ai-usage-show-api").ToArray();
+            int AssertServiceLayout()
+            {
+                var grid = VisualTree.Walk(window._page).OfType<Grid>().Single(item => Equals(item.Tag, "settings-responsive-fields"));
+                var columns = grid.ColumnDefinitions.Count;
+                if (grid.ActualWidth <= 0 || grid.ActualWidth > window._page.ActualWidth + 1 ||
+                    columns is not (1 or 2) || grid.Children.Count != switchNames.Length)
+                    throw new InvalidOperationException("AI switches did not adapt to the available width.");
+                for (var index = 0; index < switchNames.Length; index++)
+                {
+                    var row = (FrameworkElement)grid.Children[index];
+                    var toggle = VisualTree.Walk(row).OfType<ToggleSwitch>().Single();
+                    var label = VisualTree.Walk(row).OfType<TextBlock>().Single(item => item.Text == switchNames[index]);
+                    if (AutomationProperties.GetAutomationId(toggle) != switchIds[index] || AutomationProperties.GetName(toggle) != label.Text)
+                        throw new InvalidOperationException("AI switch name or service identity did not match its label.");
+                    if (Grid.GetRow(row) != index / columns || Grid.GetColumn(row) != index % columns)
+                        throw new InvalidOperationException($"AI switch {label.Text} was out of order.");
+                    var left = label.TransformToVisual(row).TransformPoint(new Windows.Foundation.Point(0, label.ActualHeight / 2));
+                    var right = toggle.TransformToVisual(row).TransformPoint(new Windows.Foundation.Point(0, toggle.ActualHeight / 2));
+                    if (label.ActualWidth <= 0 || label.ActualHeight <= 0 || toggle.ActualWidth <= 0 || toggle.ActualHeight < 32 ||
+                        left.X < -1 || left.X + label.ActualWidth > right.X + 1 || Math.Abs(left.Y - right.Y) > 1 ||
+                        Math.Abs(right.X + toggle.ActualWidth - row.ActualWidth) > 1)
+                        throw new InvalidOperationException($"AI switch {label.Text} was clipped or misaligned.");
+                }
+                return columns;
+            }
+            // At higher DPI even the 1180-pixel capture can use a single column.
+            window.AppWindow.Resize(new SizeInt32((int)(1500 * window._root.XamlRoot.RasterizationScale), 1100));
+            await Task.Delay(120);
+            window._root.UpdateLayout();
+            if (AssertServiceLayout() != 2) throw new InvalidOperationException("Wide AI settings did not use two columns.");
             foreach (var width in new[] { 720, 1180 })
             foreach (var theme in new[] { ElementTheme.Light, ElementTheme.Dark })
             {
@@ -253,6 +285,8 @@ public sealed partial class SettingsWindow
                 window._root.RequestedTheme = theme;
                 await Task.Delay(120);
                 window._root.UpdateLayout();
+                var serviceColumns = AssertServiceLayout();
+                if (width == 720 && serviceColumns != 1) throw new InvalidOperationException("Narrow AI settings did not stack the switch rows.");
                 var heatmap = Find<Grid>("ai-usage-heatmap");
                 if (heatmap.Children.Count != 84 || heatmap.ActualWidth <= 0 || heatmap.ActualHeight <= 0 || heatmap.ActualWidth > window._page.ActualWidth)
                     throw new InvalidOperationException("AI heatmap did not realize or fit its page.");
@@ -274,7 +308,7 @@ public sealed partial class SettingsWindow
                     throw new InvalidOperationException("AI heatmap was not fully visible within the scrolled viewport.");
                 var heatmapPng = Path.Combine(outputDirectory, $"settings-ai-usage-heatmap-{theme.ToString().ToLowerInvariant()}-{width}.png");
                 await UiLayoutProbe.CaptureAsync(window._root, heatmapPng);
-                screenshots.Add(new { width, theme = theme.ToString(), png, heatmapPng, heatmapVisible = true,
+                screenshots.Add(new { width, theme = theme.ToString(), serviceColumns, png, heatmapPng, heatmapVisible = true,
                     heatmapWidth = heatmap.ActualWidth, heatmapTop = bounds.Y, heatmapBottom = bounds.Bottom, viewportHeight = viewport.ActualHeight });
             }
             var steadyHeatmap = Find<Grid>("ai-usage-heatmap");

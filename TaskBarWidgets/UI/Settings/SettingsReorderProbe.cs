@@ -115,6 +115,7 @@ public sealed partial class SettingsWindow
             await Task.Delay(120);
             await UiLayoutProbe.CaptureAsync(window._root, Path.Combine(AppContext.BaseDirectory, "..", "ui-layout-check",
                 "settings-card-animation.png"));
+            await window.ProbeColumnWidthsAsync();
             var firstCard = window._cardOrderCells[0].Cell.TransformToVisual(window._pageScroll)
                 .TransformPoint(new Windows.Foundation.Point());
             window._pageScroll!.ChangeView(null, Math.Max(0, window._pageScroll.VerticalOffset + firstCard.Y - 80), null, true);
@@ -141,7 +142,7 @@ public sealed partial class SettingsWindow
                 pointer.FollowPointer(point);
                 window.MoveQuickCardDrag(id, point);
                 window._root.UpdateLayout();
-                if (!pointer.GhostVisible || lifted.Opacity >= .5)
+                if (!pointer.GhostVisible || lifted.Opacity != 0)
                     throw new InvalidOperationException("A lifted row must show its preview.");
                 var finalCell = cells[targetSlot - (targetColumn == 0 ? 1 : 0)].Cell;
                 var expected = PointerReorder.LayoutBounds(finalCell, window._navigation);
@@ -215,7 +216,7 @@ public sealed partial class SettingsWindow
                 dropCommitsOnce = true, inPlaceReorder = true,
                 overlayCoordinates = true, landingCleanup = true, moduleMotion = true,
                 stableAnimatedTargets = true, horizontalScroll = true, keyboardInterrupt = true,
-                sourceCommit = true, sourceRollback = true,
+                sourceCommit = true, sourceRollback = true, adaptiveColumns = true,
                 outsideReleaseCanceled = true,
                 animationSettingsDraft = true
             };
@@ -226,6 +227,37 @@ public sealed partial class SettingsWindow
             window._media.Readback(original);
             window.ShowPage("taskbar");
         }
+    }
+
+    private async Task ProbeColumnWidthsAsync()
+    {
+        var columns = VisualTree.Walk(_page).OfType<Grid>().Single(grid => Equals(grid.Tag, "quick-card-columns"));
+        var left = _cardOrderCells.First(item => item.Column == 0).Cell;
+        var right = _cardOrderCells.First(item => item.Column == 1).Cell;
+        var renders = PageRenderCount;
+        try
+        {
+            foreach (var width in new[] { 512, 560, 512 })
+            {
+                columns.Width = width;
+                _root.UpdateLayout();
+                await Task.Delay(80);
+                _root.UpdateLayout();
+                var a = PointerReorder.LayoutBounds(left, columns);
+                var b = PointerReorder.LayoutBounds(right, columns);
+                var separated = width == 512 ? Math.Abs(a.X - b.X) < 1 && b.Y > a.Y + a.Height
+                    : b.X >= a.X + a.Width && Math.Abs(a.Y - b.Y) < 1;
+                if (!separated || a.Width < 258 || b.Width < 258 || PageRenderCount != renders)
+                    throw new InvalidOperationException($"Adaptive card columns overlap at {width} DIP.");
+            }
+        }
+        finally
+        {
+            columns.ClearValue(FrameworkElement.WidthProperty);
+            _root.UpdateLayout();
+        }
+        await Task.Delay(80);
+        _root.UpdateLayout();
     }
 
     private async Task ProbeSourceCommitAsync()

@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using TaskBarWidgets.UI.Settings;
 
 namespace TaskBarWidgets.UI;
 
@@ -41,22 +42,24 @@ public sealed partial class SettingsWindow
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _aiUsageCancellation = cancellation;
         var token = cancellation.Token;
-        var services = Section("AI 服务", "仅显示你打开的服务。关闭服务会保留已保存的连接与手动记录。");
+        var services = Section("AI 服务", "关闭服务后仍保留连接和手动记录。");
         var serviceDefinitions = new[] { (Id: "openai", Name: "ChatGPT"), (Id: "deepseek", Name: "DeepSeek"), (Id: "gemini", Name: "Gemini"), (Id: "claude", Name: "Claude") };
         var serviceToggles = new Dictionary<string, ToggleSwitch>();
+        var serviceRows = new List<FrameworkElement>();
         foreach (var service in serviceDefinitions)
         {
-            var toggle = new ToggleSwitch { Header = service.Name, IsOn = false };
-            AutomationProperties.SetAutomationId(toggle, "ai-usage-enabled-" + service.Id);
-            serviceToggles[service.Id] = toggle; services.Children.Add(toggle);
+            var toggle = SettingsToggle.Compact(false, service.Name, "ai-usage-enabled-" + service.Id);
+            serviceToggles[service.Id] = toggle;
+            serviceRows.Add(SettingsToggle.WithLabel(service.Name, null, toggle));
         }
-        var emptyHint = Copy("打开需要查看的 AI 服务。");
+        const string apiLabel = "显示 API 用量";
+        var showApi = SettingsToggle.Compact(false, apiLabel, "ai-usage-show-api");
+        serviceRows.Add(SettingsToggle.WithLabel(apiLabel, null, showApi));
+        services.Children.Add(ResponsiveFields(serviceRows));
+        var emptyHint = Copy("开启至少一项服务即可查看用量。");
         AutomationProperties.SetAutomationId(emptyHint, "ai-usage-empty");
         services.Children.Add(emptyHint);
-        var showApi = new ToggleSwitch { Header = "显示 API 用量", IsOn = false };
-        AutomationProperties.SetAutomationId(showApi, "ai-usage-show-api");
-        services.Children.Add(showApi);
-        var connection = Section("连接与服务", "订阅与 API 分开统计；只有真实返回或你明确录入的数据会显示为已知用量。");
+        var connection = Section("用量来源", "订阅和 API 分开统计，仅计入服务返回或手动录入的数据。");
         var connectionSurface = (Border)_page.Children.Last();
         AutomationProperties.SetAutomationId(connectionSurface, "ai-usage-connection");
         connectionSurface.Visibility = Visibility.Collapsed;
@@ -345,7 +348,7 @@ public sealed partial class SettingsWindow
                     quotaRows.Children.Clear(); heatmap.Children.Clear();
                     credentialPanel.Visibility = manualSurface.Visibility = Visibility.Collapsed;
                     credential.Password = ""; pendingServiceAccount = null;
-                    status.Text = "打开需要查看的 AI 服务。";
+                    status.Text = emptyHint.Text;
                     return;
                 }
                 var provider = catalog.FirstOrDefault(item => item.Id == selected);
@@ -353,8 +356,8 @@ public sealed partial class SettingsWindow
                 var api = provider.Mode == "api" && showApi.IsOn;
                 var unit = Text(snapshot["activityUnit"]) == "requests" ? "次" : "Token";
                 sourceNote.Text = selected == "codex"
-                    ? "这里显示 ChatGPT 账户下的 Codex 额度，不代表全部 ChatGPT 对话限制。使用本机已登录的官方 Codex，无需 API Key。"
-                    : provider.Mode == "subscription" ? "此订阅服务暂不支持自动读取官方用量。可查看官方页面，或明确录入手动记录。" : "API 用量独立于网页订阅；金额、请求和 Token 不能相互换算。";
+                    ? "仅显示 ChatGPT 账户的 Codex 额度，不含其他对话限制。使用本机已登录的官方 Codex，无需 API Key。"
+                    : provider.Mode == "subscription" ? "此订阅暂不支持自动读取。可查看官方用量或手动录入。" : "金额、请求次数和 Token 不能相互换算。";
                 sourceNote.Text += "\n" + Text(snapshot["sourceLabel"]);
                 official.NavigateUri = selected switch {
                     "deepseek-web" => new Uri("https://chat.deepseek.com/"), "deepseek-api" => new Uri("https://platform.deepseek.com/usage"),

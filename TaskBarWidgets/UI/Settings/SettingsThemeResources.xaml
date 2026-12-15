@@ -35,8 +35,8 @@
         <Setter Property="Background" Value="{ThemeResource CardWindowSurfaceBrush}" />
         <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
     </Style>
-    <Style x:Key="SettingsDivider" TargetType="Border">
-        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+    <Style x:Key="SettingsStatusIcon" TargetType="FontIcon">
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
     </Style>
     <Style x:Key="SettingsStroke" TargetType="Border">
         <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />

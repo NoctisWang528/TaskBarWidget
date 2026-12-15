@@ -175,7 +175,9 @@ internal sealed class PointerReorder
             _sourceOpacity = original.Opacity;
         }
         var start = original.TransformToVisual(_root).TransformPoint(default);
-        original.Opacity = .14;
+        // Its neighbor moves through this slot. A translucent original would
+        // leave two overlapping labels while the gap is open.
+        original.Opacity = 0;
         _ghost.Visibility = Visibility.Visible;
         _ghost.Measure(new Size(Math.Max(1, _root.ActualWidth), Math.Max(1, _root.ActualHeight)));
         _ghostSize = _ghost.DesiredSize;
@@ -320,7 +322,7 @@ internal sealed class PointerReorder
             _previewSource = source;
             _sourceOpacity = source.Opacity;
         }
-        source.Opacity = .14;
+        if (source.Opacity != 0) source.Opacity = 0;
         _previewGeneration++;
         if (destination is not null)
         {

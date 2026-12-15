@@ -387,7 +387,7 @@ public sealed partial class SettingsWindow
     private void RenderSources()
     {
         _sourceRows.Clear();
-        var sources = Section("播放器优先级", "同时有多个播放器播放时，优先识别靠前的来源。拖动左侧六点柄调整顺序，右侧菜单打开设置。");
+        var sources = Section("播放器优先级", "优先识别排在前面的播放器。拖动左侧手柄即可排序。");
         var rows = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Stretch };
         _sourceOrderSurface = new Border { Child = rows, HorizontalAlignment = HorizontalAlignment.Stretch, Tag = "SourcePriorityList" };
         sources.Children.Add(_sourceOrderSurface);
@@ -437,12 +437,11 @@ public sealed partial class SettingsWindow
                 var priority = new TextBlock
                 {
                     FontSize = 12,
-                    Opacity = .72,
                     TextWrapping = TextWrapping.NoWrap,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     MaxLines = 1
                 };
-                labels.Children.Add(priority);
+                labels.Children.Add(UiThemeStyles.Apply(priority, "CardTextSecondary"));
                 Grid.SetColumn(labels, 1); row.Children.Add(labels);
                 var enabled = SettingsToggle.Compact(_media.Bool(source.Key, source.Id == "AppleMusic"), "启用" + source.Label,
                     "source-enabled-" + source.Id,
@@ -536,11 +535,11 @@ public sealed partial class SettingsWindow
         {
             _pointerReorder?.HideInsertion();
             _pointerReorder?.ClearRowPreview();
-            _saveStatus.Text = "将来源拖到播放器列表内后释放；Esc 取消。";
+            SetHeaderStatus("拖到列表内 · Esc 取消");
             return;
         }
         _pointerReorder?.PreviewList(rows, sourceIndex, gap, 8);
-        _saveStatus.Text = "释放后调整播放器优先级；Esc 取消。";
+        SetHeaderStatus("松开调整优先级 · Esc 取消");
     }
     private bool IsCurrentSourceList(StackPanel rows) => !_closed && !_shutdown && _currentPage == "sources" &&
         ReferenceEquals(_sourceOrderSurface?.Child, rows) && rows.IsLoaded;
@@ -589,7 +588,7 @@ public sealed partial class SettingsWindow
         _reorderingSources = rows;
         try {
             ApplySourceOrder(rows, updated);
-            _saveStatus.Text = "正在保存播放器优先级…";
+            SetHeaderStatus("正在保存优先级…");
             await ServiceCommandAsync("reorderSources", JsonSerializerNode(updated));
         }
         finally {

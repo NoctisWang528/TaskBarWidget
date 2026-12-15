@@ -36,7 +36,7 @@ public sealed partial class SettingsWindow
         if (DraftCardMaterial != "Mica")
         {
             _micaStatus.Text = CardHighContrast ? "高对比度使用系统纯色背景，材质参数保留。"
-                : $"卡片预览：{theme}模式。请打开快捷卡片查看材质；设置窗口背景保持 Mica。";
+                : $"打开快捷卡片查看{theme}效果。设置窗口仍使用 Mica。";
             return;
         }
         var state = _cardMicaPreviewBackdrop.Diagnostics;
@@ -47,7 +47,7 @@ public sealed partial class SettingsWindow
             : state.State == "Active" ? "Mica 材质正在显示。"
             : !state.InputActive ? "设置窗口未激活，材质可能回退为纯色；激活后恢复。"
             : "系统当前使用纯色回退（例如关闭了透明效果），调节值保留，材质恢复后生效。";
-        _micaStatus.Text = $"当前预览：{theme}模式。另一主题的参数需切换界面主题后预览。\n{detail}";
+        _micaStatus.Text = $"当前预览为{theme}模式。{detail}";
     }
     private (List<string> Left, List<string> Right) QuickCardLayout()
     {
@@ -90,8 +90,24 @@ public sealed partial class SettingsWindow
             return;
         }
 
-        var appearance = Section("卡片字体", "所有快捷卡片的文字使用同一套系统字体。");
-        var font = new ComboBox { IsEditable = true, IsTextSearchEnabled = true, HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
+        RenderQuickCardOrder();
+        RenderQuickCardAppearance();
+        RenderQuickCardMotion();
+        RenderQuickCardResources();
+    }
+
+    private static StackPanel CardColumn(string title, params FrameworkElement[] editors)
+    {
+        var column = new StackPanel { Spacing = 8, VerticalAlignment = VerticalAlignment.Top };
+        column.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        foreach (var editor in editors) column.Children.Add(editor);
+        return column;
+    }
+
+    private void RenderQuickCardAppearance()
+    {
+        var material = Section("卡片外观");
+        var font = new ComboBox { Header = "卡片字体", IsEditable = true, IsTextSearchEnabled = true, HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
         AutomationProperties.SetName(font, "卡片字体");
         AutomationProperties.SetAutomationId(font, "setting-cardFontFamily");
         foreach (var option in _fontOptions) font.Items.Add(new ComboBoxItem { Content = option.Label, Tag = option.Value });
@@ -121,17 +137,14 @@ public sealed partial class SettingsWindow
         font.SelectionChanged += (_, _) => { if (font.SelectedItem is ComboBoxItem item && item.Tag is string name) CommitCardFont(name); };
         font.TextSubmitted += (_, args) => { CommitCardFont(args.Text); args.Handled = true; };
         font.LostFocus += (_, _) => { if (font.Text != displayedFont) CommitCardFont(font.Text); };
-        appearance.Children.Add(new TextBlock { Text = "卡片字体", FontSize = 14 });
-        appearance.Children.Add(font);
-        appearance.Children.Add(Copy("字体列表不可用时仍可输入系统已安装字体名称。"));
 
-        var material = Section("卡片材质", "材质支持浅色与深色主题，更改后自动保存。");
-        var materialPicker = new ComboBox { Header = "材质", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var materialPicker = new ComboBox { Header = "卡片材质", HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
         foreach (var option in CardMaterials) materialPicker.Items.Add(new ComboBoxItem { Content = option.Label, Tag = option.Id });
         materialPicker.SelectedItem = materialPicker.Items.OfType<ComboBoxItem>().First(item => (string)item.Tag == DraftCardMaterial);
         AutomationProperties.SetName(materialPicker, "卡片材质");
         AutomationProperties.SetAutomationId(materialPicker, "setting-cardMaterial");
-        material.Children.Add(materialPicker);
+        material.Children.Add(ResponsiveFields([font, materialPicker]));
+        if (_fontOptions.Count == 0) material.Children.Add(Copy("字体列表不可用，可直接输入已安装的字体名称。"));
         var glass = new StackPanel { Spacing = 10 };
         var blur = new Slider { Header = "透明 — 模糊", Minimum = 0, Maximum = 100, StepFrequency = 1, Value = DraftCardGlassBlur * 100, HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(blur, "液态玻璃透明到模糊");
@@ -139,8 +152,7 @@ public sealed partial class SettingsWindow
         blur.ValueChanged += (_, _) => { if (_refreshingControls) return; _media.Set("cardGlassBlur", blur.Value / 100); Changed(); PreviewCardMica(DraftCardMicaTuning); };
         RegisterSettingReadback(blur, _media, "cardGlassBlur", () => blur.Value = DraftCardGlassBlur * 100);
         glass.Children.Add(blur);
-        glass.Children.Add(Copy("两种主题共用此调节。打开快捷卡片查看真实材质；设置窗口背景保持 Mica。"));
-        glass.Children.Add(Copy("若截图或录屏中不显示卡片，可切换为 Mica 或纯色。"));
+        glass.Children.Add(Copy("浅色和深色共用模糊度。若截图或录屏中看不到卡片，可改用 Mica 或纯色。"));
         material.Children.Add(glass);
         AutomationProperties.SetAutomationId(material, "section-cardMica");
         if (CanPreviewCardMaterial) ActivateCardMicaPreview(DraftCardMicaTuning);
@@ -149,9 +161,9 @@ public sealed partial class SettingsWindow
         material.Children.Add(_micaStatus);
         var mica = new StackPanel { Spacing = 10 };
         material.Children.Add(mica);
-        mica.Children.Add(Copy("Mica 使用壁纸颜色，不透出后方窗口。中性色遮罩和明暗调和不代表透明度。"));
+        mica.Children.Add(Copy("Mica 从壁纸取色，不透出后方窗口。切换界面主题可预览另一组参数。"));
         var vivid = SettingsToggle.Compact(DraftCardMicaVivid, "自定义 Mica", "setting-cardMicaVivid");
-        mica.Children.Add(SettingsToggle.WithLabel("自定义 Mica", "关闭后卡片改用系统默认 Mica 材质，下面四项调节暂不生效，原参数仍会保留。", vivid));
+        mica.Children.Add(SettingsToggle.WithLabel("自定义 Mica", "关闭后使用系统默认效果，保留以下参数。", vivid));
         Slider MicaSlider(string name, string key)
         {
             var slider = new Slider
@@ -181,19 +193,16 @@ public sealed partial class SettingsWindow
         var lightLuminosity = MicaSlider("浅色模式卡片 Mica 明暗调和", "cardMicaLuminosityOpacity");
         var darkTint = MicaSlider("深色模式卡片 Mica 中性色遮罩", "cardMicaDarkTintOpacity");
         var darkLuminosity = MicaSlider("深色模式卡片 Mica 明暗调和", "cardMicaDarkLuminosityOpacity");
-        var lightGroup = new StackPanel { Spacing = 8 };
-        lightGroup.Children.Add(new TextBlock { Text = "浅色模式", FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        lightGroup.Children.Add(lightTint); lightGroup.Children.Add(lightLuminosity); mica.Children.Add(lightGroup);
-        var darkGroup = new StackPanel { Spacing = 8 };
-        darkGroup.Children.Add(new TextBlock { Text = "深色模式", FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        darkGroup.Children.Add(darkTint); darkGroup.Children.Add(darkLuminosity); mica.Children.Add(darkGroup);
+        mica.Children.Add(ResponsiveFields([
+            CardColumn("浅色模式", lightTint, lightLuminosity),
+            CardColumn("深色模式", darkTint, darkLuminosity)
+        ]));
         if (CardHighContrast || !VividMicaBackdrop.IsSupported)
             mica.Children.Add(new InfoBar {
                 Severity = InfoBarSeverity.Informational, IsOpen = true, IsClosable = false,
                 Title = CardHighContrast ? "高对比度模式已启用" : "当前系统不支持 Mica",
                 Message = "材质调节暂不可用；卡片会继续使用系统回退色，文字和控件保持可读。"
             });
-        mica.Children.Add(Copy("设置窗口实时预览当前主题；更改会自动保存并同步至快捷卡片。"));
         void RefreshMaterial()
         {
             glass.Visibility = DraftCardMaterial == "LiquidGlass" ? Visibility.Visible : Visibility.Collapsed;
@@ -217,22 +226,36 @@ public sealed partial class SettingsWindow
         });
         RegisterSettingReadback(vivid, _media, "cardMicaVivid", () => { vivid.IsOn = DraftCardMicaVivid; RefreshMaterial(); });
         RefreshMaterial();
+    }
 
-        var section = Section("卡片与顺序", "卡片可独立启用。拖动手柄把卡片放进左/右任意一列的任意位置，每列数量不限；关闭的卡片仍保留。");
-        var list = new Grid { ColumnSpacing = 10 };
+    private void RenderQuickCardOrder()
+    {
+        var section = Section("显示与排列", "拖动手柄可排序或换列，Alt + ↑ / ↓ 可在本列排序。关闭卡片后保留位置。");
+        var list = new Grid { ColumnSpacing = 10, Tag = "quick-card-columns" };
+        list.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        list.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         list.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         list.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var panels = new[] { new StackPanel(), new StackPanel() };
+        var panels = new[] { new StackPanel { Spacing = 10 }, new StackPanel { Spacing = 10 } };
         var empty = new[] { BuildQuickCardEmptyCell(0), BuildQuickCardEmptyCell(1) };
-        for (var column = 0; column < panels.Length; column++)
+        var leftColumn = CardColumn("左列", panels[0]);
+        var rightColumn = CardColumn("右列", panels[1]);
+        for (var column = 0; column < panels.Length; column++) panels[column].Children.Add(empty[column]);
+        AddCardRow(list, leftColumn, 0);
+        AddCardRow(list, rightColumn, 1);
+        // Stack whole columns before the handle, switch and menu crowd out the label.
+        list.SizeChanged += (_, args) =>
         {
-            var panel = panels[column];
-            panel.Spacing = 10;
-            panel.VerticalAlignment = VerticalAlignment.Top;
-            Grid.SetColumn(panel, column);
-            panel.Children.Add(empty[column]);
-            list.Children.Add(panel);
-        }
+            const double minimumColumnWidth = 260;
+            var stacked = args.NewSize.Width < 2 * minimumColumnWidth + list.ColumnSpacing;
+            if (stacked == (Grid.GetRow(rightColumn) == 1)) return;
+            list.RowSpacing = stacked ? 10 : 0;
+            Grid.SetColumn(rightColumn, stacked ? 0 : 1);
+            Grid.SetRow(rightColumn, stacked ? 1 : 0);
+            Grid.SetColumnSpan(leftColumn, stacked ? 2 : 1);
+            Grid.SetColumnSpan(rightColumn, stacked ? 2 : 1);
+        };
+
         // Keep the original controls alive as cards change columns. Their
         // position labels and menu commands must follow the card's new slot.
         var cells = QuickCards.Ids.ToDictionary(id => id, BuildQuickCardCell);
@@ -267,19 +290,22 @@ public sealed partial class SettingsWindow
             foreach (var (id, cell) in cells) cell.Enabled.IsOn = QuickCardEnabled(id);
         });
         section.Children.Add(list);
-        section.Children.Add(Copy("Alt + ↑ / ↓ 可在本列内调整顺序。更新提示卡不属于普通卡片，不在此列表中，并固定显示在最右侧。"));
+        section.Children.Add(Copy("更新提示卡固定在最右侧，不参与排序。"));
 
         var warning = new InfoBar {
             Severity = InfoBarSeverity.Warning, IsClosable = false,
             IsOpen = !QuickCards.Ids.Any(QuickCardEnabled),
             Title = "所有普通卡片均已关闭",
-            Message = "点击任务栏入口不会显示卡片。可以随时在这里重新启用任意一张。"
+            Message = "可随时打开上方开关，重新显示卡片。"
         };
         _quickCardDisabledWarning = warning;
         section.Children.Add(warning);
         RegisterSettingReadback(warning, _media, "quickCardEnabled", () => warning.IsOpen = !QuickCards.Ids.Any(QuickCardEnabled));
+    }
 
-        var motion = Section("进出动画", "控制整组卡片从屏幕底部进入和退出的动画。");
+    private void RenderQuickCardMotion()
+    {
+        var motion = Section("进出动画");
         double ReadAnimationSpeed() => Math.Clamp(_media.Number("quickCardAnimationSpeedPercent", QuickCards.DefaultSpeed),
             QuickCards.MinimumSpeed, QuickCards.MaximumSpeed);
         var speed = new Slider
@@ -290,22 +316,22 @@ public sealed partial class SettingsWindow
         };
         AutomationProperties.SetName(speed, "卡片动画速度百分比");
         AutomationProperties.SetAutomationId(speed, "setting-quickCardAnimationSpeedPercent");
-        speed.Header = $"动画速度 · {speed.Value / 100:0.0}×";
+        void UpdateSpeedLabel() => speed.Header = $"动画速度 · {speed.Value / 100:0.0}×";
+        UpdateSpeedLabel();
         speed.ValueChanged += (_, _) =>
         {
-            speed.Header = $"动画速度 · {speed.Value / 100:0.0}×";
+            UpdateSpeedLabel();
             if (_refreshingControls) return;
             _media.Set("quickCardAnimationSpeedPercent", (int)Math.Round(speed.Value));
             Changed();
         };
         RegisterSettingReadback(speed, _media, "quickCardAnimationSpeedPercent", () => {
             speed.Value = ReadAnimationSpeed();
-            speed.Header = $"动画速度 · {speed.Value / 100:0.0}×";
+            UpdateSpeedLabel();
         });
-        motion.Children.Add(speed);
-        motion.Children.Add(Copy("0.5× 更慢，3× 更快；默认 1.5×。"));
+
         var frameRates = QuickCards.FrameRates;
-        var frameRate = new ComboBox { Header = "目标帧率", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var frameRate = new ComboBox { Header = "目标帧率", HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
         foreach (var fps in frameRates) frameRate.Items.Add(fps == 0 ? "跟随屏幕（最高 240 FPS）" : $"{fps} FPS");
         var selectedFps = frameRates.IndexOf((int)_media.Number("quickCardAnimationFps"));
         frameRate.SelectedIndex = selectedFps >= 0 ? selectedFps : 0;
@@ -321,12 +347,20 @@ public sealed partial class SettingsWindow
             var index = frameRates.IndexOf((int)_media.Number("quickCardAnimationFps"));
             frameRate.SelectedIndex = index >= 0 ? index : 0;
         });
-        motion.Children.Add(frameRate);
-        motion.Children.Add(Copy("目标帧率也控制实时液态玻璃的背景采样频率。较高帧率更流畅，也会增加资源消耗；实际帧率受屏幕和系统负载影响。系统关闭动画时仍立即显示或隐藏。"));
+        var speedField = new StackPanel { Spacing = 6 };
+        speedField.Children.Add(speed);
+        speedField.Children.Add(Copy("0.5× 至 3×，默认 1.5×。系统关闭动画时，卡片立即显示或隐藏。", 13));
+        var frameRateField = new StackPanel { Spacing = 6 };
+        frameRateField.Children.Add(frameRate);
+        frameRateField.Children.Add(Copy("目标帧率也控制实时液态玻璃的背景采样频率。高帧率更流畅，也更耗资源。实际帧率受屏幕和系统负载影响。", 13));
+        motion.Children.Add(ResponsiveFields([speedField, frameRateField]));
+    }
 
-        var performance = Section("后台资源", "程序启动后会静默预加载一次卡片。常驻模式继续在后台更新画面；按需模式完成预加载后停止隐藏绘制，闲置 10 分钟后释放窗口和绘图缓存。");
+    private void RenderQuickCardResources()
+    {
+        var performance = Section("后台资源", "两种模式都会在启动时静默预加载一次卡片。");
         var modes = new[] { "Resident", "OnDemand" };
-        var mode = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var mode = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0, VerticalAlignment = VerticalAlignment.Top };
         mode.Items.Add("常驻（优先速度）");
         mode.Items.Add("按需（优先内存）");
         mode.SelectedIndex = Array.IndexOf(modes, _media.Text("quickCardResourceMode", "Resident")) is var selected && selected >= 0 ? selected : 0;
@@ -342,8 +376,10 @@ public sealed partial class SettingsWindow
             var index = Array.IndexOf(modes, _media.Text("quickCardResourceMode", "Resident"));
             mode.SelectedIndex = index >= 0 ? index : 0;
         });
-        performance.Children.Add(mode);
-        performance.Children.Add(Copy("常驻模式占用更多内存，隐藏时不播放动画；按需模式释放资源后，再次打开需要重新准备画面。"));
+        var details = new StackPanel { Spacing = 4 };
+        details.Children.Add(Copy("常驻模式在卡片隐藏时继续更新画面，不播放动画。", 13));
+        details.Children.Add(Copy("按需模式在隐藏时停止绘制，闲置 10 分钟后释放窗口和绘图缓存，再次打开时重新加载。", 13));
+        performance.Children.Add(ResponsiveFields([mode, details]));
     }
 
     private void RenderQuickCardsWeather()
@@ -555,7 +591,7 @@ public sealed partial class SettingsWindow
             }
         }
         else _pointerReorder?.ClearRowPreview();
-        _saveStatus.Text = target is null ? "拖到左/右任意格子上调整布局；Esc 取消。" : "释放到高亮格子以应用新的卡片布局。";
+        SetHeaderStatus(target is null ? "拖到任一列 · Esc 取消" : "松开放到高亮位置");
     }
 
     private void FinishQuickCardDrag(string id, Windows.Foundation.Point point)

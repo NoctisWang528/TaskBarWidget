@@ -189,6 +189,14 @@ internal static class UiLayoutProbe
     {
         var pageHost = VisualTree.Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "settings-content-host"));
         var chrome = VisualTree.Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "settings-page-chrome"));
+        var heading = VisualTree.Walk(chrome).OfType<TextBlock>().Single(text => Equals(text.Tag, "settings-heading"));
+        var status = VisualTree.Walk(chrome).OfType<TextBlock>().Single(text => Equals(text.Tag, "settings-save-status"));
+        var titlePoint = heading.TransformToVisual(chrome).TransformPoint(default);
+        var statusPoint = status.TransformToVisual(chrome).TransformPoint(default);
+        if (heading.ActualWidth <= 0 || status.ActualWidth <= 0 ||
+            titlePoint.X + heading.ActualWidth > statusPoint.X || statusPoint.X + status.ActualWidth > chrome.ActualWidth ||
+            Math.Abs(titlePoint.Y + heading.ActualHeight / 2 - statusPoint.Y - status.ActualHeight / 2) > 2)
+            throw new InvalidOperationException("Heading and save feedback must share a row without overlapping.");
         var viewportWidth = scroll.ViewportWidth > 0 ? scroll.ViewportWidth : scroll.ActualWidth;
         var expectedWidth = Math.Min(1088, viewportWidth);
         var tolerance = 2 / (content.XamlRoot?.RasterizationScale ?? 1);

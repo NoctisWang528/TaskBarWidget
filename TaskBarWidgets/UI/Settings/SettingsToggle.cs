@@ -41,13 +41,12 @@ internal static class SettingsToggle
     {
         var labels = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         labels.Children.Add(new TextBlock { Text = label, FontSize = 14, TextWrapping = TextWrapping.Wrap });
-        if (!string.IsNullOrWhiteSpace(description)) labels.Children.Add(new TextBlock
+        if (!string.IsNullOrWhiteSpace(description)) labels.Children.Add(UiThemeStyles.Apply(new TextBlock
         {
             Text = description,
             FontSize = 12,
-            Opacity = .72,
             TextWrapping = TextWrapping.Wrap
-        });
+        }, "CardTextSecondary"));
 
         var row = new Grid
         {

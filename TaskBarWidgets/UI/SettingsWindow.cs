@@ -28,16 +28,21 @@ public sealed partial class SettingsWindow : Window
     private readonly Windows.UI.ViewManagement.AccessibilitySettings _accessibility = new();
     private bool _highContrastSubscriptionAttempted, _highContrastSubscribed;
     private readonly Grid _titleBar = new() { Height = 48, Tag = "settings-title-bar" };
-    private readonly TextBlock _titleBarText = new() { Text = "TaskBarWidgets — 设置", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _titleBarText = new() { FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly Image _titleBarIcon = new() { Width = 16, Height = 16, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center };
     private JsonObject _schema = new();
-    private readonly NavigationView _navigation = new() { IsSettingsVisible = false, IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed, PaneDisplayMode = NavigationViewPaneDisplayMode.Auto, OpenPaneLength = 224, PaneTitle = "TaskBarWidgets" };
+    private readonly NavigationView _navigation = new() { IsSettingsVisible = false, IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed, PaneDisplayMode = NavigationViewPaneDisplayMode.Auto, OpenPaneLength = 224 };
     private readonly SplitView _split = new() { PanePlacement = SplitViewPanePlacement.Right, DisplayMode = SplitViewDisplayMode.Overlay, OpenPaneLength = 352, Tag = "settings-split" };
-    private readonly StackPanel _page = new() { Spacing = 16, Margin = new Thickness(24, 16, 24, 28), Tag = "settings-content" };
+    private readonly StackPanel _page = new() { Spacing = 14, Margin = new Thickness(24, 10, 24, 28), Tag = "settings-content" };
     private readonly StackPanel _properties = new() { Spacing = 12, Margin = new Thickness(20) };
-    private readonly TextBlock _heading = new() { FontSize = 26, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    private readonly TextBlock _heading = new() { FontSize = 25, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        Tag = "settings-heading", VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly InfoBar _notice = new() { IsOpen = true, IsClosable = false, Message = "正在读取设置…" };
-    private readonly TextBlock _saveStatus = new() { Text = "正在连接…", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _saveStatus = UiThemeStyles.Apply(new TextBlock { Text = "正在连接…", FontSize = 12,
+        Tag = "settings-save-status", VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right,
+        TextWrapping = TextWrapping.Wrap }, "CardTextSecondary");
+    private readonly FontIcon _saveIndicator = UiThemeStyles.Apply(new FontIcon { FontSize = 13,
+        VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed }, "SettingsStatusIcon");
     private ModuleLayout? _layout;
     private StackPanel? _preview;
     private ScrollViewer? _pageScroll;
@@ -130,31 +135,39 @@ public sealed partial class SettingsWindow : Window
             if (args.SelectedItem is NavigationViewItem item && item.Tag is string id)
                 EnterPage(id, explicitEntry: true);
         };
-        var toolbar = new Grid { ColumnSpacing = 12, Margin = new Thickness(24, 8, 24, 8) };
-        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        toolbar.Children.Add(_saveStatus);
-        Grid.SetColumn(_retrySync, 1); toolbar.Children.Add(_retrySync);
         InitializeSettingsSync();
         var body = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch, Tag = "settings-page-viewport" };
-        void UpdateNavigationInset(NavigationViewDisplayMode mode) => body.Margin = new Thickness(0, mode == NavigationViewDisplayMode.Minimal ? 40 : 0, 0, 0);
-        _navigation.DisplayModeChanged += (_, args) => UpdateNavigationInset(args.DisplayMode);
-        UpdateNavigationInset(_navigation.DisplayMode);
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
         var chrome = new Grid { MaxWidth = 1088, HorizontalAlignment = HorizontalAlignment.Stretch, Tag = "settings-page-chrome" };
         chrome.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         chrome.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        chrome.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _heading.Margin = new Thickness(24, 20, 24, 12); chrome.Children.Add(_heading);
-        _notice.Margin = new Thickness(24, 0, 24, 0); Grid.SetRow(_notice, 1); chrome.Children.Add(_notice);
-        Grid.SetRow(toolbar, 2); chrome.Children.Add(toolbar);
+
+        var header = new Grid { ColumnSpacing = 14, MinHeight = 40 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var status = new Grid { ColumnSpacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
+        status.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        status.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        status.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        AutomationProperties.SetHeadingLevel(_heading, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
+        AutomationProperties.SetLiveSetting(_saveStatus, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        AutomationProperties.SetAccessibilityView(_saveIndicator, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        status.Children.Add(_saveIndicator);
+        Grid.SetColumn(_saveStatus, 1); status.Children.Add(_saveStatus);
+        Grid.SetColumn(_retrySync, 2); status.Children.Add(_retrySync);
+        header.Children.Add(_heading);
+        Grid.SetColumn(status, 1); header.Children.Add(status);
+        // Minimal navigation overlays the top-left corner with its menu button.
+        void UpdateNavigationInset(NavigationViewDisplayMode mode) =>
+            header.Margin = mode == NavigationViewDisplayMode.Minimal
+                ? new Thickness(54, 0, 18, 4) : new Thickness(24, 12, 18, 4);
+        _navigation.DisplayModeChanged += (_, args) => UpdateNavigationInset(args.DisplayMode);
+        UpdateNavigationInset(_navigation.DisplayMode);
+        chrome.Children.Add(header);
+        _notice.Margin = new Thickness(24, 6, 24, 4); Grid.SetRow(_notice, 1); chrome.Children.Add(_notice);
         body.Children.Add(chrome);
 
-        // ScrollViewer measures its content unconstrained on the scrolling axis.
-        // Keep the host explicitly as wide as the viewport so the 1088-DIP cap
-        // centers content instead of letting Grid settle on the left edge.
         var pageHost = new Grid { MaxWidth = 1088, Tag = "settings-content-host" };
         pageHost.Children.Add(_page);
         var scroll = new ScrollViewer
@@ -248,6 +261,7 @@ public sealed partial class SettingsWindow : Window
         };
         _titleBarIcon.Source = new BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "TaskBarWidgets.ico")));
         identity.Children.Add(_titleBarIcon);
+        _titleBarText.Text = Title;
         identity.Children.Add(_titleBarText);
         _titleBar.Children.Add(identity);
         _titleBar.Loaded += (_, _) => SetTitleBar(_titleBar);
@@ -667,10 +681,19 @@ public sealed partial class SettingsWindow : Window
         var empty = _loaded && _layout is not null && !_layout.Modules.Any(module => _layout.Enabled(module.Id));
         _retrySync.Visibility = _syncFailed ? Visibility.Visible : Visibility.Collapsed;
         _retrySync.IsEnabled = !_busy && !_aiUsageMutating && _weatherPage is not { Committing: true };
-        _saveStatus.Text = _busy || _aiUsageMutating || _weatherPage?.Committing == true ? "正在同步…"
-            : _syncFailed ? "未保存，请重试" : empty ? "请至少保留一个显示模块。"
-            : pending ? "等待自动保存…" : HasWeatherDraft() ? "请完成城市选择或连接验证" : "已自动保存";
+        if (_busy || _aiUsageMutating || _weatherPage?.Committing == true) SetHeaderStatus("正在同步…", "\uE895");
+        else if (_syncFailed) SetHeaderStatus("未保存", "\uE7BA");
+        else if (empty) SetHeaderStatus("请至少保留一个显示模块", "\uE7BA");
+        else if (pending) SetHeaderStatus("等待自动保存…", "\uE823");
+        else if (HasWeatherDraft()) SetHeaderStatus("请选择城市或验证连接", "\uE823");
+        else SetHeaderStatus("已自动保存", "\uE73E");
         if (_weatherPage is not null) UpdateWeatherButtons(_weatherPage);
+    }
+    private void SetHeaderStatus(string text, string? glyph = null)
+    {
+        if (_saveStatus.Text != text) _saveStatus.Text = text;
+        _saveIndicator.Visibility = glyph is null ? Visibility.Collapsed : Visibility.Visible;
+        if (glyph is not null) _saveIndicator.Glyph = glyph;
     }
     private void Changed(bool layoutChanged = false)
     {
@@ -798,17 +821,22 @@ public sealed partial class SettingsWindow : Window
     private static bool SameChoice(JsonNode? first, JsonNode? second) => JsonNode.DeepEquals(first, second) || Text(first) == Text(second);
     private StackPanel Section(string title, string? description = null)
     {
-        var stack = new StackPanel { Spacing = 10, Margin = new Thickness(16) };
-        var header = new StackPanel { Spacing = 4, Margin = new Thickness(16, 12, 16, 12) };
-        header.Children.Add(new TextBlock { Text = title, FontSize = 17, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        var stack = new StackPanel { Spacing = 10 };
+        var header = new StackPanel { Spacing = 3 };
+        var heading = new TextBlock { Text = title, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetHeadingLevel(heading, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
+        header.Children.Add(heading);
         if (!string.IsNullOrWhiteSpace(description)) header.Children.Add(Copy(description));
-        var card = new Grid(); card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        card.Children.Add(UiThemeStyles.Apply(new Border { Child = header, BorderThickness = new Thickness(0, 0, 0, 1) }, "SettingsDivider"));
-        Grid.SetRow(stack, 1); card.Children.Add(stack);
-        _page.Children.Add(UiThemeStyles.Apply(new Border { Child = card, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1) }, "SettingsSurface"));
+        var card = new StackPanel { Spacing = 12, Padding = new Thickness(16, 14, 16, 16) };
+        card.Children.Add(header);
+        card.Children.Add(stack);
+        _page.Children.Add(UiThemeStyles.Apply(new Border { Child = card, CornerRadius = new CornerRadius(12),
+            BorderThickness = new Thickness(1) }, "SettingsSurface"));
         return stack;
     }
-    private static TextBlock Copy(string text, double size = 12) => new() { Text = text, FontSize = size, Opacity = .72, TextWrapping = TextWrapping.Wrap };
+    private static TextBlock Copy(string text, double size = 12) =>
+        UiThemeStyles.Apply(new TextBlock { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap }, "CardTextSecondary");
     private Button ActionButton(string label, Func<Task> action)
     {
         var button = new Button { Content = label, MinHeight = 32 }; button.Click += async (_, _) => await GuardAsync(action); return button;

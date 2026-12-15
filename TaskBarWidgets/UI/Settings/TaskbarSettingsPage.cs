@@ -35,26 +35,27 @@ public sealed partial class SettingsWindow
     }
     private void RenderTaskbar()
     {
-        var preview = Section("任务栏预览", "预览数值为示例，组合行与实际任务栏一致；透明背景使用对比底色示意。");
-        _preview = new StackPanel { Tag = "TaskbarPreview", Spacing = 2, Padding = new Thickness(12), MinWidth = 48, MinHeight = 48, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
-        var previewScroll = new ScrollViewer { Content = _preview, MinHeight = 64, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollMode = ScrollMode.Disabled };
-        _previewFrame = UiThemeStyles.Apply(new Border { Tag = "TaskbarPreviewFrame", Child = previewScroll, MinHeight = 68, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Background = new SolidColorBrush(PreviewBackdrop()) }, "SettingsStroke");
+        var preview = Section("任务栏预览", "示例数值随布局更新。透明背景用对比色示意。");
+        _preview = new StackPanel { Tag = "TaskbarPreview", Spacing = 2, Padding = new Thickness(12), MinWidth = 48, MinHeight = 48, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var previewScroll = new ScrollViewer { Content = _preview, MinHeight = 64, HorizontalContentAlignment = HorizontalAlignment.Center, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollMode = ScrollMode.Disabled };
+        _previewFrame = UiThemeStyles.Apply(new Border { Tag = "TaskbarPreviewFrame", Child = previewScroll, MinHeight = 68, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Background = new SolidColorBrush(PreviewBackdrop()) }, "SettingsStroke");
         preview.Children.Add(_previewFrame);
         RenderPreview();
-        var combinations = Section("显示组合", "从模块池拖入组合行即可启用；拖动调整先后或移到另一行。单击模块打开右侧属性。");
+        var combinations = Section("显示组合", "拖动模块调整位置，点按模块编辑标签和颜色。");
         if (NativeFields().FirstOrDefault(field => Text(field["key"]) == "taskbar.horizontal_arrange") is { } mode)
         {
             var descriptor = (JsonObject)mode.DeepClone();
-            descriptor["label"] = "单行组合（关闭后上下两行按列对齐）";
+            descriptor["label"] = "单行显示";
+            descriptor["description"] = "关闭后分两行显示，上下按列对齐。";
             combinations.Children.Add(FieldEditor(descriptor, _native));
         }
         var lanes = new StackPanel { Spacing = 10 };
         combinations.Children.Add(lanes);
-        var pool = Section("可用模块", "拖入组合行启用。移除的模块返回这里，标签与颜色继续保留。");
+        var pool = Section("可用模块", "拖入上方组合即可显示。拖回这里会保留标签和颜色。");
         var available = new GridView { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = false, HorizontalAlignment = HorizontalAlignment.Stretch };
         var allAdded = Copy("所有模块均已加入组合。");
         pool.Children.Add(allAdded);
-        var poolSurface = UiThemeStyles.Apply(new Border { Child = available, MinHeight = 52, Padding = new Thickness(4), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6) }, "SettingsStroke");
+        var poolSurface = UiThemeStyles.Apply(new Border { Child = available, MinHeight = 52, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9) }, "SettingsStroke");
         pool.Children.Add(poolSurface);
         void RefreshLayout()
         {
@@ -68,12 +69,20 @@ public sealed partial class SettingsWindow
                 lanes.Children.Clear();
                 for (var row = 0; row < rowCount; row++)
                 {
-                    lanes.Children.Add(Copy(rowCount == 1 ? "单行组合" : row == 0 ? "上行组合" : "下行组合"));
+                    var lane = new Grid { ColumnSpacing = 12 };
+                    lane.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    lane.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    var label = Copy(rowCount == 1 ? "单行" : row == 0 ? "上行" : "下行", 13);
+                    label.VerticalAlignment = VerticalAlignment.Center;
+                    lane.Children.Add(label);
                     var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, MinHeight = 38 };
                     var viewer = new ScrollViewer { Content = chips, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
-                    var drop = UiThemeStyles.Apply(new Border { Tag = "ModuleLane:" + row, Child = viewer, MinHeight = 52, Padding = new Thickness(8), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1) }, "SettingsStroke");
+                    var drop = UiThemeStyles.Apply(new Border { Tag = "ModuleLane:" + row, Child = viewer, MinHeight = 52, Padding = new Thickness(7, 6, 7, 6), CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1) }, "SettingsSourceSurface");
+                    AutomationProperties.SetName(viewer, label.Text + "组合");
                     _moduleDropTargets.Add(new ModuleDropTarget(drop, row, chips));
-                    lanes.Children.Add(drop);
+                    Grid.SetColumn(drop, 1);
+                    lane.Children.Add(drop);
+                    lanes.Children.Add(lane);
                 }
                 _moduleDropTargets.Add(new ModuleDropTarget(poolSurface, null, null));
             }
@@ -120,7 +129,7 @@ public sealed partial class SettingsWindow
             children.Insert(i, button);
         }
         while (children.Count > buttons.Length) children.RemoveAt(children.Count - 1);
-        if (buttons.Length == 0) children.Add(Copy("将模块拖到此处，或在模块属性中点击添加。"));
+        if (buttons.Length == 0) children.Add(Copy("拖入模块或从属性中添加"));
     }
     private string TaskbarLayoutSignature() => System.Text.Json.JsonSerializer.Serialize(new {
         SingleRow = _layout?.SingleRow,
@@ -187,8 +196,8 @@ public sealed partial class SettingsWindow
         }
         foreach (var target in _moduleDropTargets)
             if (target != destination && target.Row is null) target.Surface.ClearValue(Border.BorderBrushProperty);
-        _saveStatus.Text = destination is null ? "拖到组合行或模块池 · Esc 取消" :
-            destination.Row is null ? "移回模块池，保留配置" : $"移至第 {destination.Row + 1} 行 · Esc 取消";
+        SetHeaderStatus(destination is null ? "拖到组合或可用模块 · Esc 取消" :
+            destination.Row is null ? "移回可用模块，保留设置" : $"移至第 {destination.Row + 1} 行 · Esc 取消");
     }
     private bool ContainsPoint(FrameworkElement element, Windows.Foundation.Point point)
     {
@@ -266,7 +275,7 @@ public sealed partial class SettingsWindow
     private static Color AccentColor() => Application.Current.Resources.TryGetValue("SystemAccentColor", out var accent) && accent is Color color ? color : Color.FromArgb(255, 0, 120, 212);
     private PointerDragButton ModuleChip(Settings.DisplayModule module)
     {
-        var button = new PointerDragButton { Content = module.Name, DragLabel = module.Name, Height = 32, MinHeight = 32, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(2), Tag = module.Id };
+        var button = new PointerDragButton { Content = module.Name, DragLabel = module.Name, CornerRadius = new CornerRadius(8), Height = 32, MinHeight = 32, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(2), Tag = module.Id };
         AutomationProperties.SetName(button, module.Name + "，单击编辑属性；Alt 加方向键移动，Delete 移除，Enter 打开属性");
         ToolTipService.SetToolTip(button, "拖动加入组合或排序；单击编辑属性");
         button.Click += (_, _) => OpenModule(module.Id);
