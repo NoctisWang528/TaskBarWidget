@@ -7,12 +7,10 @@
 
 #include "NetworkInfoDlg.h"
 #include "afxwin.h"
-#include "StaticEx.h"
 #include "Common.h"
 #include "TaskBarDlg.h"
 
 #include "HistoryTrafficDlg.h"
-#include "OptionsDlg.h"
 #include "PictureStatic.h"
 #include "IconSelectDlg.h"
 #include "DrawCommon.h"
@@ -182,10 +180,6 @@ protected:
     void LoadHistoryTraffic();
     void BackupHistoryTrafficFile();
 
-    void _OnOptions(int tab, CWnd* pParent);   //打开“选项”对话框的处理，tab：打开时切换的标签
-
-    void ApplySettings(COptionsDlg& optionsDlg);
-
     void SetItemPosition();     //设置显示的4个项目的位置
 
     void LoadBackGroundImage();
@@ -203,7 +197,6 @@ protected:
     //应用一个皮肤
 
 public:
-    //void ApplySettings();
     bool IsTemperatureNeeded() const;       //判断是否需要显示温度信息
 
 protected:
@@ -248,7 +241,6 @@ public:
     afx_msg void OnMouseMove(UINT nFlags, CPoint point);
     afx_msg void OnLButtonDblClk(UINT nFlags, CPoint point);
     afx_msg void OnOptions();
-    afx_msg void OnOptions2();
 protected:
     afx_msg LRESULT OnExitmenuloop(WPARAM wParam, LPARAM lParam);
 public:
@@ -272,7 +264,6 @@ public:
     afx_msg void OnPluginManage();
     afx_msg void OnOpenTaskManager();
 protected:
-    afx_msg LRESULT OnSettingsApplied(WPARAM wParam, LPARAM lParam);
 public:
     afx_msg void OnDisplaySettings();
     afx_msg void OnLButtonUp(UINT nFlags, CPoint point);

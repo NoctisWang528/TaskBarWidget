@@ -46,6 +46,12 @@ class ArchitectureTests(unittest.TestCase):
         self.write("Native/Builtins/include/PluginInterface.h")
         self.assertIn("duplicate ABI", self.inspect()[1])
 
+    def test_settings_belong_to_winui_while_native_details_are_allowed(self):
+        self.write("Native/TrafficMonitor/Info.h", "class CPluginInfoDlg : public CBaseDialog {};")
+        self.assertEqual((set(), ""), self.inspect())
+        self.write("Native/TrafficMonitor/Legacy.h", "class CPluginUpdateHelper {};")
+        self.assertIn("retired settings path", self.inspect()[1])
+
     def test_shared_protocol_code_is_a_leaf(self):
         self.write("Native/Ipc/Frame.h", '#include <string>')
         self.write("Native/Cards/Renderer.cpp", '#include "../Ipc/Frame.h"')

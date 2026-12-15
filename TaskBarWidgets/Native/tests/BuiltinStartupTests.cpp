@@ -15,6 +15,29 @@ int wmain()
 {
     if (!AfxWinInit(GetModuleHandleW(nullptr), nullptr, GetCommandLineW(), SW_HIDE)) return 1;
     AfxSetResourceHandle(GetModuleHandleW(nullptr));
+    // Exercise the actual compiled resources. History, ordering and info remain native.
+    for (int id : { IDD_TRAFFICMONITOR_DIALOG, IDD_TASK_BAR_DIALOG, IDD_TASK_BAR_DIALOG_NOREDIRECTIONBITMAP,
+        IDD_ABOUTBOX, IDD_HISTORY_TRAFFIC_DIALOG, IDD_HISTORY_TRAFFIC_LIST_DIALOG,
+        IDD_HISTORY_TRAFFIC_CALENDAR_DIALOG, IDD_ICON_SELECT_DIALOG, IDD_NETWORK_INFO_DIALOG,
+        IDD_MESSAGE_DIALOG, IDD_SELECT_ORDER_DIALOG })
+    {
+        if (!FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_DIALOG))
+        {
+            std::cerr << "Missing native dialog " << id << "\n";
+            return 10;
+        }
+    }
+    // Settings and built-in configuration are owned by WinUI. Do not restore the
+    // former options, taskbar, general or plugin manager templates from upstream.
+    for (int id : { 147, 150, 155, 332 })
+    {
+        if (FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_DIALOG))
+        {
+            std::cerr << "Legacy settings dialog " << id << " is still linked\n";
+            return 11;
+        }
+    }
+
     const auto battery = BatteryTMPluginGetInstance();
     const auto power = PowerTMPluginGetInstance();
     const auto weather = WeatherTMPluginGetInstance();

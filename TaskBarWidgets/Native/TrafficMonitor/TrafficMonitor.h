@@ -20,7 +20,6 @@
 #include "TaskBarDlgDrawCommon.h"
 #include "DllFunctions.h"
 #include "StrTable.h"
-#include "PluginUpdateHelper.h"
 #include "PluginInterface.h"
 #include "../include/Runtime/WinUiDependencyCheck.h"
 
@@ -91,7 +90,6 @@ public:
     CPluginManager m_plugins;
     CDllFunctions m_dll_functions;
     CStrTable m_str_table;
-    CPluginUpdateHelper m_plugin_update;
 
     CMenu m_main_menu;          //主窗口右键菜单
     CMenu m_main_menu_plugin;   //右击主窗口插件区域的右键菜单

@@ -16,7 +16,6 @@
 #include "Test.h"
 #include "WIC.h"
 #include "auto_start_helper.h"
-#include "AppAlreadyRuningDlg.h"
 #include "WindowsSettingHelper.h"
 
 #include "SettingsHelper.h"

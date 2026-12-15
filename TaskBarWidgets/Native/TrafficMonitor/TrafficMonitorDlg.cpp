@@ -8,7 +8,6 @@
 #include "TrafficMonitorDlg.h"
 #include "afxdialogex.h"
 #include "Test.h"
-#include "PluginManagerDlg.h"
 #include "SetItemOrderDlg.h"
 #include "WindowsSettingHelper.h"
 #include "PluginInfoDlg.h"
@@ -110,7 +109,7 @@ BEGIN_MESSAGE_MAP(CTrafficMonitorDlg, CDialog)
     ON_WM_MOUSEMOVE()
     ON_WM_LBUTTONDBLCLK()
     ON_COMMAND(ID_OPTIONS, &CTrafficMonitorDlg::OnOptions)
-    ON_COMMAND(ID_OPTIONS2, &CTrafficMonitorDlg::OnOptions2)
+    ON_COMMAND(ID_OPTIONS2, &CTrafficMonitorDlg::OnOptions)
     ON_MESSAGE(WM_EXITMENULOOP, &CTrafficMonitorDlg::OnExitmenuloop)
     ON_COMMAND(ID_CHANGE_NOTIFY_ICON, &CTrafficMonitorDlg::OnChangeNotifyIcon)
     ON_COMMAND(ID_ALOW_OUT_OF_BORDER, &CTrafficMonitorDlg::OnAlowOutOfBorder)
@@ -127,7 +126,6 @@ BEGIN_MESSAGE_MAP(CTrafficMonitorDlg, CDialog)
     ON_COMMAND(ID_PLUGIN_MANAGE, &CTrafficMonitorDlg::OnPluginManage)
     ON_MESSAGE(WM_REOPEN_TASKBAR_WND, &CTrafficMonitorDlg::OnReopenTaksbarWnd)
     ON_COMMAND(ID_OPEN_TASK_MANAGER, &CTrafficMonitorDlg::OnOpenTaskManager)
-    ON_MESSAGE(WM_SETTINGS_APPLIED, &CTrafficMonitorDlg::OnSettingsApplied)
     ON_COMMAND(ID_DISPLAY_SETTINGS, &CTrafficMonitorDlg::OnDisplaySettings)
     ON_WM_LBUTTONUP()
     ON_COMMAND(ID_REFRESH_CONNECTION_LIST, &CTrafficMonitorDlg::OnRefreshConnectionList)
@@ -687,28 +685,6 @@ void CTrafficMonitorDlg::BackupHistoryTrafficFile()
     // 直接备份当前文件（当前文件是最新的，包含最新的数据）
     // 备份文件可能包含"未来"的记录，但恢复时会自动清理，所以总是备份当前文件即可
     CopyFile(latest_file_path.c_str(), backup_file_path.c_str(), FALSE);
-}
-
-void CTrafficMonitorDlg::_OnOptions(int tab, CWnd* pParent)
-{
-    COptionsDlg optionsDlg(tab, pParent);
-
-    //将选项设置数据传递给选项设置对话框
-    if (COptionsDlg::GetUniqueHandel(OPTION_DLG_NAME) == NULL)     //确保此时选项设置对话框已经关闭
-    {
-        optionsDlg.m_tab2_dlg.m_data = theApp.m_taskbar_data;
-        optionsDlg.m_tab3_dlg.m_data = theApp.m_general_data;
-    }
-
-    if (optionsDlg.DoModal() == IDOK)
-    {
-        ApplySettings(optionsDlg);
-    }
-}
-
-void CTrafficMonitorDlg::ApplySettings(COptionsDlg& optionsDlg)
-{
-    ApplyUnifiedSettings(optionsDlg.m_tab2_dlg.m_data, optionsDlg.m_tab3_dlg.m_data);
 }
 
 bool CTrafficMonitorDlg::ApplyUnifiedSettings(const TaskBarSettingData& taskbar, const GeneralSettingData& general, bool network_changed,
@@ -2215,7 +2191,7 @@ afx_msg LRESULT CTrafficMonitorDlg::OnNotifyIcon(WPARAM wParam, LPARAM lParam)
         if (IsTaskbarWndValid() && m_tBarDlg->m_media_host)
             m_tBarDlg->m_media_host->TogglePanel();
         else
-            OnOptions2();
+            OnOptions();
     }
     return 0;
 }
@@ -2389,7 +2365,7 @@ LRESULT CTrafficMonitorDlg::OnTaskBarCreated(WPARAM wParam, LPARAM lParam)
 void CTrafficMonitorDlg::OnShowMainWnd()
 {
     ShowWindow(SW_HIDE);
-    OnOptions2();
+    OnOptions();
 }
 
 
@@ -2457,13 +2433,6 @@ void CTrafficMonitorDlg::OnLButtonDblClk(UINT nFlags, CPoint point)
 
 
 void CTrafficMonitorDlg::OnOptions()
-{
-    NativeMediaHost::OpenSettings();
-}
-
-
-//通过任务栏窗口的右键菜单打开“选项”对话框
-void CTrafficMonitorDlg::OnOptions2()
 {
     NativeMediaHost::OpenSettings();
 }
@@ -2676,17 +2645,6 @@ LRESULT CTrafficMonitorDlg::OnReopenTaksbarWnd(WPARAM wParam, LPARAM lParam)
 void CTrafficMonitorDlg::OnOpenTaskManager()
 {
     ShellExecuteW(NULL, _T("open"), (theApp.m_system_dir + L"\\Taskmgr.exe").c_str(), NULL, NULL, SW_NORMAL);       //打开任务管理器
-}
-
-
-afx_msg LRESULT CTrafficMonitorDlg::OnSettingsApplied(WPARAM wParam, LPARAM lParam)
-{
-    COptionsDlg* pOptionsDlg = (COptionsDlg*)wParam;
-    if (pOptionsDlg != nullptr)
-    {
-        ApplySettings(*pOptionsDlg);
-    }
-    return 0;
 }
 
 

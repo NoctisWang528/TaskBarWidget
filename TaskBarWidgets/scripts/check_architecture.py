@@ -65,6 +65,10 @@ def check_native(root, edges, errors):
         # The project uses local paths, Native/include and a few bare header names.
         # System and generated SDK headers are resolved by the integration build.
         code = source.read_text(encoding="utf-8-sig", errors="replace")
+        if owner == "trafficmonitor" and re.search(
+                r"(?m)^\s*(?:class\s+(?:COptionsDlg|CPluginManagerDlg|CPluginUpdateHelper)\b"
+                r"|#\s*define\s+WM_SETTINGS_APPLIED\b)", code):
+            errors.append(f"Native/{path}: retired settings path, route commands through NativeMediaHost.OpenSettings")
         for match in INCLUDE.finditer(code):
             name = normalized(match[1])
             if owner in {"cards", "ipc"} and re.fullmatch(r"afx\w*\.h", name):

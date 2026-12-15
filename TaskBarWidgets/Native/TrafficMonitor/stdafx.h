@@ -72,7 +72,6 @@ using std::ofstream;
 #define WM_TASKBAR_WND_CLOSED (WM_USER+1006)        //任务栏窗口关闭时发送此消息
 #define WM_MONITOR_INFO_UPDATED (WM_USER+1007)        //监控信息已更新
 #define WM_REOPEN_TASKBAR_WND (WM_USER+1008)        //重新打开任务栏窗口
-#define WM_SETTINGS_APPLIED (WM_USER+1009)          //在选项设置中点击了“应用”按钮
 
 #define WM_NEXT_USER_MSG (WM_USER+1011)
 
