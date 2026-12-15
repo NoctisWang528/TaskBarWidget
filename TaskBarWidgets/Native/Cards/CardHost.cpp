@@ -351,6 +351,7 @@ namespace Cards
 
         void Run(std::promise<bool> ready);
         bool EnsureGraphics();
+        CardEnvironment BuildEnvironment();
         void CreateCards();
         void PlaceGroup(bool animate, bool showAll, bool reflow = false);
         void MoveGroup(float offset);
@@ -453,10 +454,8 @@ namespace Cards
         return false;
     }
 
-    void CardHost::Impl::CreateCards()
+    CardEnvironment CardHost::Impl::BuildEnvironment()
     {
-        if (popup && popup->Visible() && !config.IsEnabled(popupMenu == L"sources" ? Kind::Media : Kind::Device))
-            CloseMenu();
         CardEnvironment environment;
         environment.allowLiveCapture = !diagnosticOffscreen;
         environment.graphics = &graphics;
@@ -469,12 +468,17 @@ namespace Cards
         environment.material = previewMica ? previewMaterial : config.material;
         if (previewMica) environment.mica.vivid = previewVivid;
         environment.fontFamily = config.font.empty() ? L"Microsoft YaHei UI" : config.font;
-        for (Kind kind : { Kind::Weather, Kind::Traffic, Kind::Device, Kind::Media, Kind::Update, Kind::PeripheralBattery, Kind::AiUsage })
+        return environment;
+    }
+
+    void CardHost::Impl::CreateCards()
+    {
+        if (popup && popup->Visible() && !config.IsEnabled(popupMenu == L"sources" ? Kind::Media : Kind::Device))
+            CloseMenu();
+        const auto environment = BuildEnvironment();
+        for (Kind kind : AllKinds)
         {
-            const bool enabled = kind == Kind::Update ? snapshot.update.Visible() : config.IsEnabled(kind) &&
-                (kind != Kind::PeripheralBattery || snapshot.peripheralBattery.Visible()) &&
-                (kind != Kind::AiUsage || snapshot.aiUsage.Visible());
-            if (!enabled) { cards.erase(kind); continue; }
+            if (!snapshot.CanDisplay(kind)) { cards.erase(kind); continue; }
             if (cards.find(kind) != cards.end()) continue;
             auto card = std::make_unique<CardWindow>(kind, *this);
             if (!card->Create(environment, instance))
@@ -513,18 +517,7 @@ namespace Cards
     void CardHost::Impl::UpdateEnvironment(bool force)
     {
         if ((reducedMotion || highContrast) && groupMoving) StopGroupMotion(true);
-        CardEnvironment environment;
-        environment.allowLiveCapture = !diagnosticOffscreen;
-        environment.graphics = &graphics;
-        environment.compositor = compositor;
-        environment.device = device;
-        environment.dark = previewTheme ? previewDark : snapshot.toolWindowTheme == 1 ? false : snapshot.toolWindowTheme == 2 ? true : dark;
-        environment.highContrast = highContrast;
-        environment.reducedMotion = reducedMotion;
-        environment.mica = previewMica ? previewTuning : config.mica;
-        environment.material = previewMica ? previewMaterial : config.material;
-        if (previewMica) environment.mica.vivid = previewVivid;
-        environment.fontFamily = config.font.empty() ? L"Microsoft YaHei UI" : config.font;
+        const auto environment = BuildEnvironment();
         for (auto& [kind, card] : cards)
         {
             UNREFERENCED_PARAMETER(kind);
@@ -1141,18 +1134,7 @@ namespace Cards
         const bool continuing = groupMoving && groupReflowFrom.empty();
         StopGroupMotion(false);
         const bool resize = reflow && visible && !animate && !continuing && !reducedMotion && !highContrast;
-        CardEnvironment environment;
-        environment.allowLiveCapture = !diagnosticOffscreen;
-        environment.graphics = &graphics;
-        environment.compositor = compositor;
-        environment.device = device;
-        environment.dark = previewTheme ? previewDark : snapshot.toolWindowTheme == 1 ? false : snapshot.toolWindowTheme == 2 ? true : dark;
-        environment.highContrast = highContrast;
-        environment.reducedMotion = reducedMotion;
-        environment.mica = previewMica ? previewTuning : config.mica;
-        environment.material = previewMica ? previewMaterial : config.material;
-        if (previewMica) environment.mica.vivid = previewVivid;
-        environment.fontFamily = config.font.empty() ? L"Microsoft YaHei UI" : config.font;
+        const auto environment = BuildEnvironment();
 
         std::map<Kind, float> heights;
         for (const auto& [kind, card] : cards)
@@ -1160,10 +1142,10 @@ namespace Cards
             if (Layout::AutoHeight(kind))
                 heights[kind] = Paint::MeasureHeight(kind, snapshot, environment, Layout::WidthDip(kind), card->PeripheralPage());
         }
-        const bool updateVisible = snapshot.update.Visible();
+        const bool updateVisible = snapshot.CanDisplay(Kind::Update);
         auto visibleConfig = config;
-        visibleConfig.enabled[L"peripheralBattery"] = config.IsEnabled(Kind::PeripheralBattery) && snapshot.peripheralBattery.Visible();
-        visibleConfig.enabled[L"aiUsage"] = config.IsEnabled(Kind::AiUsage) && snapshot.aiUsage.Visible();
+        visibleConfig.enabled[L"peripheralBattery"] = snapshot.CanDisplay(Kind::PeripheralBattery);
+        visibleConfig.enabled[L"aiUsage"] = snapshot.CanDisplay(Kind::AiUsage);
         const auto placement = Layout::PlaceGroup(visibleConfig, heights, anchor, owner, updateVisible,
             Paint::MeasureHeight(Kind::Update, snapshot, environment, Layout::UpdateCardWidth));
         if (!placement.valid)
@@ -1282,7 +1264,7 @@ namespace Cards
             KillTimer(window, IdleTimer);
             idleArmed = false;
         }
-        if (visible && config.IsEnabled(Kind::AiUsage) && snapshot.aiUsage.Visible()) SetTimer(window, AiUsageTimer, 60000, nullptr);
+        if (visible && snapshot.CanDisplay(Kind::AiUsage)) SetTimer(window, AiUsageTimer, 60000, nullptr);
         else KillTimer(window, AiUsageTimer);
     }
 
@@ -1413,10 +1395,10 @@ namespace Cards
     void CardHost::Impl::RefreshSnapshot(const Protocol::Changes& changes)
     {
         const bool aiLayout = changes.aiUsage &&
-            ((Card(Kind::AiUsage) != nullptr) != (config.IsEnabled(Kind::AiUsage) && snapshot.aiUsage.Visible()));
+            ((Card(Kind::AiUsage) != nullptr) != snapshot.CanDisplay(Kind::AiUsage));
         const auto* peripheral = Card(Kind::PeripheralBattery);
         const bool peripheralLayout = changes.peripheralBattery &&
-            ((peripheral != nullptr) != (config.IsEnabled(Kind::PeripheralBattery) && snapshot.peripheralBattery.Visible()) ||
+            ((peripheral != nullptr) != snapshot.CanDisplay(Kind::PeripheralBattery) ||
                 (peripheral && (peripheral->CurrentSnapshot().peripheralBattery.mode != snapshot.peripheralBattery.mode ||
                     peripheral->CurrentSnapshot().peripheralBattery.Selected().size() != snapshot.peripheralBattery.Selected().size())));
         for (auto& [kind, card] : cards)
@@ -1439,16 +1421,6 @@ namespace Cards
         }
         if (visible && (changes.config || changes.update || changes.weather || changes.audio || peripheralLayout || aiLayout))
             PlaceGroup(false, true, peripheralLayout || aiLayout || !groupReflowFrom.empty());
-        // A ready update must never open the group by itself: the update card only
-        // joins the layout while the user already has cards open.
-        if (changes.update && !snapshot.update.Visible() && visible)
-        {
-            for (const auto& slot : std::vector<Kind>{ Kind::Update })
-            {
-                auto* card = Card(slot);
-                if (card) card->Hide(true);
-            }
-        }
         ScheduleWarmup();
     }
 
@@ -2112,18 +2084,7 @@ namespace Cards
     {
         if (items.empty()) return;
         if (!popup) popup = std::make_unique<CardPopup>();
-        CardEnvironment environment;
-        environment.allowLiveCapture = !diagnosticOffscreen;
-        environment.graphics = &graphics;
-        environment.compositor = compositor;
-        environment.device = device;
-        environment.dark = previewTheme ? previewDark : snapshot.toolWindowTheme == 1 ? false : snapshot.toolWindowTheme == 2 ? true : dark;
-        environment.highContrast = highContrast;
-        environment.reducedMotion = reducedMotion;
-        environment.mica = previewMica ? previewTuning : config.mica;
-        environment.material = previewMica ? previewMaterial : config.material;
-        if (previewMica) environment.mica.vivid = previewVivid;
-        environment.fontFamily = config.font.empty() ? L"Microsoft YaHei UI" : config.font;
+        const auto environment = BuildEnvironment();
         if (!popup->Create(instance, environment))
         {
             popup.reset();
@@ -2260,7 +2221,7 @@ namespace Cards
                 else if (keys == WarmupTimer) self->WarmHiddenCards();
                 else if (keys == AiUsageTimer)
                 {
-                    if (self->visible && self->config.IsEnabled(Kind::AiUsage) && self->snapshot.aiUsage.Visible())
+                    if (self->visible && self->snapshot.CanDisplay(Kind::AiUsage))
                         self->client.Request(L"getAiUsage", {}, L"aiUsage");
                     else KillTimer(window, AiUsageTimer);
                 }

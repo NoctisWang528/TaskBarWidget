@@ -48,11 +48,21 @@ namespace Cards
 
     bool KindFromId(const std::wstring& id, Kind& kind)
     {
-        for (Kind candidate : { Kind::Weather, Kind::Traffic, Kind::Device, Kind::Media, Kind::PeripheralBattery, Kind::AiUsage })
+        // The update card has its own fixed column, outside the user order.
+        for (Kind candidate : AllKinds)
         {
-            if (id == IdOf(candidate)) { kind = candidate; return true; }
+            if (candidate != Kind::Update && id == IdOf(candidate)) { kind = candidate; return true; }
         }
         return false;
+    }
+
+    bool Snapshot::CanDisplay(Kind kind) const
+    {
+        if (kind == Kind::Update) return update.Visible();
+        if (!config.IsEnabled(kind)) return false;
+        if (kind == Kind::PeripheralBattery) return peripheralBattery.Visible();
+        if (kind == Kind::AiUsage) return aiUsage.Visible();
+        return true;
     }
 
     bool Config::IsEnabled(Kind kind) const

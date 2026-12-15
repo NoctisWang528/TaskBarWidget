@@ -24,6 +24,9 @@ namespace Cards
         AiUsage = 6,
     };
 
+    inline constexpr Kind AllKinds[]{ Kind::Weather, Kind::Traffic, Kind::Device, Kind::Media,
+        Kind::Update, Kind::PeripheralBattery, Kind::AiUsage };
+
     const wchar_t* IdOf(Kind kind);
     bool KindFromId(const std::wstring& id, Kind& kind);
 
@@ -385,6 +388,8 @@ namespace Cards
         std::wstring statusText;
         int toolWindowTheme{ 0 }; // AppSettings: System=0, Light=1, Dark=2.
         bool connected{ false };
+
+        bool CanDisplay(Kind kind) const;
     };
 
     enum class RequestKind

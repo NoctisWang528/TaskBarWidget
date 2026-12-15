@@ -991,6 +991,26 @@ int wmain(int argc, wchar_t** argv)
         }
         if (argc == 2 && wcscmp(argv[1], L"--host-contract") == 0)
         {
+            {
+                using namespace Cards;
+                Snapshot state;
+                Kind kind{};
+                Require(!KindFromId(L"update", kind), "updates never enter user layout");
+                for (const auto& id : state.config.order)
+                    Require(KindFromId(id, kind) && id == IdOf(kind), "all configurable card IDs round trip");
+                Require(!state.CanDisplay(Kind::Update) && !state.CanDisplay(Kind::PeripheralBattery) &&
+                    !state.CanDisplay(Kind::AiUsage), "optional cards need data");
+                state.update.phase = L"ready";
+                auto& device = state.peripheralBattery.devices.emplace_back();
+                device.id = L"fixture";
+                device.showInCard = device.canRead = true;
+                state.aiUsage.enabledServices[L"openai"] = true;
+                Require(state.CanDisplay(Kind::Update) && state.CanDisplay(Kind::PeripheralBattery) &&
+                    state.CanDisplay(Kind::AiUsage), "optional cards have data");
+                state.config.enabled[L"peripheralBattery"] = state.config.enabled[L"aiUsage"] = false;
+                Require(!state.CanDisplay(Kind::PeripheralBattery) && !state.CanDisplay(Kind::AiUsage),
+                    "disabled optional cards stay hidden");
+            }
             CheckStartupPreloadData();
             // Start returns as soon as the STA can take work. Exercise both
             // commands before any hidden preparation timer can fire.
