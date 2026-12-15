@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [int]$IntervalSeconds = 1,
-    [int]$DurationSeconds = 60,
+    [ValidateRange(1, 2147483647)][int]$IntervalSeconds = 1,
+    [ValidateRange(1, 2147483647)][int]$DurationSeconds = 60,
     [string]$Label = 'unspecified',
     [string]$BuildDirectory,
     [string]$OutputDirectory,
@@ -75,7 +75,7 @@ namespace Footprint
         private const uint MoreData = 0x800007D2;
         private const uint FormatLarge = 0x00000400;
 
-        private static List<Item> Read(IntPtr counter)
+        private static Dictionary<string, long> Read(IntPtr counter)
         {
             uint size = 0;
             uint count = 0;
@@ -85,11 +85,15 @@ namespace Footprint
             try
             {
                 if (PdhGetFormattedCounterArrayW(counter, FormatLarge, ref size, out count, buffer) != 0) return null;
-                var items = new List<Item>((int)count);
+                var items = new Dictionary<string, long>((int)count, StringComparer.OrdinalIgnoreCase);
                 var stride = Marshal.SizeOf(typeof(Item));
                 for (var i = 0; i < count; i++)
                 {
-                    items.Add((Item)Marshal.PtrToStructure(new IntPtr(buffer.ToInt64() + (i * stride)), typeof(Item)));
+                    var item = (Item)Marshal.PtrToStructure(IntPtr.Add(buffer, i * stride), typeof(Item));
+                    // PDH_CSTATUS_VALID_DATA and PDH_CSTATUS_NEW_DATA are the only usable readings.
+                    if (item.Status > 1 || item.Name == IntPtr.Zero) continue;
+                    var name = Marshal.PtrToStringUni(item.Name);
+                    if (!string.IsNullOrEmpty(name)) items[name] = item.Value;
                 }
                 return items;
             }
@@ -114,13 +118,14 @@ namespace Footprint
                 if (PdhCollectQueryData(query) != 0) return null;
                 var idItems = Read(ids);
                 var setItems = Read(sets);
-                if (idItems == null || setItems == null || idItems.Count != setItems.Count) return null;
-                var map = new Dictionary<int, long>(idItems.Count);
-                for (var i = 0; i < idItems.Count; i++)
+                if (idItems == null || setItems == null) return null;
+                var map = new Dictionary<int, long>();
+                // A missing instance in one counter must not shift the following processes.
+                foreach (var instance in idItems)
                 {
-                    var pid = (int)idItems[i].Value;
-                    if (pid <= 0) continue;
-                    map[pid] = setItems[i].Value;
+                    long bytes;
+                    int pid = (int)instance.Value;
+                    if (pid > 0 && setItems.TryGetValue(instance.Key, out bytes)) map[pid] = bytes;
                 }
                 return map;
             }
@@ -192,6 +197,7 @@ function Measure-Series {
 
 # --- resolve targets -------------------------------------------------------
 $targets = @()
+$buildPrefix = $BuildDirectory.TrimEnd('\') + '\'
 foreach ($name in $ProcessNames) {
     $running = @(Get-Process -Name $name -ErrorAction SilentlyContinue)
     if ($running.Count -eq 0) {
@@ -205,7 +211,10 @@ foreach ($name in $ProcessNames) {
     $process = $running[0]
     $path = $null
     try { $path = $process.Path } catch { }
-    if (-not $AllowAnyProcessPath -and $path -and -not [IO.Path]::GetFullPath($path).StartsWith($BuildDirectory, [StringComparison]::OrdinalIgnoreCase)) {
+    if (-not $AllowAnyProcessPath -and -not $path) {
+        throw "Cannot verify the installation path of '$name'. Refusing to attribute an unknown process to this build."
+    }
+    if (-not $AllowAnyProcessPath -and -not [IO.Path]::GetFullPath($path).StartsWith($buildPrefix, [StringComparison]::OrdinalIgnoreCase)) {
         throw "'$name' runs from '$path', which is outside $BuildDirectory. Refusing to sample another installation."
     }
     $targets += [pscustomobject]@{ Name = $name; Id = $process.Id; Path = $path }
@@ -217,6 +226,7 @@ $buildInfo = $null
 try {
     $buildInfo = Get-Content -LiteralPath (Join-Path $BuildDirectory 'build-info.json') -Raw | ConvertFrom-Json
 } catch { }
+$buildVersion = if ($buildInfo.version) { $buildInfo.version } else { $buildInfo.ProductVersion }
 $gitCommit = $null
 try { $gitCommit = (& git -C $productRoot rev-parse HEAD 2>$null) } catch { }
 $gitBranch = $null
@@ -224,7 +234,7 @@ try { $gitBranch = (& git -C $productRoot rev-parse --abbrev-ref HEAD 2>$null) }
 
 Write-Host "Label: $Label"
 Write-Host "Build: $BuildDirectory"
-if ($buildInfo) { Write-Host ("Version: {0}" -f $buildInfo.ProductVersion) }
+if ($buildVersion) { Write-Host ("Version: {0}" -f $buildVersion) }
 Write-Host ("Duration: {0}s at {1}s intervals, {2} process(es)" -f $DurationSeconds, $IntervalSeconds, $targets.Count)
 foreach ($target in $targets) { Write-Host ("  {0} pid={1} {2}" -f $target.Name, $target.Id, $target.Path) }
 
@@ -239,8 +249,9 @@ $warnings = New-Object System.Collections.ArrayList
 $samplingStartedAt = Get-Date
 $stopwatch = [Diagnostics.Stopwatch]::StartNew()
 
-for ($tick = 0; $tick -lt $DurationSeconds; $tick++) {
-    $elapsedBefore = $stopwatch.Elapsed.TotalSeconds
+$sampleCount = [int][math]::Ceiling($DurationSeconds / [double]$IntervalSeconds)
+for ($tick = 0; $tick -lt $sampleCount; $tick++) {
+    if ($tick -gt 0 -and $stopwatch.Elapsed.TotalSeconds -ge $DurationSeconds) { break }
     $privateMap = $null
     try { $privateMap = [Footprint.PrivateWorkingSet]::Snapshot() } catch { }
     foreach ($target in $targets) {
@@ -267,9 +278,11 @@ for ($tick = 0; $tick -lt $DurationSeconds; $tick++) {
             CpuSeconds      = $sample.CpuSeconds
         })
     }
-    $targetSeconds = ($tick + 1) * $IntervalSeconds
-    $remaining = $targetSeconds - $stopwatch.Elapsed.TotalSeconds
-    if ($remaining -gt 0) { Start-Sleep -Milliseconds ([int][math]::Round($remaining * 1000)) }
+    $targetSeconds = [math]::Min([double]$DurationSeconds, ($tick + 1.0) * $IntervalSeconds)
+    while ($stopwatch.Elapsed.TotalSeconds -lt $targetSeconds) {
+        $remainingMs = [math]::Ceiling(($targetSeconds - $stopwatch.Elapsed.TotalSeconds) * 1000)
+        if ($remainingMs -gt 0) { Start-Sleep -Milliseconds ([int][math]::Min([double][int]::MaxValue, $remainingMs)) }
+    }
 }
 $stopwatch.Stop()
 $samplingFinishedAt = Get-Date
@@ -278,6 +291,9 @@ $samplingFinishedAt = Get-Date
 $summaries = @()
 foreach ($target in $targets) {
     $processRows = @($rows | Where-Object { $_.Id -eq $target.Id } | Sort-Object Tick)
+    if ($processRows.Count -lt $sampleCount) {
+        [void]$warnings.Add("$($target.Name): recorded $($processRows.Count) of $sampleCount planned samples.")
+    }
     if ($processRows.Count -eq 0) { continue }
     $starts = @($processRows | Select-Object -ExpandProperty StartTime -Unique)
     if ($starts.Count -gt 1) { [void]$warnings.Add("$($target.Name) restarted during sampling; the series is not one instance.") }
@@ -446,11 +462,13 @@ $result = [pscustomobject]@{
     Label           = $Label
     GeneratedAt     = (Get-Date).ToString('o')
     BuildDirectory  = $BuildDirectory
-    BuildVersion    = $(if ($buildInfo) { $buildInfo.ProductVersion } else { $null })
+    BuildVersion    = $buildVersion
     GitCommit       = $gitCommit
     GitBranch       = $gitBranch
     IntervalSeconds = $IntervalSeconds
     DurationSeconds = $DurationSeconds
+    PlannedSamples  = $sampleCount
+    ElapsedSeconds  = $stopwatch.Elapsed.TotalSeconds
     SamplingStarted = $samplingStartedAt.ToString('o')
     SamplingFinished= $samplingFinishedAt.ToString('o')
     Processes       = $summaries
@@ -468,7 +486,7 @@ function Format-Bytes([double]$value) {
 }
 
 Write-Host ''
-Write-Host ("Footprint [{0}] {1} s, {2} samples per process" -f $Label, $DurationSeconds, $DurationSeconds)
+Write-Host ("Footprint [{0}] {1:N2} s" -f $Label, $stopwatch.Elapsed.TotalSeconds)
 $primary = foreach ($summary in $summaries) {
     $ws = $summary.Metrics['WorkingSet']
     $pws = $summary.Metrics['PrivateWorkingSet']
@@ -479,14 +497,15 @@ $primary = foreach ($summary in $summaries) {
     [pscustomobject]@{
         Process        = $summary.Process
         Pid            = $summary.Id
+        Samples        = $summary.Samples
         'WS start'     = Format-Bytes $ws.First
         'WS end'       = Format-Bytes $ws.Last
         'dWS'          = ('{0:N2} MB' -f ($ws.Delta / 1MB))
         'WS MB/slope'  = ('{0:N3}' -f ($ws.SlopePerSecond / 1MB))
-        'PWS start'    = Format-Bytes $pws.First
-        'PWS end'      = Format-Bytes $pws.Last
-        'dPWS'         = ('{0:N2} MB' -f ($pws.Delta / 1MB))
-        'PWS MB/slope' = ('{0:N3}' -f ($pws.SlopePerSecond / 1MB))
+        'PWS start'    = if ($pws) { Format-Bytes $pws.First } else { 'N/A' }
+        'PWS end'      = if ($pws) { Format-Bytes $pws.Last } else { 'N/A' }
+        'dPWS'         = if ($pws) { '{0:N2} MB' -f ($pws.Delta / 1MB) } else { 'N/A' }
+        'PWS MB/slope' = if ($pws) { '{0:N3}' -f ($pws.SlopePerSecond / 1MB) } else { 'N/A' }
         'Commit end'   = Format-Bytes $commit.Last
         'dCommit'      = ('{0:N2} MB' -f ($commit.Delta / 1MB))
         'Commit MB/slope' = ('{0:N3}' -f ($commit.SlopePerSecond / 1MB))
@@ -530,5 +549,5 @@ elseif (-not $SkipInternalMetrics) {
 
 foreach ($warning in $warnings) { Write-Warning $warning }
 Write-Host ("Results: {0}" -f $jsonPath)
-Write-Host ("Raw per-second samples: {0}" -f $csvPath)
+Write-Host ("Raw samples: {0}" -f $csvPath)
 if ($rawMetricLines.Count -gt 0) { Write-Host ("Raw counter lines: {0}" -f $rawPath) }

@@ -28,6 +28,7 @@ try {
     Invoke-Regression 'architecture-tests' { python -B scripts/check_architecture.tests.py }
     & "$PSScriptRoot/check-factory-defaults.ps1"
     Invoke-Regression 'history-import-tests' { & "$PSScriptRoot/import-traffic-history.tests.ps1" }
+    Invoke-Regression 'footprint-tests' { & "$PSScriptRoot/measure-footprint.tests.ps1" }
     Invoke-Regression 'peripheral-sync-tests' { python -B tests/PeripheralHost.Tests/test_sync.py }
 
     & "$PSScriptRoot/sync-vigil-watt.ps1" -Check
