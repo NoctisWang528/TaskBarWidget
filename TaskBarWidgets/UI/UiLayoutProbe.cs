@@ -17,7 +17,7 @@ namespace TaskBarWidgets.UI;
 // PNGs are visual-tree captures with a solid fallback; system Mica is not captured.
 internal static class UiLayoutProbe
 {
-    internal static async Task<List<object>> RunAsync(SettingsWindow window, string fixturePath, string outputDirectory)
+    internal static async Task<List<object>> RunAsync(SettingsWindow window, string fixturePath, string outputDirectory, bool skipPointer)
     {
         Directory.CreateDirectory(outputDirectory);
         var content = (FrameworkElement)window.Content;
@@ -68,7 +68,9 @@ internal static class UiLayoutProbe
                 checks.Add(new { kind = "previewSharedColumnEdits", widthBefore = before, widthAfter = changed.ActualWidth, fontSize = fontSize.Value, itemSpace = changed.ColumnSpacing, columns = editedColumns, drawer });
                 window.LoadValidationData(fixture["native"]!.AsObject(), fixture["media"]!.AsObject());
                 window.ShowPage("taskbar"); await SettleAsync(content);
-                checks.Add(await UiPointerProbe.RunAsync(window));
+                // Busy desktops can opt out before even reading pointer state.
+                if (skipPointer) checks.Add(new { kind = "modulePointerMessages", available = false, reason = "skippedByRequest" });
+                else checks.Add(await UiPointerProbe.RunAsync(window));
                 window.LoadValidationData(fixture["native"]!.AsObject(), fixture["media"]!.AsObject());
                 window.ShowPage("taskbar"); await SettleAsync(content);
             }

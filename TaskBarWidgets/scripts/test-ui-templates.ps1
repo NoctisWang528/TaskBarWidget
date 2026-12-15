@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$OutputDirectory)
+param([string]$OutputDirectory, [switch]$SkipPointer)
 $ErrorActionPreference = 'Stop'
 $productRoot = Split-Path -Parent $PSScriptRoot
 $directory = & (Join-Path $PSScriptRoot 'resolve-app-directory.ps1') -Directory $OutputDirectory
@@ -15,9 +15,13 @@ if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report }
 # offscreen, with no switcher entries, Window.Activate calls, or foreground request.
 $fixture = Join-Path $productRoot 'UI.Validation\settings-fixture.json'
 . (Join-Path $PSScriptRoot 'shared-runtime-process.ps1')
-$start = New-SharedRuntimeProcess $directory 'UI/TaskBarWidgets.UI.exe' @('--validate-templates','--result',$report,'--fixture',$fixture)
+$arguments = @('--validate-templates','--result',$report,'--fixture',$fixture)
+if ($SkipPointer) { $arguments += '--skip-pointer' }
+$start = New-SharedRuntimeProcess $directory 'UI/TaskBarWidgets.UI.exe' $arguments
 $probe = [Diagnostics.Process]::Start($start)
-if (-not $probe.WaitForExit(60000)) { Stop-Process -Id $probe.Id; throw 'UI template probe timed out; only its process was stopped.' }
+# Multiple real XAML windows, four viewport passes and debounce round trips
+# can take over a minute on a busy desktop. The process still has a hard cap.
+if (-not $probe.WaitForExit(120000)) { Stop-Process -Id $probe.Id; throw 'UI template probe timed out; only its process was stopped.' }
 # A late event from a closed window can terminate the dispatcher before it writes
 # the report. Do not let a zero exit code or a subsequent COM error hide the cause.
 if ((Test-Path -LiteralPath $errorLog) -and (Get-Item -LiteralPath $errorLog).Length -gt $previousErrorBytes) {
@@ -116,7 +120,7 @@ foreach ($surface in $ai.providerScreenshots) {
     if (-not (Test-Path -LiteralPath $surface.png)) { throw 'AI provider screenshot was not captured.' }
 }
 $sync = $result.settingsAutoSync
-foreach ($check in @('coalescedEdits','newerEditsPreserved','inPlaceReadback','failureRetainsDraft','closeFlushesChanges')) {
+foreach ($check in @('cardModeRoundTrip','coalescedEdits','newerEditsPreserved','inPlaceReadback','failureRetainsDraft','closeFlushesChanges')) {
     if ($sync.$check -ne $true) { throw "Settings autosync check failed: $check" }
 }
 if ($sync.realSettingsTouched -ne $false) { throw 'Settings autosync probe touched real settings.' }

@@ -51,7 +51,8 @@ internal static class UiTemplateProbe
             var fixtureIndex = Array.IndexOf(args, "--fixture");
             if (fixtureIndex >= 0 && fixtureIndex + 1 < args.Length)
             {
-                layoutChecks = await UiLayoutProbe.RunAsync(settings, args[fixtureIndex + 1], Path.Combine(AppContext.BaseDirectory, "..", "ui-layout-check"));
+                layoutChecks = await UiLayoutProbe.RunAsync(settings, args[fixtureIndex + 1],
+                    Path.Combine(AppContext.BaseDirectory, "..", "ui-layout-check"), args.Contains("--skip-pointer"));
                 var fixture = JsonNode.Parse(await File.ReadAllTextAsync(args[fixtureIndex + 1]))!.AsObject();
                 peripheralSettings = await SettingsWindow.ProbePeripheralBatteryControlsAsync(
                     fixture["native"]!.AsObject(), fixture["media"]!.AsObject(),

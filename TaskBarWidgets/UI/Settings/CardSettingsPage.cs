@@ -324,6 +324,7 @@ public sealed partial class SettingsWindow
         mode.Items.Add("按需（优先内存）");
         mode.SelectedIndex = Array.IndexOf(modes, _media.Text("quickCardResourceMode", "Resident")) is var selected && selected >= 0 ? selected : 0;
         AutomationProperties.SetName(mode, "后台资源模式");
+        AutomationProperties.SetAutomationId(mode, "setting-quickCardResourceMode");
         mode.SelectionChanged += (_, _) =>
         {
             if (_refreshingControls || mode.SelectedIndex < 0) return;

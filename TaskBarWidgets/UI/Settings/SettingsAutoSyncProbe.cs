@@ -34,6 +34,30 @@ public sealed partial class SettingsWindow
             UiTemplateProbe.ShowOffscreen(window, 1180, 820);
             await Task.Delay(100);
             window._settingsSyncEnabled = true;
+            // Drive the actual resource-mode editor, including its debounce and
+            // readback. This probe never connects to an installed backend.
+            window.NavigateTo("quickCards");
+            window._root.UpdateLayout();
+            var resourceMode = WalkTheme(window._page).OfType<ComboBox>().Single(box =>
+                AutomationProperties.GetAutomationId(box) == "setting-quickCardResourceMode");
+            var resourcePage = window.PageRenderCount;
+            if (resourceMode.SelectedIndex != 0) throw new InvalidOperationException("Missing resource mode must default to Resident.");
+            using (var modeTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+            {
+                foreach (var (index, expectedMode) in new[] { (1, "OnDemand"), (0, "Resident") })
+                {
+                    resourceMode.SelectedIndex = index;
+                    while (media["quickCardResourceMode"]?.ToString() != expectedMode ||
+                           window._media.Pending.Count > 0 || !window._settingsSyncTask.IsCompleted)
+                        await Task.Delay(20, modeTimeout.Token);
+                    if (resourceMode.SelectedIndex != index || window.PageRenderCount != resourcePage)
+                        throw new InvalidOperationException("Card mode readback replaced the page or reverted the control.");
+                }
+            }
+            if (writes != 2) throw new InvalidOperationException("Resource-mode switches must save once per change.");
+            writes = 0;
+            window.NavigateTo("displayArea");
+            window._root.UpdateLayout();
             var renders = window.PageRenderCount;
             var page = window._page.Children.First();
             var editor = WalkTheme(window._page).OfType<NumberBox>()
@@ -71,7 +95,7 @@ public sealed partial class SettingsWindow
             await window.CloseWithPendingChangesAsync();
             if (!window._shutdown || media["coverSize"]?.GetValue<double>() != 80)
                 throw new InvalidOperationException("Closing did not flush the last debounced edit.");
-            return new { coalescedEdits = true, newerEditsPreserved = true, inPlaceReadback = true,
+            return new { cardModeRoundTrip = true, coalescedEdits = true, newerEditsPreserved = true, inPlaceReadback = true,
                 failureRetainsDraft = true, closeFlushesChanges = true, realSettingsTouched = false };
         }
         finally { if (!window._closed) window.Shutdown(); }
