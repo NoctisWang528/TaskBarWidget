@@ -9,12 +9,34 @@ public sealed class CardSnapshotBuilderTests
     [Fact]
     public void MaterialConfigurationPreservesMicaAndRevision()
     {
-        var settings = new TaskbarLyrics.App.AppSettings { CardMaterial = "LiquidGlass", CardGlassBlur = 0.72, CardMicaTintOpacity = 0.23 };
+        var settings = new TaskbarLyrics.App.AppSettings
+        {
+            QuickCardOrder = ["media", "weather"], QuickCardColumns = new() { ["media"] = 1 },
+            QuickCardEnabled = new() { ["weather"] = false }, CardFontFamily = "Test",
+            QuickCardAnimationSpeedPercent = 80, QuickCardAnimationFps = 60,
+            CardMaterial = "LiquidGlass", CardGlassBlur = 0.72, CardMicaVivid = true,
+            CardMicaTintOpacity = 0.23, CardMicaLuminosityOpacity = 0.34,
+            CardMicaDarkTintOpacity = 0.45, CardMicaDarkLuminosityOpacity = 0.56,
+        };
         var builder = new CardSnapshotBuilder();
         var first = JsonSerializer.SerializeToElement(builder.DescribeConfiguration(settings));
         Assert.Equal("LiquidGlass", first.GetProperty("material").GetString());
         Assert.Equal(0.72, first.GetProperty("glassBlur").GetDouble());
-        Assert.Equal(0.23, first.GetProperty("mica").GetProperty("tintOpacity").GetDouble());
+        Assert.Equal(1, first.GetProperty("revision").GetInt64());
+        Assert.Equal(settings.QuickCardOrder, first.GetProperty("order").Deserialize<string[]>());
+        Assert.Equal(1, first.GetProperty("columns").GetProperty("media").GetInt32());
+        Assert.False(first.GetProperty("enabled").GetProperty("weather").GetBoolean());
+        Assert.Equal("Resident", first.GetProperty("resourceMode").GetString());
+        Assert.Equal("Test", first.GetProperty("font").GetString());
+        Assert.Equal(80, first.GetProperty("animationSpeedPercent").GetInt32());
+        Assert.Equal(60, first.GetProperty("animationFps").GetInt32());
+        var mica = first.GetProperty("mica");
+        Assert.True(mica.GetProperty("vivid").GetBoolean());
+        Assert.Equal(0.23, mica.GetProperty("tintOpacity").GetDouble());
+        Assert.Equal(0.34, mica.GetProperty("luminosityOpacity").GetDouble());
+        Assert.Equal(0.45, mica.GetProperty("darkTintOpacity").GetDouble());
+        Assert.Equal(0.56, mica.GetProperty("darkLuminosityOpacity").GetDouble());
+        Assert.Equal(first.GetRawText(), JsonSerializer.Serialize(builder.DescribeConfiguration(settings)));
         settings.CardMaterial = "Solid";
         builder.BumpConfiguration();
         var next = JsonSerializer.SerializeToElement(builder.DescribeConfiguration(settings));

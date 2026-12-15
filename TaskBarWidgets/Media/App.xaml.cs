@@ -27,7 +27,7 @@ public partial class App : System.Windows.Application
     private NativeSettingsClient? _nativeSettings;
     private UiHostBridge? _ui;
     private NativeCardBridge? _cards;
-    private CardSnapshotBuilder? _cardSnapshot;
+    private readonly CardSnapshotBuilder _cardSnapshot = new();
     private PeripheralBatteryService? _peripherals;
     private HidPeripheralBatteryProvider? _hidPeripherals;
     private AiUsageHub _aiUsage = null!;
@@ -92,7 +92,6 @@ public partial class App : System.Windows.Application
             // The native card front-end is a second, card-only client. It shares
             // this one implementation of audio/media/weather/history so the two
             // front-ends can never disagree about device state.
-            _cardSnapshot = new CardSnapshotBuilder();
             _aiUsage.Changed += () =>
             {
                 if (!_shutdownRequested && !Dispatcher.HasShutdownStarted)
@@ -236,10 +235,10 @@ public partial class App : System.Windows.Application
 
     // ---- native card channel -------------------------------------------------
 
-    internal object BuildCardSnapshot() => _cardSnapshot?.Build(Settings, _media!, _lastAudio,
-        _updates?.Snapshot ?? _updateUnavailable, _cards?.Connected == true, (int)Settings.ToolWindowTheme, _peripherals?.Snapshot,
-        _aiUsage.Snapshot)
-        ?? new { connected = false };
+    private object BuildCardSnapshot() => _media is null
+        ? new { connected = false }
+        : _cardSnapshot.Build(Settings, _media, _lastAudio, _updates?.Snapshot ?? _updateUnavailable,
+            _cards?.Connected == true, (int)Settings.ToolWindowTheme, _peripherals?.Snapshot, _aiUsage.Snapshot);
 
     // The native card front-end only gets the actions its widgets need: audio,
     // media transport, weather status/refresh, history, lyrics, update and the
@@ -273,16 +272,15 @@ public partial class App : System.Windows.Application
             case "getState":
                 return BuildCardSnapshot();
             case "getUpdateState":
-                return _cardSnapshot?.DescribeUpdate(_updates?.Snapshot ?? _updateUnavailable)
-                    ?? _updateUnavailable;
-            case "downloadUpdate": return _cardSnapshot!.DescribeUpdate(_updates?.Download() ?? _updateUnavailable);
-            case "cancelUpdateDownload": return _cardSnapshot!.DescribeUpdate(_updates?.CancelDownload() ?? _updateUnavailable);
+                return _cardSnapshot.DescribeUpdate(_updates?.Snapshot ?? _updateUnavailable);
+            case "downloadUpdate": return _cardSnapshot.DescribeUpdate(_updates?.Download() ?? _updateUnavailable);
+            case "cancelUpdateDownload": return _cardSnapshot.DescribeUpdate(_updates?.CancelDownload() ?? _updateUnavailable);
             case "installUpdate":
                 // Installation keeps its single confirmation path: the card starts
                 // the settings process on demand and the user confirms there. The
                 // card never installs on its own.
                 if (_ui is not null) await _ui.SendAsync("confirmInstallUpdate");
-                return _cardSnapshot!.DescribeUpdate(_updates?.Snapshot ?? _updateUnavailable);
+                return _cardSnapshot.DescribeUpdate(_updates?.Snapshot ?? _updateUnavailable);
             case "openSettings":
                 // Starts the WinUI settings process on demand; it exits when the
                 // last settings window closes.
@@ -306,13 +304,13 @@ public partial class App : System.Windows.Application
                 await _media.CommandAsync(command,
                     TryNumber(payload, "positionSeconds", out var position) ? position : null);
                 // The reply is the media block itself: the card applies it directly.
-                return _cardSnapshot!.DescribeMedia(_media);
+                return _cardSnapshot.DescribeMedia(_media);
             }
             case "getTrafficHistory":
             {
                 var history = await GetTrafficHistoryAsync(token);
                 if (!_cards.IsConnectionCurrent(generation)) throw new OperationCanceledException("卡片连接已失效。");
-                var traffic = _cardSnapshot!.SetTraffic(history);
+                var traffic = _cardSnapshot.SetTraffic(history);
                 _cards.PublishSnapshot();
                 return traffic;
             }
@@ -328,7 +326,7 @@ public partial class App : System.Windows.Application
                     await Task.Delay(350, token);
                     result = await _nativeSettings.RequestAsync("weatherCommand", JsonSerializer.SerializeToElement(new { operation = "result", jobId }), token);
                 }
-                var weather = _cardSnapshot!.SetWeather(result);
+                var weather = _cardSnapshot.SetWeather(result);
                 _cards.PublishSnapshot();
                 if (result.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False)
                     throw new InvalidOperationException(result.GetProperty("error").GetString() ?? "天气刷新失败。");
@@ -408,7 +406,7 @@ public partial class App : System.Windows.Application
             var generation = cards.ConnectionGeneration;
             var weather = await _nativeSettings.RequestAsync("weatherCommand", JsonSerializer.SerializeToElement(new { operation = "status" }), _stop.Token);
             if (!cards.IsConnectionCurrent(generation) || !ShouldRefreshCard("weather")) return;
-            _cardSnapshot!.SetWeather(weather);
+            _cardSnapshot.SetWeather(weather);
             cards.PublishSnapshot();
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or TimeoutException or OperationCanceledException or System.Runtime.InteropServices.COMException)
@@ -432,7 +430,7 @@ public partial class App : System.Windows.Application
             request.CancelAfter(TimeSpan.FromSeconds(5));
             var traffic = await GetTrafficHistoryAsync(request.Token);
             if (!cards.IsConnectionCurrent(generation) || !ShouldRefreshCard("traffic")) return;
-            _cardSnapshot!.SetTraffic(traffic);
+            _cardSnapshot.SetTraffic(traffic);
             cards.PublishSnapshot();
             succeeded = true;
         }
@@ -483,10 +481,10 @@ public partial class App : System.Windows.Application
                 !snapshot.Inputs.SequenceEqual(_lastAudio.Inputs))
             {
                 _lastAudio = snapshot;
-                _cardSnapshot!.BumpAudio();
+                _cardSnapshot.BumpAudio();
                 _cards?.PublishSnapshot();
             }
-            return _cardSnapshot!.DescribeAudio(snapshot, succeeded, message);
+            return _cardSnapshot.DescribeAudio(snapshot, succeeded, message);
         }
         finally { _audioRequests.Release(); }
     }
@@ -706,18 +704,7 @@ public partial class App : System.Windows.Application
     private Task ToggleNativeCardsAsync(double x, double y) => _pipe is not null
         ? _pipe.SendCommandAsync(new { version = 1, type = "command", action = "toggleCards", x, y }, _stop.Token)
         : Task.CompletedTask;
-    private object QuickCards() => new { order = Settings.QuickCardOrder, columns = Settings.QuickCardColumns, enabled = Settings.QuickCardEnabled,
-        resourceMode = Settings.QuickCardResourceMode.ToString(), font = Settings.CardFontFamily,
-        animationSpeedPercent = Settings.QuickCardAnimationSpeedPercent, animationFps = Settings.QuickCardAnimationFps,
-        material = Settings.CardMaterial, glassBlur = Settings.CardGlassBlur,
-        mica = new
-        {
-            vivid = Settings.CardMicaVivid,
-            tintOpacity = Settings.CardMicaTintOpacity,
-            luminosityOpacity = Settings.CardMicaLuminosityOpacity,
-            darkTintOpacity = Settings.CardMicaDarkTintOpacity,
-            darkLuminosityOpacity = Settings.CardMicaDarkLuminosityOpacity
-        } };
+
     internal void ShowLyricsWindow() => SendNativeCommand("showMedia");
     private void SendNativeCommand(string action)
     {
@@ -728,29 +715,8 @@ public partial class App : System.Windows.Application
     private void PublishCardConfiguration()
     {
         if (_pipe is null) return;
-        var quickCards = new
-        {
-            revision = _cardSnapshot?.ConfigurationRevision ?? 1,
-            order = Settings.QuickCardOrder,
-            columns = Settings.QuickCardColumns,
-            enabled = Settings.QuickCardEnabled,
-            resourceMode = Settings.QuickCardResourceMode.ToString(),
-            animationSpeedPercent = Settings.QuickCardAnimationSpeedPercent,
-            animationFps = Settings.QuickCardAnimationFps,
-            font = Settings.CardFontFamily,
-            material = Settings.CardMaterial,
-            glassBlur = Settings.CardGlassBlur,
-            mica = new
-            {
-                vivid = Settings.CardMicaVivid,
-                tintOpacity = Settings.CardMicaTintOpacity,
-                luminosityOpacity = Settings.CardMicaLuminosityOpacity,
-                darkTintOpacity = Settings.CardMicaDarkTintOpacity,
-                darkLuminosityOpacity = Settings.CardMicaDarkLuminosityOpacity,
-            },
-        };
         TaskObserver.Observe(_pipe.SendCommandAsync(new { version = 1, type = "command",
-            action = "quickCards", payload = quickCards }), "card configuration");
+            action = "quickCards", payload = _cardSnapshot.DescribeConfiguration(Settings) }), "card configuration");
     }
 
     // Card-only commands travel from the settings window to the native card host
@@ -838,7 +804,7 @@ public partial class App : System.Windows.Application
         NativeWindowTheme.SetMode(Settings.ToolWindowTheme);
         _media?.ApplySettings(Settings);
         _media?.ApplyTuning(Settings.SpectrumTuning);
-        _cardSnapshot?.BumpConfiguration();
+        _cardSnapshot.BumpConfiguration();
         PublishCardConfiguration();
         _cards?.PublishSnapshot();
         return true;

@@ -23,7 +23,6 @@ internal sealed class CardSnapshotBuilder
     internal long TrafficRevision => Interlocked.Read(ref _trafficRevision);
     internal long WeatherRevision => Interlocked.Read(ref _weatherRevision);
     internal long AudioRevision => Interlocked.Read(ref _audioRevision);
-    internal long ConfigurationRevision => Interlocked.Read(ref _configurationRevision);
 
     internal object SetTraffic(JsonElement payload)
     {
@@ -104,7 +103,7 @@ internal sealed class CardSnapshotBuilder
             animationSpeedPercent = settings.QuickCardAnimationSpeedPercent,
             animationFps = settings.QuickCardAnimationFps,
             font = settings.CardFontFamily,
-            revision = ConfigurationRevision,
+            revision = Interlocked.Read(ref _configurationRevision),
             material = settings.CardMaterial,
             glassBlur = settings.CardGlassBlur,
             mica = new
