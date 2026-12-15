@@ -4,8 +4,11 @@ $ErrorActionPreference = 'Stop'
 $productRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $testOutput = Join-Path $productRoot 'Native\Bin\Tests'
 $objects = Join-Path $productRoot 'Native\Obj\UpdateHealthTests'
-$evidence = Join-Path $productRoot ('artifacts\update-health-tests\' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $testOutput,$objects,$evidence -Force | Out-Null
+# The asInvoker handshake fixture adds a 64-character installation key and a
+# 32-character job ID. Leave room for Win32 process launch in linked checkouts.
+$evidence = Join-Path $productRoot ('artifacts\health-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
+New-Item -ItemType Directory -Path $testOutput,$objects -Force | Out-Null
+New-Item -ItemType Directory -Path $evidence | Out-Null
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $installation) { throw 'VS 2022 x64 C++ tools are required.' }
