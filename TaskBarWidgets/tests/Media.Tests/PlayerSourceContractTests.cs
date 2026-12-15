@@ -94,19 +94,48 @@ public sealed class PlayerSourceContractTests
     [InlineData("StartMenuExperienceHost.exe")]
     public void SystemSessionsCannotBeEnabledAsCustomPlayers(string id)
     {
-        using var provider = new SmtcMusicSessionProvider(() => 0);
-        provider.SetRecognitionOrder([id], [id], [id]);
-        Assert.False(provider.CanUseSource(id));
+        var recognition = new PlayerRecognition([id], [id], [id]);
+        Assert.False(recognition.TryResolveSession(id, out _));
     }
 
     [Fact]
     public void WithoutExplicitSettingsOnlyMusicAppsAreEnabled()
     {
-        using var provider = new SmtcMusicSessionProvider(() => 0);
-        provider.SetRecognitionOrder(null);
-        Assert.All(Ids[..^1], id => Assert.True(provider.CanUseSource(id)));
-        Assert.False(provider.CanUseSource("msedge.exe"));
-        provider.SetRecognitionOrder(null, Ids);
-        Assert.True(provider.CanUseSource("msedge.exe"));
+        var defaults = new PlayerRecognition(null, null, null);
+        Assert.All(Ids[..^1], id => Assert.True(defaults.TryResolveSession(id, out _)));
+        Assert.False(defaults.TryResolveSession("msedge.exe", out _));
+        var configured = new PlayerRecognition(null, Ids, null);
+        Assert.True(configured.TryResolveSession("msedge.exe", out var source));
+        Assert.Equal("Browser", source);
+    }
+
+    [Fact]
+    public void GenericSessionKeepsProcessFallbackWhenItsNormalizedCustomSourceIsDisabled()
+    {
+        var recognition = new PlayerRecognition(null, [], ["Douyin"]);
+        Assert.True(recognition.TryResolveSession("electron.app.douyin", out var source));
+        Assert.Equal("Douyin", source);
+        Assert.False(recognition.CanUseForMetadata(source));
+        Assert.False(recognition.TryResolveSession("Douyin", out _));
+    }
+
+    [Fact]
+    public void RecognitionOwnsItsInputsAndPreservesSavedAliasPriority()
+    {
+        string[] order = ["Spotify-QQMusic", "cloudmusic.exe", "qqmusic", "custom"];
+        string[] enabled = ["Netease", "Spotify", "QQMusic", "Custom", "Custom.Chrome"];
+        string[] custom = ["Custom", "Custom.Chrome"];
+        var recognition = new PlayerRecognition(order, enabled, custom);
+        Array.Clear(order);
+        Array.Clear(enabled);
+        Array.Clear(custom);
+        Assert.Equal(new[] { "QQMusic", "Netease", "custom", "Spotify", "Custom.Chrome" }, recognition.Order);
+        Assert.Equal(2, recognition.Priority("CUSTOM"));
+        Assert.Equal(int.MaxValue, recognition.Priority("missing"));
+        Assert.True(recognition.TryResolveSession("custom.chrome", out var id));
+        Assert.Equal("custom.chrome", id);
+        Assert.True(MediaSourcePolicy.IsNonLyrics(id));
+        Assert.Equal("Spotify", recognition.Resolve("Spotify-QQMusic"));
+        Assert.False(recognition.TryResolveSession("Kugou.exe", out _));
     }
 }

@@ -74,7 +74,7 @@ internal static class MediaSourcePolicy
                sourceAppUserModelId.Contains("startmenuexperiencehost", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static bool IsBrowserSource(string sourceAppUserModelId)
+    private static bool IsBrowserSource(string sourceAppUserModelId)
     {
         return sourceAppUserModelId.Contains("msedge", StringComparison.OrdinalIgnoreCase) ||
                sourceAppUserModelId.Contains("microsoftedge", StringComparison.OrdinalIgnoreCase) ||

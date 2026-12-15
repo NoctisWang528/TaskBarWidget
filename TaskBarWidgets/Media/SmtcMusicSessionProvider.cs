@@ -5,7 +5,6 @@ using System.Text.RegularExpressions;
 using TaskbarLyrics.Core.Abstractions;
 using TaskbarLyrics.Core.Models;
 using TaskbarLyrics.Core.Utilities;
-using TaskBarWidgets.Contracts;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
 
@@ -263,9 +262,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
     private string? _currentLyricSourceApp;
     private int _currentPlayerLyricOffsetMilliseconds;
     private int _currentTrackLyricOffsetMilliseconds;
-    private string[] _recognitionOrder = [.. BuiltInPlayers.Ids];
-    private HashSet<string> _enabledSources = new(BuiltInPlayers.AppIds, StringComparer.OrdinalIgnoreCase);
-    private HashSet<string> _configuredCustomSources = new(StringComparer.OrdinalIgnoreCase);
+    private volatile PlayerRecognition _recognition = new(null, null, null);
     private string _lastCoverMetadataKey = string.Empty;
     private string _lastQqMetadataDiagnosticsKey = string.Empty;
     private byte[]? _lastCoverImageBytes;
@@ -289,14 +286,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         IReadOnlyCollection<string>? customSources = null)
     {
         if (Volatile.Read(ref _isDisposed) != 0) return;
-        _enabledSources = enabledSources is null
-            ? new HashSet<string>(BuiltInPlayers.AppIds, StringComparer.OrdinalIgnoreCase)
-            : new HashSet<string>(enabledSources, StringComparer.OrdinalIgnoreCase);
-        _configuredCustomSources = customSources is null
-            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            : new HashSet<string>(customSources, StringComparer.OrdinalIgnoreCase);
-        var normalized = NormalizeRecognitionOrder(order, _enabledSources);
-        _recognitionOrder = normalized.ToArray();
+        _recognition = new PlayerRecognition(order, enabledSources, customSources);
         ResetPlaybackTransition();
         _processFallbackDetectionCache.Invalidate();
         InvalidateCache(metadata: true, sources: true, controls: true);
@@ -642,8 +632,10 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         var nowUtc = DateTimeOffset.UtcNow;
 
         var sourceAppUserModelId = session.SourceAppUserModelId ?? string.Empty;
-        var rawSource = ResolveSource(sourceAppUserModelId);
-        var sourceApp = ResolveSourceWithProcessFallback(rawSource);
+        var recognition = _recognition;
+        var rawSource = recognition.Resolve(sourceAppUserModelId);
+        var sourceApp = recognition.CanUseForMetadata(rawSource)
+            ? rawSource : GetProcessFallbackObservation().Source ?? rawSource;
 
         var isPlaying = playbackState.IsPlaying;
         var position = timeline.Position;
@@ -994,12 +986,19 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
     private GlobalSystemMediaTransportControlsSession? SelectSession(
         IEnumerable<GlobalSystemMediaTransportControlsSession>? sessions)
     {
-        var available = sessions?.Where(session => session is not null &&
-            (CanUseSource(session.SourceAppUserModelId) || CanUseGenericSession(session.SourceAppUserModelId))).ToArray() ?? [];
+        var recognition = _recognition;
+        var available = new List<GlobalSystemMediaTransportControlsSession>();
+        var candidates = new List<MediaSessionCandidate>();
+        foreach (var session in sessions ?? [])
+        {
+            if (session is null) continue;
+            var id = session.SourceAppUserModelId;
+            if (!recognition.TryResolveSession(id, out var source)) continue;
+            available.Add(session);
+            candidates.Add(new MediaSessionCandidate(id, source, GetSessionPlaybackState(session).IsPlaying,
+                recognition.Priority(source)));
+        }
         var current = _activeSessionCache.FindIn(available);
-        var candidates = available.Select(session => new MediaSessionCandidate(
-            session.SourceAppUserModelId, ResolveSource(session.SourceAppUserModelId), IsSessionPlaying(session),
-            GetRecognitionPriority(ResolveSource(session.SourceAppUserModelId)))).ToArray();
         var selected = MediaSourcePolicy.Select(candidates, _selectedSourceId,
             _douyinPlayback.ControlSourceId ?? current?.SourceAppUserModelId);
         if (!available.Any(session => session.SourceAppUserModelId == _selectedSourceId) &&
@@ -1101,12 +1100,13 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
             if (_sourceChoicesCacheValid) return _sourceChoicesCache;
         }
 
+        var recognition = _recognition;
         var sources = GetSessionsCached(manager)
             .Select(session => new TaskBarWidgets.Media.Integration.MediaSourceChoice(
                 session.SourceAppUserModelId,
                 MediaSourcePolicy.IsDouyin(session.SourceAppUserModelId)
                     ? "抖音"
-                    : ResolveSource(session.SourceAppUserModelId)))
+                    : recognition.Resolve(session.SourceAppUserModelId)))
             .DistinctBy(source => source.Id)
             .ToArray();
         lock (_eventGate)
@@ -1305,57 +1305,6 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         }
     }
 
-    private string ResolveSource(string? sourceAppUserModelId) =>
-        sourceAppUserModelId is not null && _configuredCustomSources.Contains(sourceAppUserModelId)
-            ? sourceAppUserModelId
-            : MediaSourcePolicy.NormalizeSource(sourceAppUserModelId);
-
-    private bool IsSupportedSource(string sourceApp)
-    {
-        return _enabledSources.Contains(sourceApp);
-    }
-
-    internal bool CanUseSource(string? sourceAppUserModelId)
-    {
-        if (string.IsNullOrWhiteSpace(sourceAppUserModelId)) return false;
-        if (MediaSourcePolicy.IsBlockedSystemSource(sourceAppUserModelId)) return false;
-        if (_configuredCustomSources.Contains(sourceAppUserModelId)) return _enabledSources.Contains(sourceAppUserModelId);
-        var normalized = MediaSourcePolicy.NormalizeSource(sourceAppUserModelId);
-        if (IsKnownSource(normalized)) return _enabledSources.Contains(normalized);
-        return !MediaSourcePolicy.IsBrowserSource(sourceAppUserModelId) || _enabledSources.Contains("Browser");
-    }
-
-    private string ResolveSourceWithProcessFallback(string sourceApp)
-    {
-        if (!string.IsNullOrWhiteSpace(sourceApp) &&
-            CanUseSource(sourceApp) &&
-            !IsDisabledKnownSource(sourceApp))
-        {
-            return sourceApp;
-        }
-
-        var detected = GetProcessFallbackObservation().Source;
-        return detected ?? sourceApp;
-    }
-
-    private bool CanUseGenericSession(string sourceAppUserModelId)
-    {
-        return CanUseSource(sourceAppUserModelId) &&
-               !IsDisabledKnownSource(sourceAppUserModelId);
-    }
-
-    private bool IsDisabledKnownSource(string sourceAppUserModelId)
-    {
-        var normalized = ResolveSource(sourceAppUserModelId);
-        return (IsKnownSource(normalized) || _configuredCustomSources.Contains(normalized)) &&
-               !_enabledSources.Contains(normalized);
-    }
-
-    private static bool IsKnownSource(string sourceApp)
-    {
-        return BuiltInPlayers.Ids.Contains(sourceApp, StringComparer.OrdinalIgnoreCase);
-    }
-
     private ProcessFallbackObservation GetProcessFallbackObservation() =>
         _processFallbackDetectionCache.GetOrRefresh(InspectProcessFallback);
 
@@ -1382,7 +1331,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
 
     private string? DetectRunningSourceUncached(IReadOnlyList<ProcessSample> processes)
     {
-        foreach (var source in _recognitionOrder)
+        foreach (var source in _recognition.Order)
         {
             if (source.Equals("QQMusic", StringComparison.OrdinalIgnoreCase) &&
                 IsAnyProcessRunning(processes, "qqmusic", "qqmusicapp", "qqmusicplayer"))
@@ -1463,93 +1412,6 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
             }
         }
         return false;
-    }
-
-    private int GetRecognitionPriority(string source)
-    {
-        for (var i = 0; i < _recognitionOrder.Length; i++)
-        {
-            if (string.Equals(_recognitionOrder[i], source, StringComparison.OrdinalIgnoreCase))
-            {
-                return i;
-            }
-        }
-
-        return int.MaxValue;
-    }
-
-    private bool IsSessionPlaying(GlobalSystemMediaTransportControlsSession session)
-    {
-        return GetSessionPlaybackState(session).IsPlaying;
-    }
-
-    private static List<string> NormalizeRecognitionOrder(
-        IReadOnlyList<string>? order,
-        HashSet<string> enabledSources)
-    {
-        var result = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        if (order is not null)
-        {
-            foreach (var item in order)
-            {
-                var normalized = NormalizeRecognitionSource(item);
-                if (!string.IsNullOrWhiteSpace(normalized) &&
-                    enabledSources.Contains(normalized) &&
-                    seen.Add(normalized))
-                {
-                    result.Add(normalized);
-                }
-            }
-        }
-
-        foreach (var source in BuiltInPlayers.Ids)
-        {
-            if (enabledSources.Contains(source) && seen.Add(source))
-            {
-                result.Add(source);
-            }
-        }
-
-        foreach (var source in enabledSources)
-        {
-            if (seen.Add(source)) result.Add(source);
-        }
-
-        return result;
-    }
-
-    private static string NormalizeRecognitionSource(string? source)
-    {
-        if (string.IsNullOrWhiteSpace(source))
-        {
-            return string.Empty;
-        }
-
-        if (AppleMusicSource.IsAppleMusic(source)) return "AppleMusic";
-        if (source.Contains("qqmusic", StringComparison.OrdinalIgnoreCase))
-        {
-            return "QQMusic";
-        }
-
-        if (source.Contains("netease", StringComparison.OrdinalIgnoreCase) ||
-            source.Contains("cloudmusic", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Netease";
-        }
-
-        if (source.Contains("spotify", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Spotify";
-        }
-
-        if (source.Contains("kugou", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Kugou";
-        }
-
-        return source.Trim();
     }
 
     private static bool TryInferTrackFromNeteaseProcess(
