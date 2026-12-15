@@ -14,8 +14,14 @@
 #include <memory>
 #include <string>
 
+namespace winrt::Windows::Data::Json { struct JsonObject; }
+
 namespace Cards
 {
+    // The control connection carries both a startup envelope and change
+    // notifications. The same decoder also serves card snapshots.
+    bool ReadCardConfiguration(const winrt::Windows::Data::Json::JsonObject& message, Config& config);
+
     struct BackdropDiagnostics
     {
         std::wstring stage{ L"inactive" };

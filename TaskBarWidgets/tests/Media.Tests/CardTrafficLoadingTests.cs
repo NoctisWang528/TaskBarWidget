@@ -20,7 +20,7 @@ public sealed class CardTrafficLoadingTests
         var nativeRequests = Channel.CreateUnbounded<JsonElement>();
         using var native = new NativeSettingsClient((message, token) =>
             nativeRequests.Writer.WriteAsync(JsonSerializer.SerializeToElement(message), token).AsTask());
-        var builder = new CardSnapshotBuilder();
+        var builder = new CardSnapshotBuilder(new());
         var gate = new object();
         // Project the real cache, as Build does, without constructing unrelated
         // media/audio services. This tests transport/cache, not App's timer.

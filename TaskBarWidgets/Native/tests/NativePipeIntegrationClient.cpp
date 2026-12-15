@@ -182,6 +182,8 @@ namespace
                     "the first message must be initialize");
                 Require(Number(initialize, L"version") == 1, "initialize version");
                 Require(Number(initialize, L"renderVersion") == 2, "initialize render version");
+                Require(Text(initialize.GetNamedObject(L"quickCards"), L"resourceMode") == "OnDemand",
+                    "settings must be available before the first toggle");
                 std::cout << "PASS initialize\n";
 
                 JsonObject frame = connection.Next();
@@ -226,6 +228,8 @@ namespace
             // new connection's first messages.
             Connection rebuilt(Connect(), deadline);
             JsonObject reinitialize = rebuilt.Next();
+            Require(Text(reinitialize.GetNamedObject(L"quickCards"), L"resourceMode") == "OnDemand",
+                "reconnected taskbar must receive the saved card configuration");
             Require(Text(reinitialize, L"type") == "initialize",
                 "the rebuilt connection must renegotiate");
             JsonObject resnapshot = rebuilt.Next();

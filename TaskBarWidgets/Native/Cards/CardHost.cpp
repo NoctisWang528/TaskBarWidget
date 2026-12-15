@@ -121,7 +121,7 @@ namespace Cards
         winrt::Windows::UI::Composition::CompositionGraphicsDevice device{ nullptr };
         std::map<Kind, std::unique_ptr<CardWindow>> cards;
         Snapshot snapshot;
-        Config config;
+        Config& config{ snapshot.config };
         Client client;
         std::atomic<bool> visible{ false };
         bool started{ false };
@@ -189,7 +189,7 @@ namespace Cards
         std::wstring lastError;
         ULONGLONG errorUntil{};
         std::chrono::steady_clock::time_point lastInteraction{};
-        bool resident{ true };
+        bool idleArmed{};
         bool warmupPending{};
         bool startupWarmup{ true };
         bool warmupConfigReady{};
@@ -383,6 +383,7 @@ namespace Cards
         void UpdateIdleTimer();
         void RequestInitialState();
         void ApplyConfig(const Config& value);
+        void ConfigurationChanged();
         void Status(const wchar_t* message);
         void SendSnapshotRequest();
         void DetectEnvironment();
@@ -417,7 +418,7 @@ namespace Cards
     {
         // Resident caches are refreshed by Media before the group opens. The
         // visibility subscription revalidates them without duplicate requests.
-        if (!resident)
+        if (config.OnDemand())
         {
             client.Request(L"getAudio", {}, L"audio");
             client.Request(L"getTrafficHistory", {}, L"traffic");
@@ -1229,8 +1230,16 @@ namespace Cards
     void CardHost::Impl::UpdateIdleTimer()
     {
         if (!window) return;
-        if (visible || resident) KillTimer(window, IdleTimer);
-        else SetTimer(window, IdleTimer, IdleMilliseconds, nullptr);
+        // AI refreshes and repeated config messages are not user activity.
+        // Resetting an existing Win32 timer here would postpone release forever.
+        const bool shouldRelease = !visible && config.OnDemand() && !cards.empty() && !startupWarmup;
+        if (shouldRelease && !idleArmed)
+            idleArmed = SetTimer(window, IdleTimer, IdleMilliseconds, nullptr) != 0;
+        else if (!shouldRelease && idleArmed)
+        {
+            KillTimer(window, IdleTimer);
+            idleArmed = false;
+        }
         if (visible && config.IsEnabled(Kind::AiUsage) && snapshot.aiUsage.Visible()) SetTimer(window, AiUsageTimer, 60000, nullptr);
         else KillTimer(window, AiUsageTimer);
     }
@@ -1243,7 +1252,7 @@ namespace Cards
 
     void CardHost::Impl::ScheduleWarmup()
     {
-        if (!window || visible || (!resident && !startupWarmup) || shuttingDown || groupMoving || warmupPending) return;
+        if (!window || visible || (config.OnDemand() && !startupWarmup) || shuttingDown || groupMoving || warmupPending) return;
         if (!warmupConfigReady || (!diagnosticOffscreen && !warmupSnapshotReady)) return;
         // Coalesce incoming snapshots without postponing work on every update.
         // A hidden group has no animation or continuous frame timer.
@@ -1253,7 +1262,7 @@ namespace Cards
     void CardHost::Impl::WarmHiddenCards()
     {
         CancelWarmup();
-        if (visible || (!resident && !startupWarmup) || shuttingDown || groupMoving) return;
+        if (visible || (config.OnDemand() && !startupWarmup) || shuttingDown || groupMoving) return;
         if (!warmupConfigReady || (!diagnosticOffscreen && !warmupSnapshotReady)) return;
         if (startupWarmup && !startupDataRequested)
         {
@@ -1264,7 +1273,7 @@ namespace Cards
             {
                 auto history = client.Request(L"getTrafficHistory", {}, L"traffic");
                 if (!history.empty()) startupRequests.push_back(std::move(history));
-                if (!resident)
+                if (config.OnDemand())
                     for (auto id : { client.Request(L"getAudio", {}, L"audio"),
                         client.Request(L"weatherCommand", "{\"operation\":\"status\"}", L"weather") })
                         if (!id.empty()) startupRequests.push_back(std::move(id));
@@ -1293,7 +1302,7 @@ namespace Cards
 
     void CardHost::Impl::DestroyIdleCards()
     {
-        if (visible || resident) return;
+        if (visible || !config.OnDemand()) return;
         startupWarmup = false;
         startupRequests.clear();
         CancelWarmup();
@@ -1335,11 +1344,11 @@ namespace Cards
         if (!device) { std::wstring error; device = graphics.CreateGraphicsDevice(compositor, error); }
         if (!device) return;
         visible = true;
-        if (window) KillTimer(window, IdleTimer);
+        UpdateIdleTimer();
         CreateCards();
         PlaceGroup(true, true);
         visible = std::any_of(cards.begin(), cards.end(), [](const auto& entry) { return entry.second->Visible(); });
-        if (!visible) { StopBackdrop(); return; }
+        if (!visible) { StopBackdrop(); UpdateIdleTimer(); return; }
         if (!diagnosticOffscreen)
             if (auto* card = Card(Kind::Media); card && card->Visible()) SetForegroundWindow(card->Handle());
         InstallHooks();
@@ -1347,15 +1356,21 @@ namespace Cards
         RequestInitialState();
     }
 
-    void CardHost::Impl::ApplyConfig(const Config& value)
+    void CardHost::Impl::ConfigurationChanged()
     {
         warmupConfigReady = true;
-        config = value;
-        snapshot.config = value;
-        resident = !config.OnDemand();
-        if (!resident && !startupWarmup) CancelWarmup();
+        if (config.OnDemand() && !startupWarmup) CancelWarmup();
         UpdateIdleTimer();
         UpdateEnvironment(true);
+    }
+
+    void CardHost::Impl::ApplyConfig(const Config& value)
+    {
+        // Both pipes can carry the same revision. Never roll a new snapshot
+        // back when an older control command is delivered later.
+        if (value.revision > 0 && value.revision <= config.revision) return;
+        config = value;
+        ConfigurationChanged();
         if (visible)
         {
             CreateCards();
@@ -1385,14 +1400,7 @@ namespace Cards
             if (!changed) continue;
             card->SetSnapshot(snapshot);
         }
-        if (changes.config)
-        {
-            config = snapshot.config;
-            resident = !config.OnDemand();
-            if (!resident && !startupWarmup) CancelWarmup();
-            UpdateIdleTimer();
-            UpdateEnvironment(true);
-        }
+        if (changes.config) ConfigurationChanged();
         else if (changes.theme) UpdateEnvironment(true);
         if (changes.aiUsage) UpdateIdleTimer();
         if (visible && (changes.config || changes.update || peripheralLayout || aiLayout))
@@ -1542,7 +1550,7 @@ namespace Cards
                 // History belongs to the native host and needs no player or
                 // device discovery. Warm its cache once per connection so the
                 // first click can use it instead of starting from an empty grid.
-                else if (resident && !startupWarmup) client.Request(L"getTrafficHistory", {}, L"traffic");
+                else if (!config.OnDemand() && !startupWarmup) client.Request(L"getTrafficHistory", {}, L"traffic");
             }
             else if (message.kind == Protocol::Kind::Event && message.action == L"shutdown")
             {
@@ -1647,7 +1655,9 @@ namespace Cards
 
     void CardHost::Impl::OnIdle()
     {
+        if (!idleArmed) return;
         if (window) KillTimer(window, IdleTimer);
+        idleArmed = false;
         if (!visible) DestroyIdleCards();
     }
 

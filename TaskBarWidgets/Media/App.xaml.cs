@@ -26,7 +26,7 @@ public partial class App : System.Windows.Application
     private NativeSettingsClient? _nativeSettings;
     private UiHostBridge? _ui;
     private NativeCardBridge? _cards;
-    private readonly CardSnapshotBuilder _cardSnapshot = new();
+    private CardSnapshotBuilder _cardSnapshot = null!;
     private PeripheralBatteryService? _peripherals;
     private HidPeripheralBatteryProvider? _hidPeripherals;
     private AiUsageHub _aiUsage = null!;
@@ -81,7 +81,8 @@ public partial class App : System.Windows.Application
             _media = new MediaCoordinator();
             _media.ApplySettings(Settings);
             _media.ApplyTuning(Settings.SpectrumTuning ?? SpectrumTuningSettings.CreateDefault());
-            _pipe = new MediaPipeServer(_pipeName, MediaProtocol.Initialize,
+            _cardSnapshot = new CardSnapshotBuilder(Settings);
+            _pipe = new MediaPipeServer(_pipeName, () => MediaProtocol.Initialize(_cardSnapshot.Configuration),
                 _media.Snapshot, (command, _) => Dispatcher.InvokeAsync(() => HandleCommandAsync(command)).Task.Unwrap(),
                 (connected, _) => { if (connected) QueuePeripheralSnapshot(); });
             _media.FrameReady += _pipe.Publish;
@@ -672,7 +673,7 @@ public partial class App : System.Windows.Application
     {
         if (_pipe is null) return;
         TaskObserver.Observe(_pipe.SendCommandAsync(new { version = 1, type = "command",
-            action = "quickCards", payload = _cardSnapshot.DescribeConfiguration(Settings) }), "card configuration");
+            action = "quickCards", payload = _cardSnapshot.Configuration }), "card configuration");
     }
 
     // Card-only commands travel from the settings window to the native card host
@@ -760,7 +761,7 @@ public partial class App : System.Windows.Application
         NativeWindowTheme.SetMode(Settings.ToolWindowTheme);
         _media?.ApplySettings(Settings);
         _media?.ApplyTuning(Settings.SpectrumTuning);
-        _cardSnapshot.BumpConfiguration();
+        _cardSnapshot.SetConfiguration(Settings);
         PublishCardConfiguration();
         _cards?.PublishSnapshot();
         return true;

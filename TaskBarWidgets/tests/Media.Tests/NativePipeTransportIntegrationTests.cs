@@ -29,11 +29,12 @@ public sealed class NativePipeTransportIntegrationTests
         var first = Frame(1, "first line", style, cover);
         var second = Frame(2, "second line", style, cover);
 
+        var cards = new CardSnapshotBuilder(new AppSettings { QuickCardResourceMode = QuickCardResourceMode.OnDemand });
         var commands = Channel.CreateUnbounded<Inbound>();
         var connections = new ConcurrentQueue<(bool Connected, long Generation)>();
         await using var server = new MediaPipeServer(
             name,
-            MediaProtocol.Initialize,
+            () => MediaProtocol.Initialize(cards.Configuration),
             () => first,
             (command, generation) =>
             {

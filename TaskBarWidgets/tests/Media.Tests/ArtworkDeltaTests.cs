@@ -96,7 +96,7 @@ public sealed class ArtworkDeltaTests
         var state = new MediaControlState("", "", "", 0, 0, false, false, false, false, false,
             [new("qq", "QQMusic"), new("other", "Other")], "qq");
         var controls = new MediaControlPayload(state, "", source => { reads.Add(source.Id); return "icon"; });
-        var builder = new CardSnapshotBuilder();
+        var builder = new CardSnapshotBuilder(new());
         var snapshot = JsonSerializer.SerializeToElement(builder.Build(new(), controls, null, null, null, connected: true));
         var media = snapshot.GetProperty("media");
         Assert.Equal(1, media.GetProperty("revision").GetInt64());

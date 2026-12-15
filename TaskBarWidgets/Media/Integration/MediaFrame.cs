@@ -9,11 +9,12 @@ internal static class MediaProtocol
     internal const int Version = 1;
     internal const int RenderVersion = 2;
 
-    internal static object Initialize() => new
+    internal static object Initialize(object quickCards) => new
     {
         version = Version,
         type = "initialize",
-        renderVersion = RenderVersion
+        renderVersion = RenderVersion,
+        quickCards
     };
 }
 

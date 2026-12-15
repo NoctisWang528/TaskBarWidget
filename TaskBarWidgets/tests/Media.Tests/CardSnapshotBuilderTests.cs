@@ -18,8 +18,8 @@ public sealed class CardSnapshotBuilderTests
             CardMicaTintOpacity = 0.23, CardMicaLuminosityOpacity = 0.34,
             CardMicaDarkTintOpacity = 0.45, CardMicaDarkLuminosityOpacity = 0.56,
         };
-        var builder = new CardSnapshotBuilder();
-        var first = JsonSerializer.SerializeToElement(builder.DescribeConfiguration(settings));
+        var builder = new CardSnapshotBuilder(settings);
+        var first = JsonSerializer.SerializeToElement(builder.Configuration);
         Assert.Equal("LiquidGlass", first.GetProperty("material").GetString());
         Assert.Equal(0.72, first.GetProperty("glassBlur").GetDouble());
         Assert.Equal(1, first.GetProperty("revision").GetInt64());
@@ -36,10 +36,14 @@ public sealed class CardSnapshotBuilderTests
         Assert.Equal(0.34, mica.GetProperty("luminosityOpacity").GetDouble());
         Assert.Equal(0.45, mica.GetProperty("darkTintOpacity").GetDouble());
         Assert.Equal(0.56, mica.GetProperty("darkLuminosityOpacity").GetDouble());
-        Assert.Equal(first.GetRawText(), JsonSerializer.Serialize(builder.DescribeConfiguration(settings)));
+        Assert.Equal(first.GetRawText(), JsonSerializer.Serialize(builder.Configuration));
+        settings.QuickCardOrder.Clear();
+        settings.QuickCardColumns.Clear();
+        settings.QuickCardEnabled.Clear();
         settings.CardMaterial = "Solid";
-        builder.BumpConfiguration();
-        var next = JsonSerializer.SerializeToElement(builder.DescribeConfiguration(settings));
+        Assert.Equal(first.GetRawText(), JsonSerializer.Serialize(builder.Configuration));
+        builder.SetConfiguration(settings);
+        var next = JsonSerializer.SerializeToElement(builder.Configuration);
         Assert.Equal("Solid", next.GetProperty("material").GetString());
         Assert.Equal(first.GetProperty("revision").GetInt64() + 1, next.GetProperty("revision").GetInt64());
     }
@@ -47,7 +51,7 @@ public sealed class CardSnapshotBuilderTests
     [Fact]
     public void WeatherJobUsesItsStatusAndOlderPollCannotReplaceIt()
     {
-        var builder = new CardSnapshotBuilder();
+        var builder = new CardSnapshotBuilder(new());
         var job = JsonSerializer.SerializeToElement(new { status = new { revision = 8, provider = 1,
             city = new { id = "101010100", name = "北京" }, lastSuccessCity = new { id = "101010100", name = "北京" },
             lastSuccess = "2026-10-24 20:00:00", lastAttempt = "2026-10-24 19:59:00",
@@ -87,7 +91,7 @@ public sealed class CardSnapshotBuilderTests
     [Fact]
     public void CachedTrafficAndDirectReplyShareTheIncrementedRevision()
     {
-        var builder = new CardSnapshotBuilder();
+        var builder = new CardSnapshotBuilder(new());
         var history = JsonSerializer.SerializeToElement(new { today = "2026-10-24", days = Array.Empty<object>() });
         var first = JsonSerializer.SerializeToElement(builder.SetTraffic(history));
         Assert.Equal(1, first.GetProperty("revision").GetInt64());
@@ -100,7 +104,7 @@ public sealed class CardSnapshotBuilderTests
     [Fact]
     public void InvalidTrafficDoesNotReplaceTheLastValidHeatmap()
     {
-        var builder = new CardSnapshotBuilder();
+        var builder = new CardSnapshotBuilder(new());
         var history = JsonSerializer.SerializeToElement(new { today = "2026-10-25", days = Array.Empty<object>() });
         var valid = builder.SetTraffic(history);
         Assert.Throws<FormatException>(() => builder.SetTraffic(JsonSerializer.SerializeToElement(new { pending = true })));

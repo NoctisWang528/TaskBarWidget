@@ -181,9 +181,10 @@ public sealed class MediaIntegrationTests
     {
         var name = "TaskBarWidgets.Tests." + Guid.NewGuid().ToString("N");
         var frame = CreateFrame(revision: 7);
+        var cards = new CardSnapshotBuilder(new AppSettings { QuickCardResourceMode = QuickCardResourceMode.OnDemand });
         await using var server = new MediaPipeServer(
             name,
-            MediaProtocol.Initialize,
+            () => MediaProtocol.Initialize(cards.Configuration),
             () => frame,
             (_, _) => Task.CompletedTask);
         server.Start();
@@ -198,6 +199,10 @@ public sealed class MediaIntegrationTests
             Assert.Equal("initialize", initialize.RootElement.GetProperty("type").GetString());
             Assert.Equal(2, initialize.RootElement.GetProperty("renderVersion").GetInt32());
             Assert.False(initialize.RootElement.TryGetProperty("html", out _));
+            var config = initialize.RootElement.GetProperty("quickCards");
+            Assert.Equal(attempt == 0 ? "OnDemand" : "Resident", config.GetProperty("resourceMode").GetString());
+            Assert.Equal(attempt + 1, config.GetProperty("revision").GetInt64());
+            cards.SetConfiguration(new AppSettings());
             Assert.Equal("qq", snapshot.RootElement.GetProperty("sourceId").GetString());
             Assert.Equal(7, snapshot.RootElement.GetProperty("revision").GetInt64());
             Assert.Equal("line", snapshot.RootElement.GetProperty("lyrics").GetProperty("current").GetString());
@@ -213,7 +218,7 @@ public sealed class MediaIntegrationTests
         var frame = CreateFrame(revision: 1);
         await using var server = new MediaPipeServer(
             name,
-            MediaProtocol.Initialize,
+            () => MediaProtocol.Initialize(new { }),
             () => frame,
             (_, _) => Task.CompletedTask);
         await server.SendCommandAsync(new

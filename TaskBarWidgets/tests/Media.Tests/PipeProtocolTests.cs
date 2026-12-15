@@ -18,7 +18,7 @@ public sealed class PipeProtocolTests
         var token = timeout.Token;
         var commands = Channel.CreateUnbounded<(JsonElement Command, long Generation)>();
         var name = "TaskBarWidgets.Tests.Framing." + Guid.NewGuid().ToString("N");
-        await using var server = new MediaPipeServer(name, MediaProtocol.Initialize, () => new { revision = 1 },
+        await using var server = new MediaPipeServer(name, () => MediaProtocol.Initialize(new { }), () => new { revision = 1 },
             (command, generation) => commands.Writer.WriteAsync((command, generation)).AsTask());
         server.Start();
         using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);

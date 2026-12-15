@@ -67,7 +67,7 @@ public sealed class NativeCardBridgeTests
         var name = "TaskBarWidgets.Cards.artwork." + Guid.NewGuid().ToString("N");
         var controls = new MediaControlPayload(new MediaControlState("Title", "", "", 0, 0, false, false,
             false, false, false, [new("qq", "QQ")]), "cover", _ => "icon");
-        var snapshot = new CardSnapshotBuilder().Build(new(), controls, null, null, null, connected: true);
+        var snapshot = new CardSnapshotBuilder(new()).Build(new(), controls, null, null, null, connected: true);
         await using var bridge = new NativeCardBridge(name, _ => Task.FromResult<object>(snapshot),
             (request, _, _) => Task.FromResult<object?>(request.GetProperty("action").GetString() == "getState"
                 ? snapshot : snapshot.media));

@@ -14,13 +14,16 @@ internal sealed record CardStatePayload(
 // Builds the complete card snapshot. Each part carries its own revision so the
 // native front-end can ignore an older part without dropping a newer one: a new
 // lyric frame can never evict the audio state.
-internal sealed class CardSnapshotBuilder
+internal sealed class CardSnapshotBuilder(AppSettings initial)
 {
     private long _trafficRevision;
     private long _weatherRevision;
     private long _audioRevision;
     private long _mediaRevision;
+    // The dispatcher owns settings. The command pipe can reconnect on a
+    // worker thread and must see the revision and its entire body together.
     private long _configurationRevision = 1;
+    private volatile object _configuration = DescribeConfiguration(initial, 1);
     private long _weatherSourceRevision = -1;
     private object? _lastTraffic;
     private object? _lastWeather;
@@ -52,7 +55,9 @@ internal sealed class CardSnapshotBuilder
     }
 
     internal void BumpAudio() => Interlocked.Increment(ref _audioRevision);
-    internal void BumpConfiguration() => Interlocked.Increment(ref _configurationRevision);
+    internal object Configuration => _configuration;
+    internal void SetConfiguration(AppSettings settings) =>
+        _configuration = DescribeConfiguration(settings, ++_configurationRevision);
 
     internal CardStatePayload Build(AppSettings settings, MediaControlPayload controls, CardFrame? frame,
         AudioSnapshot? audio, UpdateSnapshot? update, bool connected,
@@ -60,7 +65,7 @@ internal sealed class CardSnapshotBuilder
             statusText: connected ? "" : "媒体服务正在连接…",
             connected: connected,
             toolWindowTheme: (int)settings.ToolWindowTheme,
-            quickCards: DescribeConfiguration(settings),
+            quickCards: Configuration,
             media: DescribeMedia(controls),
             lyrics: DescribeLyrics(frame),
             audio: DescribeAudio(audio),
@@ -89,16 +94,16 @@ internal sealed class CardSnapshotBuilder
         credentialKind = snapshot.CredentialKind, projectId = snapshot.ProjectId,
     };
 
-    internal object DescribeConfiguration(AppSettings settings) => new
+    private static object DescribeConfiguration(AppSettings settings, long revision) => new
         {
-            order = settings.QuickCardOrder,
-            columns = settings.QuickCardColumns,
-            enabled = settings.QuickCardEnabled,
+            order = settings.QuickCardOrder.ToArray(),
+            columns = new Dictionary<string, int>(settings.QuickCardColumns),
+            enabled = new Dictionary<string, bool>(settings.QuickCardEnabled),
             resourceMode = settings.QuickCardResourceMode.ToString(),
             animationSpeedPercent = settings.QuickCardAnimationSpeedPercent,
             animationFps = settings.QuickCardAnimationFps,
             font = settings.CardFontFamily,
-            revision = Interlocked.Read(ref _configurationRevision),
+            revision,
             material = settings.CardMaterial,
             glassBlur = settings.CardGlassBlur,
             mica = new

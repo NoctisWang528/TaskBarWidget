@@ -380,6 +380,12 @@ void MeasureCardHost(const wchar_t* outputPath, bool resident, bool naturalExpir
     output.flush();
     if (naturalExpiry)
     {
+        // A newer settings revision is not an interaction. It must not
+        // restart the ten-minute countdown while the card group is hidden.
+        while (Milliseconds(hidden) < 300000) Pump(500);
+        Require(windows().size() == 4, "Cards retired before the midpoint");
+        config.revision = 2;
+        host.ApplyConfig(config);
         while (Milliseconds(hidden) < 610000 && (resident || !windows().empty())) Pump(500);
         Require(Milliseconds(hidden) >= 599000, "Cards released before the configured idle timeout");
     }

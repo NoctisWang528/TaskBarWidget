@@ -981,6 +981,9 @@ struct NativeMediaHost::Impl
                 error = L"Media helper does not support native renderVersion 2.";
                 return false;
             }
+            // The replacement Media process may restart its revision counters.
+            cardConfig.revision = -1;
+            ApplyQuickCards(message);
             PeripheralTaskbar::Provider::Instance().Disconnected();
             peripheralDemandReady = true;
             peripheralDemandPending = true;
@@ -1033,7 +1036,7 @@ struct NativeMediaHost::Impl
             }
             firstFramePending = false;
             stateDirty = true;
-            ApplyQuickCards(message);
+            if (message.HasKey(L"quickCards")) ApplyQuickCards(message);
             if (update.cover) coverDirty = true;
             state.Frame(update.frame.sourceId, update.frame.isPlaying,
                 update.frame.hasMedia);
@@ -1172,71 +1175,13 @@ struct NativeMediaHost::Impl
 
     // The card group's configuration travels with the media frame so ordering,
     // enablement, resource mode, font and Mica tuning stay in one owner.
-    // The card group's configuration travels from Media (its single owner) as a
-    // `quickCards` command. Ordering, enablement, resource mode, font and Mica
-    // tuning are adopted verbatim rather than re-derived here.
     void ApplyQuickCards(const winrt::Windows::Data::Json::JsonObject& message)
     {
         try
         {
-            winrt::Windows::Data::Json::JsonObject quick{ nullptr };
-            if (message.HasKey(L"payload"))
-            {
-                const auto payload = message.GetNamedValue(L"payload");
-                if (payload.ValueType() == winrt::Windows::Data::Json::JsonValueType::Object)
-                    quick = payload.GetObject();
-            }
-            if (!quick && message.HasKey(L"quickCards")) quick = message.GetNamedObject(L"quickCards");
-            if (!quick) return;
-
-            Cards::Config config;
-            config.columns[L"peripheralBattery"] = 1;
-            if (quick.HasKey(L"order"))
-            {
-                config.order.clear();
-                for (const auto& entry : quick.GetNamedArray(L"order"))
-                    config.order.push_back(entry.GetString().c_str());
-            }
-            if (std::find(config.order.begin(), config.order.end(), L"peripheralBattery") == config.order.end())
-                config.order.push_back(L"peripheralBattery");
-            if (quick.HasKey(L"columns"))
-            {
-                const auto columns = quick.GetNamedObject(L"columns");
-                for (const wchar_t* id : { L"weather", L"traffic", L"device", L"media", L"peripheralBattery" })
-                    if (columns.HasKey(id))
-                        config.columns[id] = static_cast<int>(columns.GetNamedNumber(id));
-            }
-            if (quick.HasKey(L"enabled"))
-            {
-                const auto enabled = quick.GetNamedObject(L"enabled");
-                for (const wchar_t* id : { L"weather", L"traffic", L"device", L"media", L"peripheralBattery" })
-                    if (enabled.HasKey(id))
-                        config.enabled[id] = enabled.GetNamedBoolean(id);
-            }
-            if (quick.HasKey(L"resourceMode"))
-                config.resourceMode = quick.GetNamedString(L"resourceMode").c_str();
-            config.SetAnimation(quick.GetNamedNumber(L"animationSpeedPercent", config.animationSpeedPercent),
-                quick.GetNamedNumber(L"animationFps", config.animationFps));
-            if (quick.HasKey(L"font"))
-                config.font = quick.GetNamedString(L"font").c_str();
-            if (quick.HasKey(L"mica"))
-            {
-                const auto mica = quick.GetNamedObject(L"mica");
-                const auto number = [&mica](const wchar_t* key, double fallback)
-                {
-                    return mica.HasKey(key) ? mica.GetNamedNumber(key) : fallback;
-                };
-                config.mica.vivid = mica.HasKey(L"vivid") ? mica.GetNamedBoolean(L"vivid") : true;
-                config.mica.tint = number(L"tintOpacity", config.mica.tint);
-                config.mica.luminosity = number(L"luminosityOpacity", config.mica.luminosity);
-                config.mica.darkTint = number(L"darkTintOpacity", config.mica.darkTint);
-                config.mica.darkLuminosity = number(L"darkLuminosityOpacity", config.mica.darkLuminosity);
-            }
-            config.material.Set(quick.GetNamedString(L"material", L"Mica").c_str(),
-                quick.GetNamedNumber(L"glassBlur", 0.35));
+            if (!Cards::ReadCardConfiguration(message, cardConfig)) return;
             cardConfigReady = true;
-            cardConfig = config;
-            if (cards) cards->ApplyConfig(config);
+            if (cards) cards->ApplyConfig(cardConfig);
         }
         catch (const winrt::hresult_error&) { }
     }

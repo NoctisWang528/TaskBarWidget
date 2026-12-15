@@ -1,5 +1,6 @@
 ﻿#include "CardPch.h"
 #include "CardProtocol.h"
+#include "CardHost.h"
 #include "CardText.h"
 #include "../Ipc/NativeMediaJson.h"
 #include "../Ipc/PeripheralAliasesJson.h"
@@ -110,13 +111,13 @@ namespace Cards::Protocol
                 config.order.push_back(L"aiUsage");
             if (const auto columns = Object(quickCards, L"columns"))
             {
-                for (const wchar_t* id : { L"weather", L"traffic", L"device", L"media", L"peripheralBattery", L"aiUsage" })
-                    config.columns[id] = Integer(columns, id, config.columns[id]);
+                for (auto& [id, column] : config.columns)
+                    column = Integer(columns, id.c_str(), column);
             }
             if (const auto enabled = Object(quickCards, L"enabled"))
             {
-                for (const wchar_t* id : { L"weather", L"traffic", L"device", L"media", L"peripheralBattery", L"aiUsage" })
-                    config.enabled[id] = Boolean(enabled, id, config.enabled[id]);
+                for (auto& [id, enabledValue] : config.enabled)
+                    enabledValue = Boolean(enabled, id.c_str(), enabledValue);
             }
             const auto mode = Text(quickCards, L"resourceMode");
             if (!mode.empty()) config.resourceMode = mode;
@@ -797,4 +798,20 @@ namespace Cards::Protocol
         if (muted >= 0) json += muted ? L",\"muted\":true" : L",\"muted\":false";
         return json;
     }
+}
+
+bool Cards::ReadCardConfiguration(const JsonObject& message, Config& config)
+{
+    // Older media helpers could put quickCards on a display frame. A current
+    // helper sends it on initialize, then as the payload of the explicit command.
+    auto quick = Protocol::Object(message, L"quickCards");
+    if (!quick && Protocol::Text(message, L"action") == L"quickCards")
+        quick = Protocol::Object(message, L"payload");
+    if (!quick) return false;
+    Config next;
+    next.columns[L"peripheralBattery"] = 1; // legacy control fallback
+    next.revision = config.revision;
+    if (!Protocol::ConfigFrom(quick, next)) return false;
+    config = std::move(next);
+    return true;
 }

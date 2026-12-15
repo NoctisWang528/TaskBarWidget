@@ -136,8 +136,9 @@ static void CheckStartupPreloadData()
     Cards::CardHost host;
     Require(host.Start(nullptr, GetModuleHandleW(nullptr)), "hidden IPC preload host");
     Cards::Config config;
-    config.resourceMode = L"OnDemand";
-    for (auto& [id, enabled] : config.enabled) enabled = true;
+    Require(Cards::ReadCardConfiguration(JsonObject::Parse(
+        LR"({"type":"initialize","quickCards":{"revision":1,"resourceMode":"Resident","enabled":{"weather":true}}})"),
+        config), "read startup configuration");
     host.ApplyConfig(config);
     PumpFor(350);
     Require(ProbeWindows(L"TaskBarWidgetsCardWindow").empty(), "preload must wait for its first snapshot");
@@ -148,7 +149,7 @@ static void CheckStartupPreloadData()
         Require(WriteFile(pipe.handle, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) &&
             written == bytes.size(), "send fake backend frame");
     };
-    send(JsonObject::Parse(LR"({"version":1,"type":"command","action":"cardSnapshot","payload":{"quickCards":{"revision":1,"resourceMode":"OnDemand"}}})"));
+    send(JsonObject::Parse(LR"({"version":1,"type":"command","action":"cardSnapshot","payload":{"quickCards":{"revision":2,"resourceMode":"OnDemand","enabled":{"weather":true}}}})"));
     WaitForHiddenCards(4);
     std::map<std::wstring, std::wstring> requests;
     std::string incoming;
@@ -188,6 +189,7 @@ static void CheckStartupPreloadData()
     WaitForHiddenCards(4);
     const auto hosts = ProbeWindows(L"TaskBarWidgetsCardHost");
     Require(hosts.size() == 1, "single hidden IPC host");
+    host.ApplyConfig(config); // Delayed older control message must not restore Resident.
     PostMessageW(hosts.front(), WM_TIMER, 0xCD03, 0);
     WaitForHiddenCards(0);
     send(JsonObject::Parse(LR"({"version":1,"type":"command","action":"cardSnapshot","payload":{"statusText":"late update"}})"));
@@ -195,6 +197,12 @@ static void CheckStartupPreloadData()
     drain();
     WaitForHiddenCards(0);
     Require(!host.Visible(), "late snapshots cannot reopen released on-demand cards");
+    config.revision = 3;
+    host.ApplyConfig(config);
+    WaitForHiddenCards(4);
+    PostMessageW(hosts.front(), WM_TIMER, 0xCD03, 0);
+    PumpFor(100);
+    WaitForHiddenCards(4);
     host.Stop();
     std::cout << "Startup preload waits for snapshots, reads data once and stays hidden on late/error replies.\n";
 }
@@ -962,6 +970,32 @@ int wmain(int argc, wchar_t** argv)
         WinUiRuntime appRuntime;
         winrt::check_hresult(appRuntime.Initialize(std::filesystem::path(executable).parent_path() /
             L"UI/Microsoft.WindowsAppRuntime.Bootstrap.dll"));
+        {
+            // Real control envelopes and card snapshots must agree even for
+            // the optional cards. Keep the legacy no-revision frame accepted.
+            using winrt::Windows::Data::Json::JsonObject;
+            Cards::Config control;
+            const auto init = JsonObject::Parse(LR"({"type":"initialize","quickCards":{"revision":2,"resourceMode":"OnDemand","columns":{"aiUsage":0},"enabled":{"aiUsage":false}}})");
+            Require(Cards::ReadCardConfiguration(init, control) && control.OnDemand() &&
+                control.revision == 2 && control.columns.at(L"aiUsage") == 0 && !control.IsEnabled(Cards::Kind::AiUsage),
+                "startup handshake must configure all six cards");
+            Require(!Cards::ReadCardConfiguration(JsonObject::Parse(
+                LR"({"action":"quickCards","payload":{"revision":1,"resourceMode":"Resident"}})"), control) && control.OnDemand(),
+                "older command cannot replace startup resource mode");
+            Require(Cards::ReadCardConfiguration(JsonObject::Parse(
+                LR"({"action":"quickCards","payload":{"revision":3,"resourceMode":"Resident"}})"), control) && !control.OnDemand(),
+                "live configuration accepts a newer revision");
+            Require(Cards::ReadCardConfiguration(JsonObject::Parse(
+                LR"({"type":"frame","quickCards":{"resourceMode":"OnDemand"}})"), control) && control.OnDemand(),
+                "legacy unversioned configuration frame");
+        }
+        if (argc == 2 && wcscmp(argv[1], L"--host-contract") == 0)
+        {
+            CheckStartupPreloadData();
+            appRuntime.Reset();
+            winrt::uninit_apartment();
+            return 0;
+        }
         if (argc == 2 && wcscmp(argv[1], L"--ai-usage-check") == 0)
         {
             {
