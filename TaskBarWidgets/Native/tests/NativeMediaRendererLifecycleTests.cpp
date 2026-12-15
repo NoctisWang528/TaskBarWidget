@@ -469,11 +469,11 @@ try
 
             covers.SetVisible(false, false);
             covers.Present(cancelled + 1);
-            const auto deadline = covers.HiddenReleaseDeadline();
-            Require(deadline > cancelled + 1, "A second hide starts a fresh grace period.");
+            const auto releaseDeadline = covers.HiddenReleaseDeadline();
+            Require(releaseDeadline > cancelled + 1, "A second hide starts a fresh grace period.");
             frame = MakePausedFrame(401, Scene::Lyrics, 2, 0.3, 0.62);
             covers.Apply(update);
-            covers.Present(deadline);
+            covers.Present(releaseDeadline);
             const auto cold = covers.Footprint();
             HitAction action{};
             Require(covers.IsSleeping() && !covers.IsReady() && !covers.HiddenReleaseDeadline() &&
@@ -484,12 +484,12 @@ try
                 !cold.brushes && !cold.covers && !cold.coverBytes,
                 "The deadline releases every layer and painter cache.");
             covers.UpdateGeometry(500, 60, 1.25f);
-            Require(!covers.Present(deadline + 1) && covers.IsSleeping(),
+            Require(!covers.Present(releaseDeadline + 1) && covers.IsSleeping(),
                 "Geometry changes and stray ticks do not wake a sleeping renderer.");
-            Require(covers.EnsureInitialized(deadline + 2) && !covers.IsSleeping(),
+            Require(covers.EnsureInitialized(releaseDeadline + 2) && !covers.IsSleeping(),
                 "The same HWND accepts a fresh composition target.");
             covers.SetVisible(true, false);
-            covers.Present(deadline + 2);
+            covers.Present(releaseDeadline + 2);
             const auto restored = covers.Footprint();
             Require(restored.swapChains == 6 && restored.coverBytes == warm.coverBytes &&
                 NativeMediaRendererTestAccess::ActiveCoverWasPainted(covers) &&
@@ -498,7 +498,7 @@ try
             NativeMediaRendererTestAccess::RequireVisibleHit(covers, action);
 
             covers.SetVisible(false, false);
-            covers.Present(deadline + 3);
+            covers.Present(releaseDeadline + 3);
             NativeMediaRendererTestAccess::LoseDevice(covers);
             const auto retry = covers.NextRetry();
             Require(!covers.IsSleeping() && !covers.HiddenReleaseDeadline() && retry &&
