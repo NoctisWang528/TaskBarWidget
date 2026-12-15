@@ -21,6 +21,8 @@ public sealed class JsonLyricCacheStore<TPayload> : ILyricCacheStore<TPayload>
 
     private readonly string _filePath;
     private readonly ConcurrentDictionary<string, TPayload> _memory = new(StringComparer.OrdinalIgnoreCase);
+    // Hits stay lock-free. All mutations, including a cache promotion on a
+    // disk hit, follow the same order in the memory and file-backed maps.
     private readonly object _diskGate = new();
     private Dictionary<string, TPayload>? _disk;
 
@@ -57,9 +59,9 @@ public sealed class JsonLyricCacheStore<TPayload> : ILyricCacheStore<TPayload>
 
     public void Store(string key, TPayload payload)
     {
-        _memory[key] = payload;
         lock (_diskGate)
         {
+            _memory[key] = payload;
             EnsureDiskLoaded();
             _disk![key] = payload;
             SaveDisk();
@@ -68,9 +70,9 @@ public sealed class JsonLyricCacheStore<TPayload> : ILyricCacheStore<TPayload>
 
     public void Remove(string key)
     {
-        _memory.TryRemove(key, out _);
         lock (_diskGate)
         {
+            _memory.TryRemove(key, out _);
             EnsureDiskLoaded();
             if (_disk!.Remove(key))
             {
@@ -81,9 +83,9 @@ public sealed class JsonLyricCacheStore<TPayload> : ILyricCacheStore<TPayload>
 
     public void Clear()
     {
-        _memory.Clear();
         lock (_diskGate)
         {
+            _memory.Clear();
             _disk = new Dictionary<string, TPayload>(StringComparer.OrdinalIgnoreCase);
             try
             {
