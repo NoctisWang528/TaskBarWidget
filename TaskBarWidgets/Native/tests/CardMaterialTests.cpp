@@ -1,5 +1,6 @@
 #include "CardPch.h"
 #include "CardMaterial.h"
+#include "CardIcons.h"
 #include "CardBackdropCapture.h"
 #include "CardWindow.h"
 #include "CardProtocol.h"
@@ -153,6 +154,80 @@ namespace
         RequireMaterial(!glass.Visual() && !glass.Brush() && !glass.Rim(), "release must detach glass resources");
         const bool recreated = glass.Update(graphics, compositor, device, 384, 248, 1, .35, true);
         RequireMaterialResult(recreated, glass.LastResult(), "recreate released graph");
+    }
+
+    int Descendants(const ContainerVisual& root)
+    {
+        int count = 0;
+        for (const auto& child : root.Children())
+        {
+            ++count;
+            if (const auto container = child.try_as<ContainerVisual>()) count += Descendants(container);
+        }
+        return count;
+    }
+
+    void CheckGlassControlGraph(Graphics& graphics, const Compositor& compositor, const CompositionGraphicsDevice& device)
+    {
+        using Kind = GlassControl::Kind;
+        GlassControls glass;
+        std::vector<GlassControl> descriptions(Layout::TrafficWeeks * 7);
+        for (int i = 0; i < static_cast<int>(descriptions.size()); ++i)
+        {
+            auto& cell = descriptions[i];
+            cell.kind = Kind::Cell;
+            cell.id = 1000 + i;
+            float x = i / 7 * 23.f, y = i % 7 * 23.f;
+            cell.bounds = {x, y, x + 19, y + 19};
+            cell.radius = 4;
+        }
+        const auto update = [&](float scale = 1, bool dark = false, bool reduced = false)
+        {
+            glass.Update(graphics, compositor, device, descriptions, scale, dark, reduced);
+            return Descendants(glass.Visual());
+        };
+        const int cells = update();
+        const auto root = glass.Visual();
+        std::cout << "Glass calendar: " << descriptions.size() << " cells, " << cells << " descendant visuals.\n";
+        RequireMaterial(root.Children().Count() == descriptions.size() && cells <= 4 * descriptions.size(),
+            "heatmap cells must not allocate rail, icon, sample or segment visuals");
+        auto original = root.Children().First().Current();
+        descriptions[4].hover = .4f;
+        RequireMaterial(update(1.5f, true) == cells && original == root.Children().First().Current(),
+            "theme, scale and hover keep heatmap objects");
+        descriptions.resize(1);
+        auto& d = descriptions[0];
+        d.kind = Kind::Thumb; d.track = {0, 8, 170, 12};
+        d.trackColor = {.5f, .6f, .7f, 1}; d.fillColor = {.2f, .4f, .8f, 1};
+        const int empty = update();
+        d.ratio = .6f;
+        const int filled = update();
+        d.pressed = true;
+        const int pressed = update();
+        RequireMaterial(empty > 4 && filled == empty + 1 && pressed > filled,
+            "the filled rail and pressed sample appear only when used");
+        glass.ClearBackdrop();
+        d.ratio = 0;
+        update(1.25f, true, true);
+        d.pressed = false;
+        d.track = {};
+        RequireMaterial(update() == 4, "removing a rail also removes its pressed fallback");
+        d.kind = Kind::Toggle; d.on = true; d.track = {0, 0, 48, 20}; d.ratio = 1;
+        d.glyph = static_cast<int>(Glyph::Play);
+        const int icon = update();
+        d.glyph = -1;
+        RequireMaterial(update() == icon - 1, "removing an icon releases its visual");
+        d.kind = Kind::Segment; d.track = {};
+        RequireMaterial(update() == 5, "only a segment needs a separate pulse container");
+        d.bounds.left += 1;
+        update();
+        d.kind = Kind::Cell;
+        RequireMaterial(update() == 4 && root.Children().Count() == 1,
+            "changing a control kind in place retires the old animation tree");
+        descriptions.clear();
+        RequireMaterial(update() == 0, "all retired controls are removed");
+        glass.Release();
+        RequireMaterial(!glass.Visual(), "release detaches the entire graph");
     }
 
     void CheckGlassRefraction(Graphics& graphics, const Compositor& compositor, const CompositionGraphicsDevice& device)
@@ -376,6 +451,7 @@ void TestCardMaterials(Cards::CardEnvironment environment, const Cards::Snapshot
         std::cout << "Material protocol and graph checks" << std::endl;
         CheckMaterialProtocol();
         CheckGlassGraph(*environment.graphics, environment.compositor, environment.device);
+        CheckGlassControlGraph(*environment.graphics, environment.compositor, environment.device);
         CheckGlassRefraction(*environment.graphics, environment.compositor, environment.device);
         CheckMaterialCards(environment, snapshot);
         std::cout << "Material wire defaults/revisions, real glass graph reuse, card transitions and idle timer checks passed.\n";

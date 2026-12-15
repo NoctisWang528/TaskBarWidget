@@ -386,13 +386,46 @@ namespace Cards
 
     struct GlassControls::Impl
     {
+        struct Rail
+        {
+            SpriteVisual track{nullptr}, fill{nullptr};
+
+            void Update(const Compositor& compositor, const ContainerVisual& parent,
+                const GlassControl& d, float scale, bool local)
+            {
+                auto rect = d.track;
+                const float radius = (rect.bottom - rect.top) / 2;
+                float end = rect.left + (rect.right - rect.left) * std::clamp(d.ratio, 0.f, 1.f);
+                if (local)
+                {
+                    rect.left -= d.bounds.left; rect.right -= d.bounds.left;
+                    rect.top -= d.bounds.top; rect.bottom -= d.bounds.top;
+                    end -= d.bounds.left;
+                }
+                auto filled = rect;
+                filled.right = end;
+                if (!track)
+                {
+                    track = compositor.CreateSpriteVisual();
+                    parent.Children().InsertAtBottom(track);
+                }
+                RoundedSprite(compositor, track, rect, radius, scale, d.trackColor);
+                if (!fill && filled.right > filled.left)
+                {
+                    fill = compositor.CreateSpriteVisual();
+                    parent.Children().InsertAbove(fill, track);
+                }
+                if (fill) RoundedSprite(compositor, fill, filled, radius, scale, d.fillColor);
+            }
+        };
+
         struct Control
         {
             ContainerVisual root{nullptr}, panel{nullptr}, pulse{nullptr};
-            SpriteVisual track{nullptr}, fill{nullptr}, lens{nullptr}, icon{nullptr};
+            SpriteVisual lens{nullptr}, icon{nullptr};
             ShapeVisual rim{nullptr};
             ContainerVisual sample{nullptr};
-            SpriteVisual sampleTrack{nullptr}, sampleFill{nullptr};
+            Rail rail, sampleRail;
             CompositionRoundedRectangleGeometry geometry{nullptr};
             CompositionSpriteShape shape{nullptr};
             CompositionColorBrush tint{nullptr}, focus{nullptr};
@@ -404,10 +437,11 @@ namespace Cards
             bool lensDirty{true};
             std::chrono::steady_clock::time_point cellRefreshed{};
             GlassControl previous;
-            bool hasPrevious{};
-            int glyph{-1};
+            bool hasPrevious{}, used{};
             float scale{};
             bool dark{}, motion{};
+
+            const ContainerVisual& Content() const { return pulse ? pulse : panel; }
         };
         ContainerVisual root{nullptr};
         std::map<int, std::unique_ptr<Control>> controls;
@@ -443,36 +477,27 @@ namespace Cards
         }
         const auto validBounds = [](const GlassControl& c)
         { return c.bounds.right - c.bounds.left > 1 && c.bounds.bottom - c.bounds.top > 1; };
-        for (auto it = impl->controls.begin(); it != impl->controls.end();)
-        {
-            if (std::none_of(descriptions.begin(), descriptions.end(), [&](const auto& d) { return d.id == it->first && validBounds(d); }))
-            { impl->root.Children().Remove(it->second->root); it = impl->controls.erase(it); }
-            else ++it;
-        }
+        // One mark per live cell. Avoid searching the entire viewport for
+        // each previously realized date on every pointer update.
+        for (auto& [id, control] : impl->controls) control->used = false;
         for (const auto& description : descriptions)
         {
             if (!validBounds(description)) continue;
             const bool thumb = description.kind == GlassControl::Kind::Thumb || description.kind == GlassControl::Kind::Toggle;
             const bool slide = description.kind == GlassControl::Kind::Segment || description.kind == GlassControl::Kind::Toggle;
-            const bool fresh = !impl->controls.contains(description.id);
+            auto slot = impl->controls.find(description.id);
+            const bool fresh = slot == impl->controls.end() || slot->second->previous.kind != description.kind;
             if (fresh)
             {
                 auto control = std::make_unique<Impl::Control>();
                 control->root = compositor.CreateContainerVisual();
-                control->track = compositor.CreateSpriteVisual();
-                control->fill = compositor.CreateSpriteVisual();
                 control->panel = compositor.CreateContainerVisual();
-                control->pulse = compositor.CreateContainerVisual();
-                control->panel.Children().InsertAtTop(control->pulse);
+                if (description.kind == GlassControl::Kind::Segment)
+                {
+                    control->pulse = compositor.CreateContainerVisual();
+                    control->panel.Children().InsertAtTop(control->pulse);
+                }
                 control->lens = compositor.CreateSpriteVisual();
-                // The colour-only rail is the fallback until a private refracted
-                // surface is available. No control uses a backdrop brush.
-                control->sample = compositor.CreateContainerVisual();
-                control->sampleTrack = compositor.CreateSpriteVisual();
-                control->sampleFill = compositor.CreateSpriteVisual();
-                control->sample.Children().InsertAtTop(control->sampleTrack);
-                control->sample.Children().InsertAtTop(control->sampleFill);
-                control->lens.Children().InsertAtTop(control->sample);
                 control->geometry = compositor.CreateRoundedRectangleGeometry();
                 control->lens.Clip(compositor.CreateGeometricClip(control->geometry));
                 control->rim = compositor.CreateShapeVisual();
@@ -486,17 +511,20 @@ namespace Cards
                     control->highlight.ColorStops().Append(compositor.CreateColorGradientStop(stop.first,
                         UiColor({1, 1, 1, stop.second})));
                 control->rim.Shapes().Append(control->shape);
-                control->pulse.Children().InsertAtTop(control->lens);
-                control->pulse.Children().InsertAtTop(control->rim);
-                control->icon = compositor.CreateSpriteVisual();
-                control->pulse.Children().InsertAtTop(control->icon);
-                control->root.Children().InsertAtTop(control->track);
-                control->root.Children().InsertAtTop(control->fill);
+                control->Content().Children().InsertAtTop(control->lens);
+                control->Content().Children().InsertAtTop(control->rim);
                 control->root.Children().InsertAtTop(control->panel);
-                impl->root.Children().InsertAtTop(control->root);
-                impl->controls.emplace(description.id, std::move(control));
+                if (slot != impl->controls.end())
+                {
+                    // Replace stale animations and surfaces in the same stacking position.
+                    impl->root.Children().InsertAbove(control->root, slot->second->root);
+                    impl->root.Children().Remove(slot->second->root);
+                }
+                else impl->root.Children().InsertAtTop(control->root);
+                slot = impl->controls.insert_or_assign(slot, description.id, std::move(control));
             }
-            auto& control = *impl->controls.at(description.id);
+            auto& control = *slot->second;
+            control.used = true;
             if (control.hasPrevious && control.scale == scale && control.dark == dark &&
                 control.motion == !reducedMotion && appearance(control.previous) == appearance(description)) continue;
             const auto& bounds = description.bounds;
@@ -518,10 +546,10 @@ namespace Cards
             const float magnify = reducedMotion ? 1.f : thumb ? 1.f + .22f * press + .04f * hover :
                 1.f + (description.kind == GlassControl::Kind::Segment ? .12f : .07f) * press + .025f * hover;
             control.panel.Scale({magnify, magnify, 1});
-            control.pulse.CenterPoint({width / 2, height / 2, 0});
-            if (reducedMotion)
+            if (control.pulse) control.pulse.CenterPoint({width / 2, height / 2, 0});
+            if (control.pulse && reducedMotion)
             { control.pulse.StopAnimation(L"Scale"); control.pulse.Scale({1, 1, 1}); }
-            else if (!fresh && description.enabled && description.on && description.kind == GlassControl::Kind::Segment &&
+            else if (control.pulse && !fresh && description.enabled && description.on &&
                 (control.previous.bounds.left != bounds.left || control.previous.bounds.top != bounds.top))
             {
                 auto pulse = compositor.CreateVector3KeyFrameAnimation();
@@ -537,14 +565,6 @@ namespace Cards
             control.geometry.Size({std::max(0.f, width - scale), std::max(0.f, height - scale)});
             const float corner = std::clamp(description.radius * scale, 0.f, std::min(width - scale, height - scale) / 2);
             control.geometry.CornerRadius({corner, corner});
-            // Preserve the upstream thumb press proportions. The enlargement
-            // below affects ordinary colour visuals only, never a backdrop.
-            const float amount = thumb ? 14.f * press : 0.f;
-            const float sx = 1.f + amount * scale / std::max(width * .5f, 1.f);
-            const float sy = 1.f + amount * scale / std::max(height * .5f, 1.f);
-            control.sample.CenterPoint({width / 2, height / 2, 0});
-            control.sample.Scale({sx, sy, 1});
-            control.sample.IsVisible(!control.refraction.Scene() && thumb && description.pressed && description.track.bottom > description.track.top);
             const float tint = thumb ? (.94f * (1.f - press) + (dark ? .12f : .24f) * press) :
                 (description.kind == GlassControl::Kind::Segment
                     ? ((dark ? .22f : .34f) * (1.f - .35f * press))
@@ -564,28 +584,49 @@ namespace Cards
             control.focus.Color(UiColor(description.ink));
             control.shape.StrokeBrush(description.focused ? control.focus.as<CompositionBrush>() : control.highlight.as<CompositionBrush>());
             control.shape.StrokeThickness((description.focused ? 1.5f : 1.f) * scale);
-            const float trackHeight = description.track.bottom - description.track.top;
-            control.track.IsVisible(trackHeight > 0);
-            control.fill.IsVisible(trackHeight > 0);
-            if (trackHeight > 0)
+            const bool hasRail = description.track.bottom > description.track.top &&
+                description.track.right > description.track.left;
+            if (hasRail)
+                control.rail.Update(compositor, control.root, description, scale, false);
+            else if (control.rail.track)
             {
-                RoundedSprite(compositor, control.track, description.track, trackHeight / 2, scale, description.trackColor);
-                auto fill = description.track;
-                fill.right = fill.left + (fill.right - fill.left) * std::clamp(description.ratio, 0.f, 1.f);
-                RoundedSprite(compositor, control.fill, fill, trackHeight / 2, scale, description.fillColor);
-                auto localTrack = description.track;
-                localTrack.left -= bounds.left; localTrack.right -= bounds.left;
-                localTrack.top -= bounds.top; localTrack.bottom -= bounds.top;
-                auto localFill = fill;
-                localFill.left -= bounds.left; localFill.right -= bounds.left;
-                localFill.top -= bounds.top; localFill.bottom -= bounds.top;
-                RoundedSprite(compositor, control.sampleTrack, localTrack, trackHeight / 2, scale, description.trackColor);
-                RoundedSprite(compositor, control.sampleFill, localFill, trackHeight / 2, scale, description.fillColor);
+                if (control.rail.fill) control.root.Children().Remove(control.rail.fill);
+                control.root.Children().Remove(control.rail.track);
+                control.rail = {};
+                if (control.sample)
+                {
+                    control.lens.Children().Remove(control.sample);
+                    control.sample = nullptr;
+                    control.sampleRail = {};
+                }
             }
-            control.icon.IsVisible(description.glyph >= 0);
+
+            // Prepare the colour-only fallback on press, even with a live lens:
+            // ClearBackdrop can run mid-drag without another Update.
+            if (hasRail && thumb && description.pressed)
+            {
+                if (!control.sample)
+                {
+                    control.sample = compositor.CreateContainerVisual();
+                    control.lens.Children().InsertAtTop(control.sample);
+                }
+                const float sx = 1.f + 14.f * scale / std::max(width * .5f, 1.f);
+                const float sy = 1.f + 14.f * scale / std::max(height * .5f, 1.f);
+                control.sample.CenterPoint({width / 2, height / 2, 0});
+                control.sample.Scale({sx, sy, 1});
+                control.sampleRail.Update(compositor, control.sample, description, scale, true);
+                control.sample.IsVisible(!control.refraction.Scene());
+            }
+            else if (control.sample) control.sample.IsVisible(false);
+
             if (description.glyph >= 0)
             {
-                if (control.glyph != description.glyph || control.scale != scale || control.dark != dark ||
+                if (!control.icon)
+                {
+                    control.icon = compositor.CreateSpriteVisual();
+                    control.Content().Children().InsertAtTop(control.icon);
+                }
+                if (control.previous.glyph != description.glyph || control.scale != scale || control.dark != dark ||
                     control.previous.pressed != description.pressed)
                 {
                     control.iconSurface.Ensure(device, static_cast<int>(std::ceil(16 * scale)), static_cast<int>(std::ceil(16 * scale)));
@@ -598,14 +639,25 @@ namespace Cards
                     }
                     winrt::check_hresult(control.iconSurface.LastResult());
                     control.icon.Brush(compositor.CreateSurfaceBrush(control.iconSurface.Handle()));
-                    control.glyph = description.glyph; control.scale = scale; control.dark = dark;
                 }
                 control.icon.Size({16 * scale, 16 * scale});
                 control.icon.Offset({(width - 16 * scale) / 2, (height - 16 * scale) / 2, 0});
             }
+            else if (control.icon)
+            {
+                control.Content().Children().Remove(control.icon);
+                control.icon = nullptr;
+                control.iconSurface.Release();
+            }
             control.previous = description; control.hasPrevious = true;
             control.scale = scale; control.dark = dark;
         }
+        std::erase_if(impl->controls, [&](const auto& entry)
+        {
+            if (entry.second->used) return false;
+            impl->root.Children().Remove(entry.second->root);
+            return true;
+        });
     }
 
     bool GlassControls::RenderBackdrop(Graphics& graphics, const Compositor& compositor,
@@ -647,7 +699,7 @@ namespace Cards
                 d.radius * scale, height * scale, amount * scale, blur * scale, scale, control.dark, &d,
                 depth, dispersion)) return false;
             control.lens.Brush(control.refraction.Brush(compositor));
-            control.sample.IsVisible(false);
+            if (control.sample) control.sample.IsVisible(false);
             control.sourceRevision = revision;
             control.sourceBitmap = source;
             control.lensDirty = false;
@@ -664,7 +716,7 @@ namespace Cards
             try
             {
                 control.lens.Brush(nullptr);
-                control.sample.IsVisible(control.previous.pressed && control.previous.track.bottom > control.previous.track.top);
+                if (control.sample) control.sample.IsVisible(control.previous.pressed);
             }
             catch (...) {}
             control.refraction.Release(); control.sourceRevision = 0;
