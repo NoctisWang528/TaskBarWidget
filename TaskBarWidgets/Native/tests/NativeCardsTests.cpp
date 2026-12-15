@@ -100,6 +100,11 @@ static void WaitForHiddenCards(int count)
     const auto deadline = GetTickCount64() + 3000;
     while (GetTickCount64() < deadline)
     {
+        // The desktop can change for unrelated reasons. Check ownership on
+        // every sample rather than comparing two arbitrary foreground HWNDs.
+        DWORD foregroundProcess{};
+        GetWindowThreadProcessId(GetForegroundWindow(), &foregroundProcess);
+        Require(foregroundProcess != GetCurrentProcessId(), "hidden prewarm activated a probe window");
         const auto windows = ProbeWindows(L"TaskBarWidgetsCardWindow");
         if (windows.size() == count && std::none_of(windows.begin(), windows.end(),
             [](HWND window) { return IsWindowVisible(window) != FALSE; })) return;
@@ -1675,7 +1680,9 @@ int wmain(int argc, wchar_t** argv)
             host.ApplyConfig(config);
             const auto foreground = GetForegroundWindow();
             WaitForHiddenCards(4);
-            Require(!host.Visible() && GetForegroundWindow() == foreground, "startup warmup must stay hidden without activation");
+            Require(!host.Visible(), "startup warmup must stay hidden");
+            if (GetForegroundWindow() != foreground)
+                std::cout << "External foreground changed during startup warmup.\n";
             auto preparedWindows = ProbeWindows(L"TaskBarWidgetsCardWindow");
             const POINT firstAnchor{ GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN) };
             host.Toggle(firstAnchor);

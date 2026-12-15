@@ -602,12 +602,15 @@ namespace Cards
         backdropTimerArmed = false;
         backdropRetryAt = 0;
         // Stop acquiring before restoring any HWND to the captured desktop.
+        const bool hadCapture = backdrop.Running() || backdrop.ResourcesRetained();
         backdrop.Stop();
         RestoreBackdropWindows(preserveGlass);
         // Drop renderer effect inputs before the final D3D destruction flush.
         if (releaseResources) backdrop.ReleaseResources();
         const bool resourcesReleased = backdrop.TakeResourcesReleased();
-        if (releaseResources || resourcesReleased) graphics.TrimResources();
+        // Configuring an ordinary Mica or solid card should not flush the D3D
+        // immediate context and evict the device caches on every single open.
+        if (resourcesReleased || (releaseResources && hadCapture)) graphics.TrimResources();
         if (backdropSummaryPending)
         {
             backdropSummaryPending = false;
@@ -1142,6 +1145,12 @@ namespace Cards
             // start on the same thread) must not consume the animation.
             groupFirstFrame = false;
             groupNextFrame = frameStarted;
+            // The reveal transaction has already placed every window at the
+            // starting offset. Submit actual movement on the first timer tick.
+            // Cap the step for slow screens and short/reversed animations.
+            if (visible && groupReflowFrom.empty())
+                groupElapsed = std::min({8.f, groupDuration * .04f,
+                    std::chrono::duration<float, std::milli>(groupFrameInterval).count()});
         }
         else
         {
@@ -1310,7 +1319,10 @@ namespace Cards
         if (!window) return;
         // AI refreshes and repeated config messages are not user activity.
         // Resetting an existing Win32 timer here would postpone release forever.
-        const bool shouldRelease = !visible && config.OnDemand() && !cards.empty() && !startupWarmup;
+        // Even a fully disabled group can own the graphics device created
+        // during startup, or a popup left behind by its last enabled card.
+        const bool shouldRelease = !visible && config.OnDemand() && !startupWarmup &&
+            (device || popup || !cards.empty());
         if (shouldRelease && !idleArmed)
             idleArmed = SetTimer(window, IdleTimer, IdleMilliseconds, nullptr) != 0;
         else if (!shouldRelease && idleArmed)
@@ -1395,7 +1407,9 @@ namespace Cards
         cards.clear();
         popup.reset();
         device = nullptr;
+        graphics.TrimResources();
         graphics.Release();
+        compositor = nullptr;
     }
 
     void CardHost::Impl::ShowCards()
