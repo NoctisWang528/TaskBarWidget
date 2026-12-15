@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -130,21 +129,15 @@ internal static class GeminiApiUsageReader
         return content + "." + Encode(rsa.SignData(Encoding.ASCII.GetBytes(content), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
     }
 
-    private static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response, CancellationToken token)
+    internal static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response, CancellationToken token)
     {
+        static InvalidOperationException TooLarge() => new("监控响应过大，未显示截断的数据。");
+
         // Do not surface raw error bodies, URLs or Google account diagnostics.
         if (!response.IsSuccessStatusCode) throw new HttpRequestException("Google 监控请求失败。请确认已启用 Monitoring API，并授予 Monitoring Viewer 权限。", null, response.StatusCode);
-        if (response.Content.Headers.ContentLength is > 4 * 1024 * 1024) throw new InvalidOperationException("监控响应过大，未显示截断的数据。");
+        if (response.Content.Headers.ContentLength is > AiUsageResponse.MaxBytes) throw TooLarge();
         await using var stream = await response.Content.ReadAsStreamAsync(token);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[8192];
-        int read;
-        while ((read = await stream.ReadAsync(chunk, token)) != 0)
-        {
-            if (buffer.Length + read > 4 * 1024 * 1024) throw new InvalidOperationException("监控响应过大，未显示截断的数据。");
-            buffer.Write(chunk, 0, read);
-        }
-        return JsonDocument.Parse(buffer.ToArray());
+        return await AiUsageResponse.ReadJsonAsync(stream, token, TooLarge);
     }
 
     internal static DateTimeOffset PacificDayStart(DateTimeOffset now)

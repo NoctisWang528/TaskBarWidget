@@ -133,12 +133,7 @@ internal static class AiUsageApiReader
         using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        using var output = new MemoryStream(); var buffer = new byte[8192];
-        while (true)
-        {
-            var read = await input.ReadAsync(buffer, token).ConfigureAwait(false); if (read == 0) break;
-            if (output.Length + read > 4 * 1024 * 1024) throw new InvalidDataException(); output.Write(buffer, 0, read);
-        }
-        using var document = JsonDocument.Parse(output.ToArray()); return document.RootElement.Clone();
+        using var document = await AiUsageResponse.ReadJsonAsync(input, token, static () => new InvalidDataException()).ConfigureAwait(false);
+        return document.RootElement.Clone();
     }
 }
