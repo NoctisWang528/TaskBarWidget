@@ -6,6 +6,11 @@ using TaskBarWidgets.Media.Peripherals;
 
 namespace TaskBarWidgets.Media.Integration;
 
+internal sealed record CardStatePayload(
+    string statusText, bool connected, int toolWindowTheme, object quickCards, MediaControlPayload media,
+    object lyrics, object audio, object? traffic, object? weather, object update,
+    PeripheralBatterySnapshot peripheralBattery, object? aiUsage);
+
 // Builds the complete card snapshot. Each part carries its own revision so the
 // native front-end can ignore an older part without dropping a newer one: a new
 // lyric frame can never evict the audio state.
@@ -49,31 +54,21 @@ internal sealed class CardSnapshotBuilder
     internal void BumpAudio() => Interlocked.Increment(ref _audioRevision);
     internal void BumpConfiguration() => Interlocked.Increment(ref _configurationRevision);
 
-    internal object Build(AppSettings settings, MediaCoordinator media, AudioSnapshot? audio,
-        UpdateSnapshot? update, bool connected, int theme, PeripheralBatterySnapshot? peripherals = null,
-        AiUsageSnapshot? aiUsage = null)
-    {
-        var quickCards = DescribeConfiguration(settings);
-
-        var mediaState = DescribeMedia(media);
-        var lyrics = DescribeLyrics(media.CardFrame);
-        var audioState = DescribeAudio(audio);
-        return new Dictionary<string, object?>
-        {
-            ["statusText"] = connected ? "" : "媒体服务正在连接…",
-            ["connected"] = connected,
-            ["toolWindowTheme"] = theme,
-            ["quickCards"] = quickCards,
-            ["media"] = mediaState,
-            ["lyrics"] = lyrics,
-            ["audio"] = audioState,
-            ["traffic"] = _lastTraffic,
-            ["weather"] = _lastWeather,
-            ["update"] = DescribeUpdate(update),
-            ["peripheralBattery"] = peripherals ?? new PeripheralBatterySnapshot(),
-            ["aiUsage"] = aiUsage is null ? null : DescribeAiUsage(aiUsage),
-        };
-    }
+    internal CardStatePayload Build(AppSettings settings, MediaControlPayload controls, CardFrame? frame,
+        AudioSnapshot? audio, UpdateSnapshot? update, bool connected,
+        PeripheralBatterySnapshot? peripherals = null, AiUsageSnapshot? aiUsage = null) => new(
+            statusText: connected ? "" : "媒体服务正在连接…",
+            connected: connected,
+            toolWindowTheme: (int)settings.ToolWindowTheme,
+            quickCards: DescribeConfiguration(settings),
+            media: DescribeMedia(controls),
+            lyrics: DescribeLyrics(frame),
+            audio: DescribeAudio(audio),
+            traffic: _lastTraffic,
+            weather: _lastWeather,
+            update: DescribeUpdate(update),
+            peripheralBattery: peripherals ?? new PeripheralBatterySnapshot(),
+            aiUsage: aiUsage is null ? null : DescribeAiUsage(aiUsage));
 
     internal static object DescribeAiUsage(AiUsageSnapshot snapshot) => new
     {
@@ -134,33 +129,9 @@ internal sealed class CardSnapshotBuilder
         };
     }
 
-    internal object DescribeMedia(MediaCoordinator media)
-    {
-        var state = media.ControlState;
-        return new Dictionary<string, object?>
-        {
-            // Controls, cover and source icons change independently of lyrics.
-            ["revision"] = ++_mediaRevision,
-            ["title"] = state.Title,
-            ["artist"] = state.Artist,
-            ["source"] = state.Source,
-            ["positionSeconds"] = state.PositionSeconds,
-            ["durationSeconds"] = state.DurationSeconds,
-            ["isPlaying"] = state.IsPlaying,
-            ["canPrevious"] = state.CanPrevious,
-            ["canNext"] = state.CanNext,
-            ["canPlayPause"] = state.CanPlayPause,
-            ["canSeek"] = state.CanSeek,
-            ["coverDataUrl"] = media.CoverDataUrl,
-            ["sources"] = (state.Sources ?? []).Select(source => new Dictionary<string, object?>
-            {
-                ["id"] = source.Id,
-                ["label"] = MediaSourcePresentation.Label(source),
-                ["iconDataUrl"] = media.SourceIcon(source),
-            }).ToArray(),
-            ["selectedSourceId"] = state.SelectedSourceId,
-        };
-    }
+    // Controls, cover and source icons change independently of lyrics.
+    internal MediaControlPayload DescribeMedia(MediaControlPayload controls) =>
+        controls with { revision = ++_mediaRevision };
 
     // The card front-end consumes the same renderVersion 2 frame the WinUI card
     // did; it never re-queries or re-matches lyrics.

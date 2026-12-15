@@ -87,7 +87,7 @@ internal sealed class NativeCardBridge : IAsyncDisposable
     {
         if (!IsConnectionCurrent(result.ConnectionGeneration)) return Task.CompletedTask;
         var requestId = result.Request.GetProperty("requestId").GetString();
-        var reply = Message("cardReply", result.Value, requestId, result.Error is null, result.Error?.Message);
+        var reply = new Message("cardReply", result.Value, requestId, result.Error is null, result.Error?.Message);
         return QueueAsync(result.ConnectionGeneration, reply, token);
     }
 
@@ -154,7 +154,7 @@ internal sealed class NativeCardBridge : IAsyncDisposable
             if (Interlocked.Exchange(ref _snapshotPending, 0) != 0)
             {
                 var snapshot = await _snapshot(token).ConfigureAwait(false);
-                await WriteFrameAsync(FilterArtwork(Message("cardSnapshot", snapshot),
+                await WriteFrameAsync(FilterArtwork(new Message("cardSnapshot", snapshot),
                     artwork, generation, _artworkDelta)).ConfigureAwait(false);
             }
             while (_outgoing.Reader.TryRead(out var reply))
@@ -167,54 +167,26 @@ internal sealed class NativeCardBridge : IAsyncDisposable
         }
     }
 
-    // Opt-in only: old parsers clear omitted images. Keep memory at the actual
-    // writer, never at publication time where coalescing can discard a full image.
-    private static Dictionary<string, object?> Message(string action, object? payload = null,
-        string? requestId = null, bool? success = null, string? error = null) => new()
+    private sealed record Message(string action, object? payload, string? requestId = null,
+        bool? success = null, string? error = null)
     {
-        ["version"] = 1, ["type"] = "command", ["action"] = action,
-        ["payload"] = payload, ["requestId"] = requestId, ["success"] = success, ["error"] = error,
-    };
+        public int version => 1;
+        public string type => "command";
+    }
 
-    internal static object FilterArtwork(object frame, ArtworkDeltaState artwork, long generation, bool requested)
+    // Filter at the writer, never at publication where snapshots can coalesce.
+    private static object FilterArtwork(object frame, ArtworkDeltaState artwork, long generation, bool requested)
     {
-        // Copy dictionaries shallowly: unchanged base64 strings are never copied
-        // or serialized merely to discover that they can be omitted.
-        if (frame is not Dictionary<string, object?> envelope ||
-            envelope.GetValueOrDefault("payload") is not Dictionary<string, object?> payload) return frame;
-        var nested = payload.GetValueOrDefault("media") as Dictionary<string, object?>;
-        var media = nested ?? (payload.ContainsKey("sources") ? payload : null);
-        if (media is null) return frame;
-        var delta = artwork.Begin(generation, requested);
-        // A queued reply can be older than a freshly built snapshot. The native
-        // revision guard will discard it; it must not poison our artwork memory.
-        if (!artwork.AdvanceRevision(Convert.ToInt64(media.GetValueOrDefault("revision")))) return frame;
-        var filtered = new Dictionary<string, object?>(media);
-        var cover = media.GetValueOrDefault("coverDataUrl") as string ?? "";
-        if (!artwork.CoverChanged(cover, delta)) filtered.Remove("coverDataUrl");
-        artwork.CommitCover(cover);
-        if (media.GetValueOrDefault("sources") is IEnumerable<Dictionary<string, object?>> sources)
+        if (frame is not Message message) return frame;
+        return message.payload switch
         {
-            var items = sources.ToArray();
-            artwork.RetainIcons(items.Select(source => (string)source["id"]!));
-            filtered["sources"] = items.Select(source =>
+            CardStatePayload state => message with
             {
-                var id = (string)source["id"]!;
-                var icon = source.GetValueOrDefault("iconDataUrl") as string ?? "";
-                if (artwork.IconChanged(id, icon, delta)) return source;
-                var copy = new Dictionary<string, object?>(source);
-                copy.Remove("iconDataUrl");
-                return copy;
-            }).ToArray();
-        }
-        var root = new Dictionary<string, object?>(envelope);
-        if (nested is null) root["payload"] = filtered;
-        else
-        {
-            var state = new Dictionary<string, object?>(payload) { ["media"] = filtered };
-            root["payload"] = state;
-        }
-        return root;
+                payload = state with { media = artwork.Filter(state.media, generation, requested) }
+            },
+            MediaControlPayload media => message with { payload = artwork.Filter(media, generation, requested) },
+            _ => message,
+        };
     }
 
     private async Task ReadAsync(Stream pipe, long generation, CancellationToken token)

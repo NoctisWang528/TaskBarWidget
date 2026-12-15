@@ -61,31 +61,50 @@ public sealed class NativeCardBridgeTests
     }
 
     [Fact]
-    public void ArtworkFollowsSentMediaRevisionAndIsCompleteAfterReconnectOrSourceReappearance()
+    public async Task WriterSharesDeltasBetweenSnapshotsAndDirectRepliesAndResetsOnReconnect()
     {
-        var artwork = new ArtworkDeltaState();
-        static object Frame(long revision, string cover, bool source = true) => new Dictionary<string, object?>
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var name = "TaskBarWidgets.Cards.artwork." + Guid.NewGuid().ToString("N");
+        var controls = new MediaControlPayload(new MediaControlState("Title", "", "", 0, 0, false, false,
+            false, false, false, [new("qq", "QQ")]), "cover", _ => "icon");
+        var snapshot = new CardSnapshotBuilder().Build(new(), controls, null, null, null, connected: true);
+        await using var bridge = new NativeCardBridge(name, _ => Task.FromResult<object>(snapshot),
+            (request, _, _) => Task.FromResult<object?>(request.GetProperty("action").GetString() == "getState"
+                ? snapshot : snapshot.media));
+        bridge.Start();
+        for (var connection = 0; connection < 2; connection++)
         {
-            ["action"] = "cardSnapshot", ["payload"] = new Dictionary<string, object?>
+            using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+            await pipe.ConnectAsync(timeout.Token);
+            using var reader = new StreamReader(pipe, leaveOpen: true);
+            async Task<JsonElement> Read(string action)
             {
-                ["media"] = new Dictionary<string, object?>
-                {
-                    ["revision"] = revision, ["coverDataUrl"] = cover,
-                    ["sources"] = source ? new[] { new Dictionary<string, object?> { ["id"] = "qq", ["iconDataUrl"] = "icon" } } : [],
-                },
-            },
-        };
-        JsonElement Filter(long revision, string cover, long generation = 1, bool source = true) =>
-            JsonSerializer.SerializeToElement(NativeCardBridge.FilterArtwork(Frame(revision, cover, source), artwork, generation, true))
-                .GetProperty("payload").GetProperty("media");
-        Assert.Equal("A", Filter(1, "A").GetProperty("coverDataUrl").GetString());
-        Assert.False(Filter(2, "A").TryGetProperty("coverDataUrl", out _));
-        Filter(0, "B"); // The client discards this stale reply; artwork memory must do the same.
-        Assert.Equal("B", Filter(3, "B").GetProperty("coverDataUrl").GetString());
-        Filter(4, "B", source: false);
-        Assert.Equal("icon", Filter(5, "B").GetProperty("sources")[0].GetProperty("iconDataUrl").GetString());
-        var reconnected = Filter(1, "B", generation: 2);
-        Assert.Equal("B", reconnected.GetProperty("coverDataUrl").GetString());
-        Assert.Equal("icon", reconnected.GetProperty("sources")[0].GetProperty("iconDataUrl").GetString());
+                var line = await reader.ReadLineAsync(timeout.Token);
+                using var doc = JsonDocument.Parse(Assert.IsType<string>(line));
+                Assert.Equal(action, doc.RootElement.GetProperty("action").GetString());
+                return doc.RootElement.Clone();
+            }
+            async Task<JsonElement> Request(string action, bool delta)
+            {
+                var command = new { version = 1, type = "command", action = "cardRequest", requestId = action,
+                    payload = new { action, payload = new { artworkDelta = delta } } };
+                await pipe.WriteAsync(System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(command) + "\n"), timeout.Token);
+                var reply = await Read("cardReply");
+                Assert.True(reply.GetProperty("success").GetBoolean());
+                var payload = reply.GetProperty("payload");
+                return action == "getState" ? payload.GetProperty("media") : payload;
+            }
+            await Read("cardReady");
+            var initial = (await Read("cardSnapshot")).GetProperty("payload").GetProperty("media");
+            Assert.Equal("cover", initial.GetProperty("coverDataUrl").GetString());
+            Assert.Equal("icon", initial.GetProperty("sources")[0].GetProperty("iconDataUrl").GetString());
+            Assert.Equal("cover", (await Request("mediaCommand", false)).GetProperty("coverDataUrl").GetString());
+            var direct = await Request("mediaCommand", true);
+            Assert.False(direct.TryGetProperty("coverDataUrl", out _));
+            Assert.False(direct.GetProperty("sources")[0].TryGetProperty("iconDataUrl", out _));
+            var nested = await Request("getState", true);
+            Assert.False(nested.TryGetProperty("coverDataUrl", out _));
+            Assert.False(nested.GetProperty("sources")[0].TryGetProperty("iconDataUrl", out _));
+        }
     }
 }

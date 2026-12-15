@@ -1,53 +1,42 @@
 namespace TaskBarWidgets.Media.Integration;
 
-/// <summary>
-/// Per-connection memory of the artwork already sent by getState. The card polls every 400 ms
-/// and the source icons dominate the reply, so a client may opt into an artwork delta where an
-/// unchanged cover or icon string is omitted. The memory belongs to exactly one connection: a
-/// new generation starts from a complete reply, because a re-created client cannot inherit
-/// artwork the previous client received.
-/// </summary>
+// Each client owns its sent artwork. Input frames are complete and can be
+// reused, even when this connection omits an unchanged image.
 internal sealed class ArtworkDeltaState
 {
     private long _generation = -1;
     private long _revision = -1;
     private string? _cover;
-    private readonly Dictionary<string, string> _icons = new(StringComparer.Ordinal);
+    private Dictionary<string, string> _icons = new(StringComparer.Ordinal);
 
-    /// <summary>Returns true when this reply may omit unchanged artwork.</summary>
-    public bool Begin(long generation, bool requested)
+    internal MediaControlPayload Filter(MediaControlPayload media, long generation, bool requested)
     {
-        if (generation == _generation) return requested;
+        var sameConnection = generation == _generation;
+        // A queued card reply can predate a snapshot written just before it.
+        // The client ignores that reply, so it must not advance our memory.
+        if (media.revision < (sameConnection ? _revision : -1)) return media;
+
+        var delta = sameConnection && requested;
+        var cover = delta && media.coverDataUrl == _cover ? null : media.coverDataUrl;
+        var sources = media.sources;
+        // Rebuild from this frame only. A source that disappears and returns
+        // must send its icon again, including an empty string to clear it.
+        var icons = new Dictionary<string, string>(sources.Length, StringComparer.Ordinal);
+        for (var i = 0; i < sources.Length; i++)
+        {
+            var item = sources[i];
+            var icon = item.iconDataUrl ?? "";
+            icons[item.id] = icon;
+            if (!delta || !_icons.TryGetValue(item.id, out var known) || known != icon) continue;
+            if (sources == media.sources) sources = (MediaControlPayload.Source[])sources.Clone();
+            sources[i] = item with { iconDataUrl = null };
+        }
+
         _generation = generation;
-        _revision = -1;
-        _cover = null;
-        _icons.Clear();
-        return false;
-    }
-
-    public bool CoverChanged(string cover, bool delta) =>
-        !delta || !string.Equals(cover, _cover, StringComparison.Ordinal);
-
-    public void CommitCover(string cover) => _cover = cover;
-
-    public bool AdvanceRevision(long revision)
-    {
-        if (revision < _revision) return false;
-        _revision = revision;
-        return true;
-    }
-
-    public void RetainIcons(IEnumerable<string> ids)
-    {
-        var current = ids.ToHashSet(StringComparer.Ordinal);
-        foreach (var id in _icons.Keys.Where(id => !current.Contains(id)).ToArray()) _icons.Remove(id);
-    }
-
-    public bool IconChanged(string id, string icon, bool delta)
-    {
-        if (delta && _icons.TryGetValue(id, out var known) &&
-            string.Equals(known, icon, StringComparison.Ordinal)) return false;
-        _icons[id] = icon;
-        return true;
+        _revision = media.revision ?? -1;
+        _cover = media.coverDataUrl;
+        _icons = icons;
+        return cover == media.coverDataUrl && sources == media.sources
+            ? media : media with { coverDataUrl = cover, sources = sources };
     }
 }

@@ -73,13 +73,10 @@ internal sealed class MediaCoordinator : IDisposable
     internal event Action? CardStateChanged;
 
     internal object Snapshot() => Volatile.Read(ref _frame);
-    internal object CardSnapshot => Volatile.Read(ref _card);
-    // Typed accessor for the native card pipe, which needs the structure rather
-    // than the already-serialized object.
-    internal CardFrame? CardFrame => Volatile.Read(ref _card);
-    internal string CoverDataUrl => _coverData;
-    internal MediaControlState ControlState { get; private set; } =
+    internal CardFrame CardFrame => Volatile.Read(ref _card);
+    private MediaControlState _controls =
         new("没有媒体", "", "", 0, 0, false, false, false, false, false);
+    internal MediaControlPayload CaptureControls() => new(_controls, _coverData, SourceIcon);
     internal CurrentTrackLyricsContext? CurrentTrackContext => LyricsInput(_playback).Track is not { } track
         ? null
         : new(track, Lyrics.CurrentLyricSourceApp ?? "");
@@ -168,7 +165,7 @@ internal sealed class MediaCoordinator : IDisposable
         });
     }
 
-    internal string SourceIcon(MediaSourceChoice source)
+    private string SourceIcon(MediaSourceChoice source)
     {
         if (!_sourceIcons.TryGetValue(source.Id, out var entry) ||
             (entry.Icon.IsCompleted && (!entry.Icon.IsCompletedSuccessfully || entry.Icon.Result.Length == 0) &&
@@ -517,7 +514,7 @@ internal sealed class MediaCoordinator : IDisposable
                 NonLyricsMediaPolicy.IsDouyin(snapshot) ? "抖音" : snapshot.Track?.SourceApp ?? "");
         var displayArtist = snapshot.Track is null ? ""
             : MediaSourcePresentation.Artist(snapshot.Track.Artist, source);
-        ControlState = new MediaControlState(
+        _controls = new MediaControlState(
             snapshot.Track?.Title ?? "没有媒体",
             displayArtist,
             MediaSourcePresentation.Label(source),

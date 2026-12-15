@@ -1,6 +1,5 @@
 ﻿using System.Diagnostics;
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -237,8 +236,8 @@ public partial class App : System.Windows.Application
 
     private object BuildCardSnapshot() => _media is null
         ? new { connected = false }
-        : _cardSnapshot.Build(Settings, _media, _lastAudio, _updates?.Snapshot ?? _updateUnavailable,
-            _cards?.Connected == true, (int)Settings.ToolWindowTheme, _peripherals?.Snapshot, _aiUsage.Snapshot);
+        : _cardSnapshot.Build(Settings, _media.CaptureControls(), _media.CardFrame, _lastAudio,
+            _updates?.Snapshot ?? _updateUnavailable, _cards?.Connected == true, _peripherals?.Snapshot, _aiUsage.Snapshot);
 
     // The native card front-end only gets the actions its widgets need: audio,
     // media transport, weather status/refresh, history, lyrics, update and the
@@ -304,7 +303,7 @@ public partial class App : System.Windows.Application
                 await _media.CommandAsync(command,
                     TryNumber(payload, "positionSeconds", out var position) ? position : null);
                 // The reply is the media block itself: the card applies it directly.
-                return _cardSnapshot.DescribeMedia(_media);
+                return _cardSnapshot.DescribeMedia(_media.CaptureControls());
             }
             case "getTrafficHistory":
             {
@@ -556,57 +555,14 @@ public partial class App : System.Windows.Application
                 if (_ui is null || !_ui.TrySubscribeCardLyrics(cardVisible, cardSession, generation))
                     return new { snapshot = (object?)null };
                 ApplyCardLyricsVisibility();
-                return new { snapshot = cardVisible ? _media.CardSnapshot : null };
+                return new { snapshot = cardVisible ? _media.CardFrame : null };
             case "getState":
             {
-                var state = _media.ControlState;
-                var coverDataUrl = _media.CoverDataUrl;
-                // The card polls every 400 ms and the source icons dominate the reply, so the
-                // client may opt into artwork delta: unchanged cover/icon strings are omitted.
-                // Version memory belongs to one connection; a reconnect always gets a complete
-                // reply so a re-created client can never keep stale artwork. Clients that do not
-                // send the flag (older builds, other callers) still receive the full payload.
-                var delta = _artwork.Begin(generation, payload.ValueKind == JsonValueKind.Object
-                    && payload.TryGetProperty("artworkDelta", out var artworkDelta)
-                    && artworkDelta.ValueKind == JsonValueKind.True);
-                var coverChanged = _artwork.CoverChanged(coverDataUrl, delta);
-                long textBytes = Encoding.UTF8.GetByteCount(state.Title) + Encoding.UTF8.GetByteCount(state.Artist) + Encoding.UTF8.GetByteCount(state.Source);
-                long iconBytes = 0;
-                // Read the cover and each source icon once, then measure the text payload
-                // directly instead of serializing the whole reply.
-                _artwork.RetainIcons((state.Sources ?? []).Select(source => source.Id));
-                var sourceItems = (state.Sources ?? []).Select(source =>
-                {
-                    var label = MediaSourcePresentation.Label(source);
-                    var icon = _media.SourceIcon(source) ?? string.Empty;
-                    var item = new Dictionary<string, object?> { ["id"] = source.Id, ["label"] = label };
-                    textBytes += Encoding.UTF8.GetByteCount(label);
-                    if (_artwork.IconChanged(source.Id, icon, delta))
-                    {
-                        item["iconDataUrl"] = icon;
-                        iconBytes += Encoding.UTF8.GetByteCount(icon);
-                    }
-                    return item;
-                }).ToList();
-                FootprintMetrics.NoteStatePayload(textBytes, coverChanged ? Encoding.UTF8.GetByteCount(coverDataUrl) : 0, iconBytes);
-                if (coverChanged) _artwork.CommitCover(coverDataUrl);
-                var reply = new Dictionary<string, object?>
-                {
-                    ["title"] = state.Title,
-                    ["artist"] = state.Artist,
-                    ["source"] = state.Source,
-                    ["positionSeconds"] = state.PositionSeconds,
-                    ["durationSeconds"] = state.DurationSeconds,
-                    ["isPlaying"] = state.IsPlaying,
-                    ["canPrevious"] = state.CanPrevious,
-                    ["canNext"] = state.CanNext,
-                    ["canPlayPause"] = state.CanPlayPause,
-                    ["canSeek"] = state.CanSeek
-                };
-                if (coverChanged) reply["coverDataUrl"] = coverDataUrl;
-                reply["sources"] = sourceItems;
-                reply["selectedSourceId"] = state.SelectedSourceId;
-                reply["toolWindowTheme"] = (int)Settings.ToolWindowTheme;
+                var controls = _media.CaptureControls() with { toolWindowTheme = (int)Settings.ToolWindowTheme };
+                var reply = _artwork.Filter(controls, generation, payload.ValueKind == JsonValueKind.Object
+                    && payload.TryGetProperty("artworkDelta", out var flag) && flag.ValueKind == JsonValueKind.True);
+                var bytes = reply.PayloadBytes();
+                FootprintMetrics.NoteStatePayload(bytes.Text, bytes.Cover, bytes.Icons);
                 return reply;
             }
             case "openPanel": OpenAudioPanel(); return new { success = true };
