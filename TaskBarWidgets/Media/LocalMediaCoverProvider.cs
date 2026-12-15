@@ -20,10 +20,16 @@ internal sealed class LocalMediaCoverProvider : IDisposable
         @"^\s*\[(?<artist>[^\]]+)\]\s*(?<title>.+)$",
         RegexOptions.Compiled);
 
+    private const int ReadBlockSize = 64 * 1024;
+    private const int EmbeddedMatchLimit = 10 * 1024 * 1024;
+    private const int CacheEntryLimit = 8;
+    private const int CacheLifetimeMs = 60_000;
+    private const int CacheByteLimit = 1024 * 1024;
+
     private readonly List<string> _rootFolders;
     private readonly object _indexLock = new();
-    private readonly Dictionary<string, byte[]?> _coverCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<LocalMediaEntry> _index = new();
+    private readonly List<CachedCover> _coverCache = [];
+    private LocalMediaEntry[] _index = [];
     private readonly ILocalMediaIndex _mediaIndex;
     private int _sharedIndexVersion = -1;
     private int _isDisposed;
@@ -45,8 +51,7 @@ internal sealed class LocalMediaCoverProvider : IDisposable
 
     public byte[]? TryGetCover(TrackInfo? track, CancellationToken cancellationToken = default)
     {
-        if (Volatile.Read(ref _isDisposed) != 0 ||
-            cancellationToken.IsCancellationRequested ||
+        if (IsStopped(cancellationToken) ||
             track is null ||
             _rootFolders.Count == 0 ||
             string.IsNullOrWhiteSpace(track.Title) ||
@@ -55,55 +60,72 @@ internal sealed class LocalMediaCoverProvider : IDisposable
             return null;
         }
 
-        var index = SnapshotIndex();
-        if (index.Count == 0)
+        var index = SnapshotIndex(cancellationToken);
+        var entry = FindBestMatch(track, index, cancellationToken);
+        if (entry is null || IsStopped(cancellationToken))
         {
             return null;
         }
 
-        var entry = FindBestMatch(track, index);
-        if (entry is null)
+        // A newly added, higher-priority sidecar must also supersede a cached miss.
+        var sidecar = FindSidecar(entry.Path, cancellationToken);
+        if (sidecar is not null)
         {
-            return null;
-        }
-
-        lock (_coverCache)
-        {
-            if (_coverCache.TryGetValue(entry.Path, out var cachedCover))
+            try
             {
-                return cachedCover;
+                return ReadCover(sidecar, true, index, cancellationToken);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // As before, an unreadable sidecar falls back to the embedded cover.
             }
         }
 
-        var cover = TryReadSidecarCover(entry.Path) ?? TryReadEmbeddedCover(entry.Path);
-        lock (_coverCache)
+        try
         {
-            _coverCache[entry.Path] = cover;
+            return ReadCover(entry.Path, false, index, cancellationToken);
         }
-
-        return cover;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
-    private IReadOnlyList<LocalMediaEntry> SnapshotIndex()
-    {
-        if (Volatile.Read(ref _isDisposed) != 0)
-        {
-            return Array.Empty<LocalMediaEntry>();
-        }
+    private bool IsStopped(CancellationToken token) =>
+        token.IsCancellationRequested || Volatile.Read(ref _isDisposed) != 0;
 
-        var sharedSnapshot = _mediaIndex.GetSnapshot();
+    private LocalMediaEntry[] SnapshotIndex(CancellationToken token)
+    {
+        var snapshot = _mediaIndex.GetSnapshot();
         lock (_indexLock)
         {
-            if (_sharedIndexVersion != sharedSnapshot.Version)
+            if (IsStopped(token))
             {
-                _index.Clear();
-                _index.AddRange(sharedSnapshot.Files
-                    .Where(file => file.Kind == LocalMediaFileKind.Audio)
-                    .Select(file => CreateEntry(file.Path)));
-                _sharedIndexVersion = sharedSnapshot.Version;
+                return [];
             }
 
-            return _index.ToList();
+            if (snapshot.Version > _sharedIndexVersion)
+            {
+                var entries = new List<LocalMediaEntry>();
+                foreach (var file in snapshot.Files)
+                {
+                    if (IsStopped(token))
+                    {
+                        return [];
+                    }
+
+                    if (file.Kind == LocalMediaFileKind.Audio)
+                    {
+                        entries.Add(CreateEntry(file.Path));
+                    }
+                }
+
+                _index = entries.ToArray();
+                _sharedIndexVersion = snapshot.Version;
+                _coverCache.Clear();
+            }
+
+            return _index;
         }
     }
 
@@ -114,14 +136,15 @@ internal sealed class LocalMediaCoverProvider : IDisposable
         return new LocalMediaEntry(path, stem, fileArtist, fileTitle);
     }
 
-    private static LocalMediaEntry? FindBestMatch(TrackInfo track, IReadOnlyList<LocalMediaEntry> entries)
+    private LocalMediaEntry? FindBestMatch(
+        TrackInfo track, IReadOnlyList<LocalMediaEntry> entries, CancellationToken token)
     {
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         LocalMediaEntry? bestEntry = null;
         var bestScore = 0;
         foreach (var entry in entries)
         {
-            if (stopwatch.ElapsedMilliseconds > 80)
+            if (IsStopped(token) || stopwatch.ElapsedMilliseconds > 80)
             {
                 break;
             }
@@ -162,7 +185,7 @@ internal sealed class LocalMediaCoverProvider : IDisposable
         return score;
     }
 
-    private static byte[]? TryReadSidecarCover(string audioPath)
+    private string? FindSidecar(string audioPath, CancellationToken token)
     {
         var directory = Path.GetDirectoryName(audioPath);
         if (string.IsNullOrWhiteSpace(directory))
@@ -175,125 +198,209 @@ internal sealed class LocalMediaCoverProvider : IDisposable
         {
             foreach (var extension in ImageExtensions)
             {
-                var imagePath = Path.Combine(directory, name + extension);
-                if (!File.Exists(imagePath))
-                {
-                    continue;
-                }
-
-                try
-                {
-                    return File.ReadAllBytes(imagePath);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                if (IsStopped(token))
                 {
                     return null;
                 }
-            }
-        }
 
-        return null;
-    }
-
-    private static byte[]? TryReadEmbeddedCover(string audioPath)
-    {
-        try
-        {
-            var bytes = File.ReadAllBytes(audioPath);
-            return TryExtractJpeg(bytes) ?? TryExtractPng(bytes);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-    private static byte[]? TryExtractJpeg(byte[] bytes)
-    {
-        var start = IndexOf(bytes, [0xFF, 0xD8, 0xFF]);
-        if (start < 0)
-        {
-            return null;
-        }
-
-        for (var i = start + 3; i < bytes.Length - 1; i++)
-        {
-            if (bytes[i] == 0xFF && bytes[i + 1] == 0xD9)
-            {
-                var length = i + 2 - start;
-                return length is > 128 and < 10 * 1024 * 1024
-                    ? bytes[start..(start + length)]
-                    : null;
-            }
-        }
-
-        return null;
-    }
-
-    private static byte[]? TryExtractPng(byte[] bytes)
-    {
-        byte[] signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-        var start = IndexOf(bytes, signature);
-        if (start < 0)
-        {
-            return null;
-        }
-
-        byte[] endMarker = [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
-        var end = IndexOf(bytes, endMarker, start + signature.Length);
-        if (end < 0)
-        {
-            return null;
-        }
-
-        var length = end + endMarker.Length - start;
-        return length is > 128 and < 10 * 1024 * 1024
-            ? bytes[start..(start + length)]
-            : null;
-    }
-
-    private static (string? Title, string? Artist, string? AlbumArtist) TryExtractEmbeddedMetadata(string path)
-    {
-        try
-        {
-            var bytes = File.ReadAllBytes(path);
-            return (
-                TryExtractVorbisComment(bytes, "TITLE"),
-                TryExtractVorbisComment(bytes, "ARTIST"),
-                TryExtractVorbisComment(bytes, "ALBUMARTIST"));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return (null, null, null);
-        }
-    }
-
-    private static string? TryExtractVorbisComment(byte[] bytes, string key)
-    {
-        var marker = Encoding.ASCII.GetBytes(key + "=");
-        var index = IndexOfAsciiIgnoreCase(bytes, marker);
-        while (index >= 4)
-        {
-            var commentLength = BitConverter.ToInt32(bytes, index - 4);
-            if (commentLength >= marker.Length &&
-                commentLength <= 5 * 1024 * 1024 &&
-                index + commentLength <= bytes.Length)
-            {
-                var comment = DecodeText(bytes.AsSpan(index, commentLength).ToArray());
-                var separatorIndex = comment.IndexOf('=');
-                if (separatorIndex >= 0 &&
-                    string.Equals(comment[..separatorIndex], key, StringComparison.OrdinalIgnoreCase))
+                var imagePath = Path.Combine(directory, name + extension);
+                if (File.Exists(imagePath))
                 {
-                    return comment[(separatorIndex + 1)..];
+                    return imagePath;
                 }
             }
-
-            var nextStart = index + marker.Length;
-            var next = IndexOfAsciiIgnoreCase(bytes.AsSpan(nextStart).ToArray(), marker);
-            index = next >= 0 ? nextStart + next : -1;
         }
 
         return null;
+    }
+
+    private byte[]? ReadCover(string path, bool sidecar, LocalMediaEntry[] index, CancellationToken token)
+    {
+        if (IsStopped(token))
+        {
+            return null;
+        }
+
+        var file = new FileInfo(path);
+        var length = file.Length;
+        var modified = file.LastWriteTimeUtc;
+        lock (_indexLock)
+        {
+            if (IsStopped(token))
+            {
+                return null;
+            }
+
+            var hit = _coverCache.FindIndex(item => StringComparer.OrdinalIgnoreCase.Equals(item.Path, file.FullName));
+            if (hit >= 0)
+            {
+                var cached = _coverCache[hit];
+                _coverCache.RemoveAt(hit);
+                if (cached.Length == length && cached.Modified == modified &&
+                    Environment.TickCount64 - cached.Created < CacheLifetimeMs)
+                {
+                    _coverCache.Add(cached);
+                    return cached.Bytes;
+                }
+            }
+        }
+
+        using var stream = file.OpenRead();
+        var streamLength = stream.Length;
+        // An oversized sidecar still wins selection. The card already rejects it.
+        if (sidecar && streamLength > CoverVisualTransitionState.MaximumImageBytes)
+        {
+            return null;
+        }
+
+        var cover = sidecar
+            ? ReadBytes(stream, (int)streamLength, token)
+            : ReadEmbeddedCover(stream, token);
+
+        lock (_indexLock)
+        {
+            if (IsStopped(token))
+            {
+                return null;
+            }
+
+            if (ReferenceEquals(index, _index) && streamLength == length)
+            {
+                // Oldest first. Count misses too, and never retain a large one-off image.
+                _coverCache.RemoveAll(item => StringComparer.OrdinalIgnoreCase.Equals(item.Path, file.FullName));
+                _coverCache.Add(new CachedCover(file.FullName, length, modified, Environment.TickCount64, cover));
+                while (_coverCache.Count > CacheEntryLimit ||
+                       _coverCache.Sum(item => item.Bytes?.Length ?? 0) > CacheByteLimit)
+                {
+                    _coverCache.RemoveAt(0);
+                }
+            }
+        }
+
+        return cover;
+    }
+
+    internal byte[]? ReadEmbeddedCover(Stream stream, CancellationToken token)
+    {
+        // Scan both formats together, retaining offsets only. JPEG has priority even
+        // when a complete PNG appears earlier. Tags may be at the end of the file.
+        var jpeg = new ImageMatch([0xFF, 0xD8, 0xFF], [0xFF, 0xD9]);
+        var png = new ImageMatch(
+            [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
+            [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82]);
+        const int overlap = 7; // Longest marker minus one.
+        var buffer = new byte[ReadBlockSize + overlap];
+        var carry = 0;
+        var offset = stream.Position;
+        var limit = stream.Length;
+        while (offset < limit && !IsStopped(token))
+        {
+            var count = stream.Read(buffer, carry, (int)Math.Min(ReadBlockSize, limit - offset));
+            if (count == 0)
+            {
+                throw new EndOfStreamException();
+            }
+
+            var window = buffer.AsSpan(0, carry + count);
+            jpeg.Scan(window, offset - carry);
+            if (jpeg.Length > 0)
+            {
+                break;
+            }
+
+            png.Scan(window, offset - carry);
+            if (jpeg.Finished && png.Finished)
+            {
+                break;
+            }
+
+            carry = Math.Min(overlap, window.Length);
+            window[^carry..].CopyTo(buffer);
+            offset += count;
+        }
+
+        var match = jpeg.Length > 0 ? jpeg : png;
+        // Apply the frame limit after selection. An oversized but valid JPEG still
+        // takes priority over PNG, just as it did when the frame filtered it.
+        if (match.Length is 0 or > CoverVisualTransitionState.MaximumImageBytes || IsStopped(token))
+        {
+            return null;
+        }
+
+        stream.Position = match.Start;
+        return ReadBytes(stream, match.Length, token);
+    }
+
+    private byte[]? ReadBytes(Stream stream, int length, CancellationToken token)
+    {
+        if (IsStopped(token))
+        {
+            return null;
+        }
+
+        var bytes = new byte[length];
+        var offset = 0;
+        while (offset < length)
+        {
+            if (IsStopped(token))
+            {
+                return null;
+            }
+
+            var count = stream.Read(bytes, offset, Math.Min(ReadBlockSize, length - offset));
+            if (count == 0)
+            {
+                throw new EndOfStreamException();
+            }
+
+            offset += count;
+        }
+
+        return IsStopped(token) ? null : bytes;
+    }
+
+    private sealed class ImageMatch(byte[] signature, byte[] endMarker)
+    {
+        public long Start { get; private set; } = -1;
+        public int Length { get; private set; }
+        public bool Finished { get; private set; }
+
+        public void Scan(ReadOnlySpan<byte> window, long offset)
+        {
+            if (Finished)
+            {
+                return;
+            }
+
+            // Preserve the original first-signature, first-terminator semantics.
+            if (Start < 0)
+            {
+                var index = window.IndexOf(signature);
+                if (index < 0)
+                {
+                    return;
+                }
+
+                Start = offset + index;
+            }
+
+            var from = (int)Math.Max(0, Start + signature.Length - offset);
+            var end = window[from..].IndexOf(endMarker);
+            if (end >= 0)
+            {
+                var length = offset + from + end + endMarker.Length - Start;
+                if (length is > 128 and < EmbeddedMatchLimit)
+                {
+                    Length = (int)length;
+                }
+
+                Finished = true;
+            }
+            else if (offset + window.Length - Start >= EmbeddedMatchLimit)
+            {
+                Finished = true;
+            }
+        }
     }
 
     private static (string Artist, string Title) SplitArtistTitle(string stem)
@@ -321,102 +428,6 @@ internal sealed class LocalMediaCoverProvider : IDisposable
         return (string.Empty, stem);
     }
 
-    private static string MergeArtists(params string?[] artists)
-    {
-        return string.Join(" ", artists
-            .Where(artist => !string.IsNullOrWhiteSpace(artist))
-            .SelectMany(artist => artist!
-                .Split([';', '/', ',', '、', '&'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            .Distinct(StringComparer.OrdinalIgnoreCase));
-    }
-
-    private static string DecodeText(byte[] bytes)
-    {
-        try
-        {
-            return new UTF8Encoding(false, true).GetString(bytes);
-        }
-        catch (DecoderFallbackException)
-        {
-            try
-            {
-                return Encoding.GetEncoding(936).GetString(bytes);
-            }
-            catch
-            {
-                return Encoding.UTF8.GetString(bytes);
-            }
-        }
-    }
-
-    private static int IndexOf(byte[] haystack, byte[] needle, int startIndex = 0)
-    {
-        if (needle.Length == 0 || haystack.Length < needle.Length)
-        {
-            return -1;
-        }
-
-        for (var i = Math.Max(0, startIndex); i <= haystack.Length - needle.Length; i++)
-        {
-            var matched = true;
-            for (var j = 0; j < needle.Length; j++)
-            {
-                if (haystack[i + j] != needle[j])
-                {
-                    matched = false;
-                    break;
-                }
-            }
-
-            if (matched)
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
-    private static int IndexOfAsciiIgnoreCase(byte[] haystack, byte[] needle)
-    {
-        if (needle.Length == 0 || haystack.Length < needle.Length)
-        {
-            return -1;
-        }
-
-        for (var i = 0; i <= haystack.Length - needle.Length; i++)
-        {
-            var matched = true;
-            for (var j = 0; j < needle.Length; j++)
-            {
-                var left = haystack[i + j];
-                var right = needle[j];
-                if (left >= (byte)'a' && left <= (byte)'z')
-                {
-                    left = (byte)(left - 32);
-                }
-
-                if (right >= (byte)'a' && right <= (byte)'z')
-                {
-                    right = (byte)(right - 32);
-                }
-
-                if (left != right)
-                {
-                    matched = false;
-                    break;
-                }
-            }
-
-            if (matched)
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _isDisposed, 1) != 0)
@@ -427,15 +438,11 @@ internal sealed class LocalMediaCoverProvider : IDisposable
         _mediaIndex.Dispose();
         lock (_indexLock)
         {
-            _index.Clear();
-        }
-
-        lock (_coverCache)
-        {
+            _index = [];
             _coverCache.Clear();
         }
-
     }
 
+    private sealed record CachedCover(string Path, long Length, DateTime Modified, long Created, byte[]? Bytes);
     private sealed record LocalMediaEntry(string Path, string Stem, string Artist, string Title);
 }

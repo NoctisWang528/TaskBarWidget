@@ -659,18 +659,18 @@ internal sealed class MediaCoordinator : IDisposable
 
         var bytes = snapshot.CoverImageBytes;
         if (bytes is not { Length: > 0 } &&
-            _localCover is not null &&
+            _localCover is { } localCover &&
             snapshot.Track is not null &&
             (identity != _localCoverIdentity || _utcNow() >= _nextLocalCover))
         {
             _localCoverIdentity = identity;
             _nextLocalCover = _utcNow().AddSeconds(5);
             bytes = await Task.Run(
-                () => _localCover.TryGetCover(snapshot.Track),
+                () => localCover.TryGetCover(snapshot.Track, cancellationToken),
                 cancellationToken);
         }
 
-        if (bytes is { Length: > 0 } && bytes.Length <= 512 * 1024)
+        if (bytes is { Length: > 0 and <= CoverVisualTransitionState.MaximumImageBytes })
         {
             _coverBytes = bytes;
             var mime = bytes.Length > 3 && bytes[0] == 0xff && bytes[1] == 0xd8

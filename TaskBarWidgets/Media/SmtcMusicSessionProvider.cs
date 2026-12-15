@@ -59,6 +59,9 @@ internal static class CoverIdentity
 
 internal sealed class CoverVisualTransitionState
 {
+    // The media frame accepts the same encoded image size from all sources.
+    internal const int MaximumImageBytes = 512 * 1024;
+
     internal static readonly TimeSpan DefaultRetention = TimeSpan.FromMilliseconds(1500);
 
     /// <summary>
