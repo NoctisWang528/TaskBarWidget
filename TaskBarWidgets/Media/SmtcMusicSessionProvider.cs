@@ -997,10 +997,10 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         var available = sessions?.Where(session => session is not null &&
             (CanUseSource(session.SourceAppUserModelId) || CanUseGenericSession(session.SourceAppUserModelId))).ToArray() ?? [];
         var current = _activeSessionCache.FindIn(available);
-        var candidates = available.Select(session => new TaskBarWidgets.Media.Integration.MediaSessionCandidate(
+        var candidates = available.Select(session => new MediaSessionCandidate(
             session.SourceAppUserModelId, ResolveSource(session.SourceAppUserModelId), IsSessionPlaying(session),
             GetRecognitionPriority(ResolveSource(session.SourceAppUserModelId)))).ToArray();
-        var selected = TaskBarWidgets.Media.Integration.MediaSourcePolicy.Select(candidates, _selectedSourceId,
+        var selected = MediaSourcePolicy.Select(candidates, _selectedSourceId,
             _douyinPlayback.ControlSourceId ?? current?.SourceAppUserModelId);
         if (!available.Any(session => session.SourceAppUserModelId == _selectedSourceId) &&
             !string.Equals(_selectedSourceId, _douyinPlayback.ControlSourceId, StringComparison.OrdinalIgnoreCase)) _selectedSourceId = null;
@@ -1104,7 +1104,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         var sources = GetSessionsCached(manager)
             .Select(session => new TaskBarWidgets.Media.Integration.MediaSourceChoice(
                 session.SourceAppUserModelId,
-                NonLyricsMediaPolicy.IsDouyin(session.SourceAppUserModelId)
+                MediaSourcePolicy.IsDouyin(session.SourceAppUserModelId)
                     ? "抖音"
                     : ResolveSource(session.SourceAppUserModelId)))
             .DistinctBy(source => source.Id)
@@ -1305,83 +1305,24 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         }
     }
 
-    internal static string NormalizeSource(string? sourceAppUserModelId)
-    {
-        if (string.IsNullOrWhiteSpace(sourceAppUserModelId)) return string.Empty;
-        if (AppleMusicSource.IsAppleMusic(sourceAppUserModelId)) return "AppleMusic";
-        if (sourceAppUserModelId.Contains("spotify", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Spotify";
-        }
-
-        if (sourceAppUserModelId.Contains("cloudmusic", StringComparison.OrdinalIgnoreCase) ||
-            sourceAppUserModelId.Contains("netease", StringComparison.OrdinalIgnoreCase) ||
-            sourceAppUserModelId.Contains("163music", StringComparison.OrdinalIgnoreCase) ||
-            sourceAppUserModelId.Contains("music.163", StringComparison.OrdinalIgnoreCase) ||
-            sourceAppUserModelId.Contains("wyy", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Netease";
-        }
-
-        if (sourceAppUserModelId.Contains("qqmusic", StringComparison.OrdinalIgnoreCase))
-        {
-            return "QQMusic";
-        }
-
-        if (sourceAppUserModelId.Contains("kugou", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Kugou";
-        }
-
-        if (NonLyricsMediaPolicy.IsDouyin(sourceAppUserModelId)) return "Douyin";
-        if (IsBrowserSource(sourceAppUserModelId)) return "Browser";
-
-        return sourceAppUserModelId;
-    }
-
     private string ResolveSource(string? sourceAppUserModelId) =>
         sourceAppUserModelId is not null && _configuredCustomSources.Contains(sourceAppUserModelId)
             ? sourceAppUserModelId
-            : NormalizeSource(sourceAppUserModelId);
+            : MediaSourcePolicy.NormalizeSource(sourceAppUserModelId);
 
     private bool IsSupportedSource(string sourceApp)
     {
         return _enabledSources.Contains(sourceApp);
     }
 
-    internal static bool IsBlockedSystemSource(string sourceAppUserModelId)
-    {
-        if (string.IsNullOrWhiteSpace(sourceAppUserModelId))
-        {
-            return false;
-        }
-
-        return sourceAppUserModelId.Contains("explorer", StringComparison.OrdinalIgnoreCase) ||
-               sourceAppUserModelId.Contains("shellexperiencehost", StringComparison.OrdinalIgnoreCase) ||
-               sourceAppUserModelId.Contains("searchhost", StringComparison.OrdinalIgnoreCase) ||
-               sourceAppUserModelId.Contains("startmenuexperiencehost", StringComparison.OrdinalIgnoreCase);
-    }
-
-    internal static bool IsBrowserSource(string sourceAppUserModelId)
-    {
-        return sourceAppUserModelId.Contains("msedge", StringComparison.OrdinalIgnoreCase) ||
-               sourceAppUserModelId.Contains("microsoftedge", StringComparison.OrdinalIgnoreCase) ||
-               sourceAppUserModelId.Contains("chrome", StringComparison.OrdinalIgnoreCase) ||
-               sourceAppUserModelId.Contains("firefox", StringComparison.OrdinalIgnoreCase) ||
-               sourceAppUserModelId.Contains("opera", StringComparison.OrdinalIgnoreCase) ||
-               sourceAppUserModelId.Contains("brave", StringComparison.OrdinalIgnoreCase) ||
-               sourceAppUserModelId.Contains("arc", StringComparison.OrdinalIgnoreCase) ||
-               sourceAppUserModelId.Contains("vivaldi", StringComparison.OrdinalIgnoreCase);
-    }
-
     internal bool CanUseSource(string? sourceAppUserModelId)
     {
         if (string.IsNullOrWhiteSpace(sourceAppUserModelId)) return false;
-        if (IsBlockedSystemSource(sourceAppUserModelId)) return false;
+        if (MediaSourcePolicy.IsBlockedSystemSource(sourceAppUserModelId)) return false;
         if (_configuredCustomSources.Contains(sourceAppUserModelId)) return _enabledSources.Contains(sourceAppUserModelId);
-        var normalized = NormalizeSource(sourceAppUserModelId);
+        var normalized = MediaSourcePolicy.NormalizeSource(sourceAppUserModelId);
         if (IsKnownSource(normalized)) return _enabledSources.Contains(normalized);
-        return !IsBrowserSource(sourceAppUserModelId) || _enabledSources.Contains("Browser");
+        return !MediaSourcePolicy.IsBrowserSource(sourceAppUserModelId) || _enabledSources.Contains("Browser");
     }
 
     private string ResolveSourceWithProcessFallback(string sourceApp)

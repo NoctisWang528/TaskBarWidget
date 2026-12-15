@@ -22,12 +22,12 @@ public sealed class DouyinMediaTests
         var snapshot = Snapshot(id, source);
         foreach (var playing in new[] { true, false })
         {
-            var input = MediaCoordinator.LyricsInput(snapshot with { IsPlaying = playing });
+            var input = MediaSourcePolicy.LyricsInput(snapshot with { IsPlaying = playing });
             Assert.Null(input.Track);
             await lyrics.GetDisplayFrameAsync(input);
         }
         Assert.Equal(0, resolver.Calls);
-        Assert.Equal("Douyin", SmtcMusicSessionProvider.NormalizeSource("electron.app.douyin"));
+        Assert.Equal("Douyin", MediaSourcePolicy.NormalizeSource("electron.app.douyin"));
     }
 
     [Theory]
@@ -37,14 +37,14 @@ public sealed class DouyinMediaTests
     public void OtherElectronAppsAndMusicKeepTheirExistingLyricRoute(string id, string source)
     {
         var snapshot = Snapshot(id, source);
-        Assert.False(NonLyricsMediaPolicy.IsDouyin(snapshot));
-        Assert.Same(snapshot, MediaCoordinator.LyricsInput(snapshot));
+        Assert.False(MediaSourcePolicy.IsDouyin(snapshot));
+        Assert.Same(snapshot, MediaSourcePolicy.LyricsInput(snapshot));
     }
 
     [Fact]
     public void BrowserStillUsesNonLyricsRouteWithCustomMappedName()
     {
-        Assert.Null(MediaCoordinator.LyricsInput(Snapshot("msedge.exe", "Custom player")).Track);
+        Assert.Null(MediaSourcePolicy.LyricsInput(Snapshot("msedge.exe", "Custom player")).Track);
     }
 
     [Theory]

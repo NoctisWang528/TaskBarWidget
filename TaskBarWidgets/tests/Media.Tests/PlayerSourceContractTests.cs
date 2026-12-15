@@ -69,6 +69,36 @@ public sealed class PlayerSourceContractTests
             reply.GetProperty("settings").GetProperty("sourceRecognitionOrder").Deserialize<string[]>());
     }
 
+    [Theory]
+    [InlineData("Spotify-QQMusic", "Spotify")]
+    [InlineData("QQMusic-cloudmusic", "Netease")]
+    [InlineData("Foo.163music!App", "Netease")]
+    [InlineData("music.163.app", "Netease")]
+    [InlineData("WYY", "Netease")]
+    [InlineData("QQMusic.exe", "QQMusic")]
+    [InlineData("KuGou", "Kugou")]
+    [InlineData("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", "AppleMusic")]
+    [InlineData("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App.other", "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App.other")]
+    [InlineData("Apple Music", "AppleMusic")]
+    [InlineData("App.Douyin", "App.Douyin")]
+    [InlineData("electron.app.douyin", "Douyin")]
+    [InlineData("My.App", "My.App")]
+    [InlineData(null, "")]
+    public void SessionIdentityPreservesAliasPrecedenceAndExactPackageNames(string? id, string expected) =>
+        Assert.Equal(expected, MediaSourcePolicy.NormalizeSource(id));
+
+    [Theory]
+    [InlineData("explorer.exe")]
+    [InlineData("ShellExperienceHost.exe")]
+    [InlineData("SearchHost.exe")]
+    [InlineData("StartMenuExperienceHost.exe")]
+    public void SystemSessionsCannotBeEnabledAsCustomPlayers(string id)
+    {
+        using var provider = new SmtcMusicSessionProvider(() => 0);
+        provider.SetRecognitionOrder([id], [id], [id]);
+        Assert.False(provider.CanUseSource(id));
+    }
+
     [Fact]
     public void WithoutExplicitSettingsOnlyMusicAppsAreEnabled()
     {

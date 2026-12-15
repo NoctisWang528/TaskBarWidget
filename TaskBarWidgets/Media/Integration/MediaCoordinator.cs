@@ -77,7 +77,7 @@ internal sealed class MediaCoordinator : IDisposable
     private MediaControlState _controls =
         new("没有媒体", "", "", 0, 0, false, false, false, false, false);
     internal MediaControlPayload CaptureControls() => new(_controls, _coverData, SourceIcon);
-    internal CurrentTrackLyricsContext? CurrentTrackContext => LyricsInput(_playback).Track is not { } track
+    internal CurrentTrackLyricsContext? CurrentTrackContext => MediaSourcePolicy.LyricsInput(_playback).Track is not { } track
         ? null
         : new(track, Lyrics.CurrentLyricSourceApp ?? "");
 
@@ -192,12 +192,6 @@ internal sealed class MediaCoordinator : IDisposable
         return entry.Icon.IsCompletedSuccessfully && entry.Icon.Result.Length > 0
             ? entry.Icon.Result : AppIconExtractor.DefaultApplicationDataUrl;
     }
-
-    internal static bool IsBrowser(TrackInfo? track) =>
-        string.Equals(track?.SourceApp, "Browser", StringComparison.OrdinalIgnoreCase);
-
-    internal static PlaybackSnapshot LyricsInput(PlaybackSnapshot snapshot) =>
-        NonLyricsMediaPolicy.IsNonLyrics(snapshot) ? snapshot with { Track = null } : snapshot;
 
     internal void ApplySettings(AppSettings settings)
     {
@@ -447,13 +441,13 @@ internal sealed class MediaCoordinator : IDisposable
         _playback = snapshot = decision.Snapshot;
         _lastAuthorityUtc = _utcNow();
         var track = snapshot.Track;
-        var isBrowser = NonLyricsMediaPolicy.IsNonLyrics(snapshot);
+        var isBrowser = MediaSourcePolicy.IsNonLyrics(snapshot);
         var trackId = track is null ? "" : LyricSyncService.BuildStableTrackIdentity(track);
         var lyricsService = Lyrics;
 
         // Start or advance lyric acquisition before cover I/O, while keeping
         // browser and other non-lyric media on a strict no-query path.
-        await lyricsService.GetDisplayFrameAsync(LyricsInput(snapshot));
+        await lyricsService.GetDisplayFrameAsync(MediaSourcePolicy.LyricsInput(snapshot));
         if (_disposed ||
             stateVersion != Volatile.Read(ref _stateVersion) ||
             authorityVersion != Volatile.Read(ref _authorityVersion)) return false;
@@ -474,7 +468,7 @@ internal sealed class MediaCoordinator : IDisposable
         }
         snapshot = latest;
 
-        var display = await lyricsService.GetDisplayFrameAsync(LyricsInput(snapshot));
+        var display = await lyricsService.GetDisplayFrameAsync(MediaSourcePolicy.LyricsInput(snapshot));
         // Settings and commands invalidate in-flight presentation calculations.
         if (_disposed ||
             stateVersion != Volatile.Read(ref _stateVersion) ||
@@ -511,7 +505,7 @@ internal sealed class MediaCoordinator : IDisposable
         var sources = Provider.GetSourceChoices();
         var source = sources.FirstOrDefault(item => string.Equals(item.Id, snapshot.SourceAppUserModelId,
             StringComparison.OrdinalIgnoreCase)) ?? new MediaSourceChoice(snapshot.SourceAppUserModelId,
-                NonLyricsMediaPolicy.IsDouyin(snapshot) ? "抖音" : snapshot.Track?.SourceApp ?? "");
+                MediaSourcePolicy.IsDouyin(snapshot) ? "抖音" : snapshot.Track?.SourceApp ?? "");
         var displayArtist = snapshot.Track is null ? ""
             : MediaSourcePresentation.Artist(snapshot.Track.Artist, source);
         _controls = new MediaControlState(
@@ -763,7 +757,7 @@ internal sealed class MediaCoordinator : IDisposable
 
     internal bool TryApplyResolvedLyrics(TrackInfo track, ResolvedLyrics resolved)
     {
-        var applied = !NonLyricsMediaPolicy.IsNonLyrics(_playback) &&
+        var applied = !MediaSourcePolicy.IsNonLyrics(_playback) &&
             Lyrics.TryApplyResolvedLyrics(track, resolved);
         if (applied) InvalidateAfterCommand();
         return applied;

@@ -43,8 +43,17 @@ public sealed class MediaLyricsFlowTests
         Assert.True(frame.HasTrackTranslation);
     }
 
-    [Fact]
-    public async Task BrowserMediaNeverStartsLyricResolution()
+    [Theory]
+    [InlineData("msedge.exe", "Browser")]
+    [InlineData("MicrosoftEdge", "Custom")]
+    [InlineData("chrome.exe", "Custom")]
+    [InlineData("firefox.exe", "Custom")]
+    [InlineData("opera.exe", "Custom")]
+    [InlineData("Brave", "Custom")]
+    [InlineData("Vivaldi", "Custom")]
+    [InlineData("Arc.exe", "Custom")]
+    [InlineData("unknown", "browser")]
+    public async Task BrowserMediaNeverStartsLyricResolution(string id, string source)
     {
         using var resolver = new CountingResolver();
         using var service = new LyricSyncService(
@@ -55,15 +64,15 @@ public sealed class MediaLyricsFlowTests
             "Video title",
             "Channel",
             "",
-            "Browser",
+            source,
             TimeSpan.FromMinutes(2));
         var snapshot = new PlaybackSnapshot(
             true,
             TimeSpan.FromSeconds(5),
             browserTrack,
-            SourceAppUserModelId: "msedge.exe");
+            SourceAppUserModelId: id);
 
-        await service.GetDisplayFrameAsync(MediaCoordinator.LyricsInput(snapshot));
+        await service.GetDisplayFrameAsync(MediaSourcePolicy.LyricsInput(snapshot));
         await Task.Delay(25);
         Assert.Equal(0, resolver.Calls);
     }

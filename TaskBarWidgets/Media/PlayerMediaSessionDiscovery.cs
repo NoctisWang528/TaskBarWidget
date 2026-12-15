@@ -28,7 +28,7 @@ internal static class PlayerMediaSessionDiscovery
             cancellationToken.ThrowIfCancellationRequested();
             var id = session.SourceAppUserModelId?.Trim();
             if (string.IsNullOrWhiteSpace(id) || id.Length > 256 || id.Any(char.IsControl) || !seen.Add(id) ||
-                SmtcMusicSessionProvider.IsBlockedSystemSource(id)) continue;
+                MediaSourcePolicy.IsBlockedSystemSource(id)) continue;
 
             string title;
             try
@@ -45,7 +45,7 @@ internal static class PlayerMediaSessionDiscovery
                 title = string.Empty;
             }
 
-            var normalized = SmtcMusicSessionProvider.NormalizeSource(id);
+            var normalized = MediaSourcePolicy.NormalizeSource(id);
             var isBuiltIn = BuiltInPlayers.AppIds.Contains(normalized);
             var name = DisplayNameFor(id);
             var iconDataUrl = isBuiltIn ? string.Empty : await TryReadAppIconAsync(id, cancellationToken);

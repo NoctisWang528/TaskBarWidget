@@ -27,11 +27,11 @@ public sealed class MediaIntegrationTests
     public void BrowserIsRecognizedForSeparateNonLyricRoute()
     {
         var browser = new TrackInfo("browser", "A video", "channel", "", "Browser", TimeSpan.FromMinutes(3));
-        Assert.True(MediaCoordinator.IsBrowser(browser));
-        Assert.False(MediaCoordinator.IsBrowser(browser with { SourceApp = "QQMusic" }));
-        Assert.Null(MediaCoordinator.LyricsInput(new(true, TimeSpan.Zero, browser)).Track);
-        Assert.Null(MediaCoordinator.LyricsInput(new(true, TimeSpan.Zero, browser with { SourceApp = "Custom" }, SourceAppUserModelId: "msedge.exe")).Track);
-        Assert.NotNull(MediaCoordinator.LyricsInput(new(true, TimeSpan.Zero, browser with { SourceApp = "QQMusic" }, SourceAppUserModelId: "qqmusic.exe")).Track);
+        Assert.True(MediaSourcePolicy.IsNonLyrics(browser.SourceApp));
+        Assert.False(MediaSourcePolicy.IsNonLyrics("QQMusic"));
+        Assert.Null(MediaSourcePolicy.LyricsInput(new(true, TimeSpan.Zero, browser)).Track);
+        Assert.Null(MediaSourcePolicy.LyricsInput(new(true, TimeSpan.Zero, browser with { SourceApp = "Custom" }, SourceAppUserModelId: "msedge.exe")).Track);
+        Assert.NotNull(MediaSourcePolicy.LyricsInput(new(true, TimeSpan.Zero, browser with { SourceApp = "QQMusic" }, SourceAppUserModelId: "qqmusic.exe")).Track);
     }
 
     [Fact]

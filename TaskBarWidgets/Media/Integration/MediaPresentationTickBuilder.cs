@@ -28,10 +28,7 @@ internal static class MediaPresentationTickBuilder
             authoritative,
             authoritativeAtUtc,
             nowUtc);
-        var lyricInput = NonLyricsMediaPolicy.IsNonLyrics(projected)
-            ? projected with { Track = null }
-            : projected;
-        var display = await lyrics.GetDisplayFrameAsync(lyricInput);
+        var display = await lyrics.GetDisplayFrameAsync(MediaSourcePolicy.LyricsInput(projected));
         var scene = LyricsPresentationCalculator.ResolveScene(
             settings,
             display,

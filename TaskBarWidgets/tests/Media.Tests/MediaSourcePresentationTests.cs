@@ -54,8 +54,8 @@ public sealed class MediaSourcePresentationTests
         Assert.Equal("Google Chrome", MediaSourcePresentation.Artist(track.Artist, chrome));
         Assert.Equal(placeholder, track.Artist);
         Assert.Equal("Browser", track.SourceApp);
-        Assert.Null(MediaCoordinator.LyricsInput(new(true, TimeSpan.Zero, track, SourceAppUserModelId: edge.Id)).Track);
-        Assert.Null(MediaCoordinator.LyricsInput(new(true, TimeSpan.Zero, track, SourceAppUserModelId: chrome.Id)).Track);
+        Assert.Null(MediaSourcePolicy.LyricsInput(new(true, TimeSpan.Zero, track, SourceAppUserModelId: edge.Id)).Track);
+        Assert.Null(MediaSourcePolicy.LyricsInput(new(true, TimeSpan.Zero, track, SourceAppUserModelId: chrome.Id)).Track);
     }
 
     [Theory]
@@ -84,7 +84,7 @@ public sealed class MediaSourcePresentationTests
         MediaSourceChoice[] sources = [new("msedge.exe._Default", "Browser"), new("chrome.exe", "Browser")];
         Assert.Equal(new[] { "Microsoft Edge", "Google Chrome" }, sources.Select(MediaSourcePresentation.Label));
         Assert.Equal(new[] { "msedge.exe._Default", "chrome.exe" }, sources.Select(source => source.Id));
-        Assert.All(sources, source => Assert.Equal("Browser", SmtcMusicSessionProvider.NormalizeSource(source.Id)));
+        Assert.All(sources, source => Assert.Equal("Browser", MediaSourcePolicy.NormalizeSource(source.Id)));
     }
 
     [Theory]

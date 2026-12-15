@@ -2,25 +2,6 @@ using TaskbarLyrics.Core.Models;
 
 namespace TaskbarLyrics.App;
 
-internal static class NonLyricsMediaPolicy
-{
-    internal static bool IsDouyin(string? source) =>
-        string.Equals(source, "electron.app.douyin", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(source, "Douyin", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(source, "douyin.exe", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(source, "抖音", StringComparison.OrdinalIgnoreCase);
-
-    internal static bool IsDouyin(PlaybackSnapshot snapshot) =>
-        IsDouyin(snapshot.SourceAppUserModelId) || IsDouyin(snapshot.Track?.SourceApp);
-
-    internal static bool IsNonLyrics(string? source) => IsDouyin(source) ||
-        string.Equals(source, "Browser", StringComparison.OrdinalIgnoreCase) ||
-        SmtcMusicSessionProvider.IsBrowserSource(source ?? string.Empty);
-
-    internal static bool IsNonLyrics(PlaybackSnapshot snapshot) =>
-        IsNonLyrics(snapshot.SourceAppUserModelId) || IsNonLyrics(snapshot.Track?.SourceApp);
-}
-
 // Retain only Douyin's short video transitions. The first raw loss owns the deadline;
 // retained output must never be fed back as a fresh playing observation.
 internal sealed class DouyinPlaybackGate
@@ -29,7 +10,7 @@ internal sealed class DouyinPlaybackGate
     private long? _lossStarted;
     private long? _explicitPauseStarted;
     internal PlaybackSnapshot? Current { get; private set; }
-    internal string? ControlSourceId => Current is { Track: not null } current && NonLyricsMediaPolicy.IsDouyin(current)
+    internal string? ControlSourceId => Current is { Track: not null } current && MediaSourcePolicy.IsDouyin(current)
         ? current.SourceAppUserModelId : null;
 
     internal TSession? FindControlSession<TSession>(IEnumerable<TSession> sessions, Func<TSession, string> sourceId)
@@ -50,7 +31,7 @@ internal sealed class DouyinPlaybackGate
             else _explicitPauseStarted = null;
         }
 
-        if (Current is { Track: not null } current && NonLyricsMediaPolicy.IsDouyin(current) &&
+        if (Current is { Track: not null } current && MediaSourcePolicy.IsDouyin(current) &&
             (!raw.IsPlaying || raw.Track is null) && (current.IsPlaying || raw.Track is null || !string.Equals(current.SourceAppUserModelId,
                 raw.SourceAppUserModelId, StringComparison.OrdinalIgnoreCase)))
         {
