@@ -594,21 +594,58 @@ void CTrafficMonitorDlg::UpdateNotifyIconTip()
 
 }
 
-void CTrafficMonitorDlg::SaveHistoryTraffic()
+//计算指定秒数的时间内Monitor定时器会触发的次数
+static int GetMonitorTimerCount(int second)
 {
-    // 使用增量保存，只更新第一行和今天的记录，减少I/O操作
-    m_history_traffic.SaveTodayOnly();
+    int count = second * 1000 / theApp.m_general_data.monitor_time_span;
+    if (count <= 0) count = 1;
+    return count;
 }
 
-bool CTrafficMonitorDlg::SaveHistoryTrafficFull()
+bool CTrafficMonitorDlg::SaveHistoryTraffic()
 {
-    // 完整保存，用于程序退出时确保所有数据都保存
+    std::lock_guard lock(m_history_mutex);
     return m_history_traffic.Save();
+}
+
+void CTrafficMonitorDlg::RecordTrafficSample(uint64_t uploaded, uint64_t downloaded)
+{
+    // Sampling and the exit/update flush use one writer. The card pipe
+    // only needs the separate, short-lived snapshot lock.
+    std::lock_guard lock(m_history_mutex);
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    const auto& date = m_history_traffic.GetTodayTraffic();
+    const bool changed = date.year != now.wYear || date.month != now.wMonth || date.day != now.wDay;
+    if (changed)
+    {
+        m_history_traffic.OnDateChanged();
+        theApp.m_today_up_traffic = 0;
+        theApp.m_today_down_traffic = 0;
+    }
+
+    theApp.m_today_up_traffic += uploaded;
+    theApp.m_today_down_traffic += downloaded;
+    auto& today = m_history_traffic.GetTodayTraffic();
+    today.up_kBytes = theApp.m_today_up_traffic / 1024u;
+    today.down_kBytes = theApp.m_today_down_traffic / 1024u;
+    PublishTrafficHistorySnapshot(changed);
+
+    const auto interval = GetMonitorTimerCount(30);
+    const bool checkpoint = m_monitor_time_cnt % interval == interval - 1;
+    const auto total = today.kBytes();
+    // A rollover must persist the previous day, including a recorded zero.
+    // Ordinary writes retain the 30-second checks and 10 MiB growth threshold.
+    if (changed || (checkpoint && (m_history_save_pending || total >= m_saved_traffic_kib + 10240u)))
+    {
+        m_history_save_pending = !m_history_traffic.Save();
+        if (!m_history_save_pending) m_saved_traffic_kib = total;
+    }
 }
 
 bool CTrafficMonitorDlg::FlushForUpdate()
 {
-    return theApp.SaveConfig() && SaveHistoryTrafficFull();
+    return theApp.SaveConfig() && SaveHistoryTraffic();
 }
 
 TrafficHistorySnapshot::Page CTrafficMonitorDlg::GetTrafficHistorySnapshot(std::chrono::sys_days today,
@@ -668,6 +705,7 @@ void CTrafficMonitorDlg::LoadHistoryTraffic()
 
     theApp.m_today_up_traffic = m_history_traffic.GetTodayUpTraffic();
     theApp.m_today_down_traffic = m_history_traffic.GetTodayDownTraffic();
+    m_saved_traffic_kib = m_history_traffic.GetTodayTraffic().kBytes();
     PublishTrafficHistorySnapshot(true);
 }
 
@@ -1039,15 +1077,6 @@ HCURSOR CTrafficMonitorDlg::OnQueryDragIcon()
     return static_cast<HCURSOR>(m_hIcon);
 }
 
-//计算指定秒数的时间内Monitor定时器会触发的次数
-static int GetMonitorTimerCount(int second)
-{
-    int count = second * 1000 / theApp.m_general_data.monitor_time_span;
-    if (count <= 0) count = 1;
-    return count;
-}
-
-
 void CTrafficMonitorDlg::DoMonitorAcquisition()
 {
     //获取网络连接速度
@@ -1146,58 +1175,7 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
         }
     }
 
-    //检测当前日期是否改变，如果已改变，就向历史流量列表插入一个新的日期
-    SYSTEMTIME current_time;
-    GetLocalTime(&current_time);
-    static int last_check_day = -1;  //用于检测日期变化，重置保存状态
-    const auto& traffic_date = m_history_traffic.GetTodayTraffic();
-    const bool date_changed = traffic_date.year != current_time.wYear || traffic_date.month != current_time.wMonth
-        || traffic_date.day != current_time.wDay;
-    if (date_changed)
-    {
-        m_history_traffic.OnDateChanged();
-        theApp.m_today_up_traffic = 0;
-        theApp.m_today_down_traffic = 0;
-        last_check_day = -1;  //重置日期标记，下次检查时会重新初始化保存状态
-    }
-
-    //统计今天已使用的流量
-    theApp.m_today_up_traffic += cur_out_speed;
-    theApp.m_today_down_traffic += cur_in_speed;
-    m_history_traffic.GetTodayTraffic().up_kBytes = theApp.m_today_up_traffic / 1024u;
-    m_history_traffic.GetTodayTraffic().down_kBytes = theApp.m_today_down_traffic / 1024u;
-    PublishTrafficHistorySnapshot(date_changed);
-    //每隔30秒保存一次流量历史记录
-    if (m_monitor_time_cnt % GetMonitorTimerCount(30) == GetMonitorTimerCount(30) - 1)
-    {
-        static unsigned __int64 last_today_kbytes = 0;
-        static bool last_today_kbytes_initialized = false;
-        unsigned __int64 current_kbytes = m_history_traffic.GetTodayTraffic().kBytes();
-        
-        //如果日期改变了，重置初始化状态
-        if (last_check_day != current_time.wDay)
-        {
-            last_today_kbytes_initialized = false;
-            last_check_day = current_time.wDay;
-        }
-        
-        //首次检查时初始化，不保存
-        if (!last_today_kbytes_initialized)
-        {
-            last_today_kbytes = current_kbytes;
-            last_today_kbytes_initialized = true;
-        }
-        else
-        {
-            //只有当30秒内流量变化超过10MB时才保存历史流量记录，防止磁盘写入过于频繁
-            unsigned __int64 change_kbytes = current_kbytes - last_today_kbytes;
-            if (change_kbytes >= 10240u) // 10MB = 10240KB
-            {
-                SaveHistoryTraffic();
-                last_today_kbytes = current_kbytes;
-            }
-        }
-    }
+    RecordTrafficSample(cur_out_speed, cur_in_speed);
 
     if (rtn == ERROR_INSUFFICIENT_BUFFER)
     {
@@ -1988,8 +1966,7 @@ void CTrafficMonitorDlg::OnClose()
     // TODO: 在此添加消息处理程序代码和/或调用默认值
     theApp.m_cannot_save_config_warning = true;
     theApp.SaveConfig();    //退出前保存设置到ini文件
-    SaveHistoryTrafficFull();  // 退出时使用完整保存，确保所有数据都保存
-    BackupHistoryTrafficFile();
+    if (SaveHistoryTraffic()) BackupHistoryTrafficFile();
 
     if (IsTaskbarWndValid())
         m_tBarDlg->OnCancel();
@@ -2377,7 +2354,11 @@ void CTrafficMonitorDlg::OnShowMainWnd()
 void CTrafficMonitorDlg::OnTrafficHistory()
 {
     // TODO: 在此添加命令处理程序代码
-    CHistoryTrafficDlg historyDlg(m_history_traffic.GetTraffics());
+    auto history = [this] {
+        std::lock_guard lock(m_history_mutex);
+        return m_history_traffic.GetTraffics();
+    }();
+    CHistoryTrafficDlg historyDlg(history);
     historyDlg.DoModal();
 }
 
@@ -2523,8 +2504,7 @@ BOOL CTrafficMonitorDlg::OnQueryEndSession()
 
     // TODO:  在此添加专用的查询结束会话代码
     theApp.SaveConfig();
-    SaveHistoryTrafficFull();  // 系统关机时使用完整保存，确保所有数据都保存
-    BackupHistoryTrafficFile();
+    if (SaveHistoryTraffic()) BackupHistoryTrafficFile();
 
     if (theApp.m_debug_log)
     {

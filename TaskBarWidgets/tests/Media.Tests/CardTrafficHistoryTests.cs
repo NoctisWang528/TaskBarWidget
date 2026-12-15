@@ -69,6 +69,25 @@ public sealed class CardTrafficHistoryTests
     }
 
     [Fact]
+    public async Task ScheduledRetryHonorsTheNegotiatedViewportAfterAFirstReadFailure()
+    {
+        var reads = 0;
+        var data = new CardTrafficHistory((query, _) =>
+        {
+            Assert.Equal(66, query!.Value.GetProperty("weeks").GetInt32());
+            if (++reads == 1) throw new TimeoutException();
+            return Task.FromResult(Reply(query));
+        });
+        await Assert.ThrowsAsync<TimeoutException>(() => data.ReadAsync(17, Command(0, false), default));
+        Assert.False(data.Loading);
+        var recovered = await data.ReadAsync(17, null, default);
+        Assert.Equal(14, recovered.Weeks);
+        Assert.True(recovered.MaxWeeksBack > 0);
+        Assert.Equal(4, (await data.ReadAsync(17, Command(4), default)).WeeksBack);
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
     public async Task LegacyAndInvalidRequestsDoNotChangeNativeHistorySemantics()
     {
         var reads = 0;

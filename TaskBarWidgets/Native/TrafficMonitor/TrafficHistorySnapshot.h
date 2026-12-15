@@ -57,9 +57,9 @@ namespace TrafficHistorySnapshot
             requested->weeksBack = (std::min)(requested->weeksBack, (std::max)(0, span - count));
         const auto anchor = monday - weeks{ requested ? requested->weeksBack : 0 };
         const auto first = anchor - weeks{ count - 1 };
-        const auto last = (std::min)(today, anchor + days{ 6 });
+        const auto lastDate = (std::min)(today, anchor + days{ 6 });
         const auto begin = std::ranges::lower_bound(snapshot, first, {}, &Day::date);
-        const auto end = std::ranges::upper_bound(begin, snapshot.end(), last, {}, &Day::date);
+        const auto end = std::ranges::upper_bound(begin, snapshot.end(), lastDate, {}, &Day::date);
         return { { begin, end }, oldest, requested };
     }
 

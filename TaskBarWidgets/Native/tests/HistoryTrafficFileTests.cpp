@@ -63,5 +63,50 @@ int main(int argc, char** argv)
     history.Load();
     assert(history.Size() == 2 && history.GetHistoryTraffics().front().kBytes() == 0);
     assert(history.GetTodayTraffic().kBytes() == 3);
+    // A periodic save immediately after midnight must include the day that
+    // just ended, even when yesterday was the second line on disk.
+    CHistoryTrafficFile rollover{path.wstring()};
+    auto& ending = rollover.GetTodayTraffic();
+    ending.year = static_cast<int>(previous.year());
+    ending.month = static_cast<unsigned>(previous.month());
+    ending.day = static_cast<unsigned>(previous.day());
+    ending.up_kBytes = 111;
+    ending.down_kBytes = 222;
+    ending.mixed = false;
+    assert(rollover.Save());
+    rollover.OnDateChanged();
+    rollover.GetTodayTraffic().down_kBytes = 45;
+    assert(rollover.Save());
+    history.Load();
+    assert(history.GetTodayTraffic().kBytes() == 45);
+    assert(history.GetHistoryTraffics().size() == 1);
+    assert(history.GetHistoryTraffics().front().kBytes() == 333);
+    const auto before = history.GetTraffics();
+    history.GetTodayTraffic().up_kBytes = 9;
+    assert(before.front().kBytes() == 45 && history.GetTraffics().front().kBytes() == 54);
+    const auto reader = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    assert(reader != INVALID_HANDLE_VALUE);
+    assert(!history.Save());
+    CloseHandle(reader);
+    CHistoryTrafficFile previousFile{path.wstring()};
+    previousFile.Load();
+    assert(previousFile.GetTodayTraffic().kBytes() == 45);
+    assert(history.Save());
+    const auto exclusive = CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    assert(exclusive != INVALID_HANDLE_VALUE);
+    CHistoryTrafficFile busy{path.wstring()};
+    busy.Load();
+    CloseHandle(exclusive);
+    assert(!busy.Save()); // Never replace existing history with a failed read.
+    busy.Load();
+    assert(busy.GetTodayTraffic().kBytes() == 54);
+    assert(busy.GetHistoryTraffics().front().kBytes() == 333);
+    assert(busy.Save());
+    std::filesystem::remove(path);
+    CHistoryTrafficFile fresh{path.wstring()};
+    fresh.Load();
+    assert(fresh.Save());
     std::filesystem::remove(path);
 }

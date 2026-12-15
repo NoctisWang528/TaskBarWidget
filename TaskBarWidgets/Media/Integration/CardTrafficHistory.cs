@@ -39,6 +39,15 @@ internal sealed class CardTrafficHistory(Func<JsonElement?, CancellationToken, T
             width = extended ? ReadNumber(weeks, 1, 52) : TrafficHeatmap.LegacyWeeks;
             offset = extended && args.TryGetProperty("weeksBack", out var back) ? ReadNumber(back, 0, int.MaxValue) : 0;
             browse = extended && args.TryGetProperty("browse", out var flag) && flag.ValueKind == JsonValueKind.True;
+            // Negotiation is valid even if the first data read times out.
+            // A periodic retry must still ask for the scrollable calendar.
+            if (extended != _extended)
+            {
+                _cache = null;
+                _extended = extended;
+                _width = width;
+                _offset = offset;
+            }
         }
 
         var sequence = ++_request;

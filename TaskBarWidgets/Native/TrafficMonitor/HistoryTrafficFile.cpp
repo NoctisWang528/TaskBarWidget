@@ -41,17 +41,16 @@ void CHistoryTrafficFile::WriteTrafficRecord(ofstream& file, const HistoryTraffi
 	file << buff << "\n";
 }
 
-void CHistoryTrafficFile::UpdateCache() const
+deque<HistoryTraffic> CHistoryTrafficFile::GetTraffics() const
 {
-	// 更新缓存：合并今天的记录和历史记录链表
-	m_traffics_cache.clear();
-	m_traffics_cache.push_front(m_today_traffic);
-	m_traffics_cache.insert(m_traffics_cache.end(), m_history_traffics.begin(), m_history_traffics.end());
-	m_cache_dirty = false; // 标记缓存已更新
+	deque<HistoryTraffic> result(m_history_traffics.begin(), m_history_traffics.end());
+	result.push_front(m_today_traffic);
+	return result;
 }
 
 bool CHistoryTrafficFile::Save() const
 {
+	if (!m_read_complete) return false;
 	const auto temporary = m_file_path + L".saving";
 	if (GetFileAttributesW(temporary.c_str()) != INVALID_FILE_ATTRIBUTES && (GetFileAttributesW(temporary.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
 	ofstream file{ temporary };
@@ -84,98 +83,23 @@ bool CHistoryTrafficFile::Save() const
 	return true;
 }
 
-bool CHistoryTrafficFile::IsTodayRecord() const
-{
-	// 检查今天的记录日期是否正确
-	SYSTEMTIME current_time;
-	GetLocalTime(&current_time);
-	
-	return (m_today_traffic.year == current_time.wYear &&
-			m_today_traffic.month == current_time.wMonth &&
-			m_today_traffic.day == current_time.wDay);
-}
-
-void CHistoryTrafficFile::SaveTodayOnly() const
-{
-	// 增量保存：只更新第一行（lines计数）和第二行（今天的记录）
-	// 前提：今天的记录日期正确（程序自己维护，无需读取文件判断）
-	
-	// 如果今天的记录日期不正确，说明日期刚改变，使用完整保存
-	if (!IsTodayRecord())
-	{
-		Save();
-		return;
-	}
-
-	// 文件不存在时，使用完整保存（首次保存）
-	if (!CCommon::FileExist(m_file_path.c_str()))
-	{
-		Save();
-		return;
-	}
-
-	// 读取文件剩余行（第3行及之后），用于增量更新
-	vector<string> remaining_lines;
-	ifstream in_file{ m_file_path };
-	if (in_file.is_open())
-	{
-		string line;
-		int line_num = 0;
-		while (std::getline(in_file, line))
-		{
-			line_num++;
-			if (line_num > 2) // 跳过前两行
-			{
-				remaining_lines.push_back(line);
-			}
-		}
-		in_file.close();
-	}
-
-	// 写入更新后的文件
-	ofstream out_file{ m_file_path };
-	if (!out_file.is_open())
-	{
-		return;
-	}
-
-	// 第一行：lines计数（今天的记录 + 历史记录）
-	size_t total_size = 1 + m_history_traffics.size();
-	char buff[64];
-	sprintf_s(buff, "lines: \"%u\"", static_cast<unsigned int>(total_size));
-	out_file << buff << "\n";
-
-	// 第二行：今天的记录
-	WriteTrafficRecord(out_file, m_today_traffic);
-
-	// 剩余行：从文件读取，直接写入（不格式化）
-	for (const auto& line : remaining_lines)
-	{
-		out_file << line << "\n";
-	}
-
-	out_file.close();
-}
-
 void CHistoryTrafficFile::Load()
 {
 	m_today_traffic = HistoryTraffic{}; // 初始化今天的记录
 	m_history_traffics.clear(); // 清空历史记录链表
-	InvalidateCache(); // 标记缓存过期
 
 	ifstream file{ m_file_path };
 	string current_line, temp;
 	HistoryTraffic traffic;
 	bool is_first_data_line = true; // 标记是否是第一条数据行（今天的记录）
 	
-	if (CCommon::FileExist(m_file_path.c_str()))
+	if (file.is_open())
 	{
 		// 跳过第一行（lines:）
 		std::getline(file, current_line);
 		
-		while (!file.eof())
+		while (std::getline(file, current_line))
 		{
-			std::getline(file, current_line);
 
 			if (current_line.size() < 12)
 			{
@@ -231,9 +155,17 @@ void CHistoryTrafficFile::Load()
 				}
 			}
 		}
+		m_read_complete = file.eof() && !file.bad();
+	}
+	else
+	{
+		const auto attributes = GetFileAttributesW(m_file_path.c_str());
+		const auto error = GetLastError();
+		m_read_complete = attributes == INVALID_FILE_ATTRIBUTES &&
+			(error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND);
 	}
 
-	MormalizeData();
+	NormalizeData();
 }
 
 void CHistoryTrafficFile::LoadSize()
@@ -307,8 +239,7 @@ void CHistoryTrafficFile::Merge(const CHistoryTrafficFile& history_traffic, bool
 		m_history_traffics.push_back(traffic);
 	}
 	
-	MormalizeData();
-	InvalidateCache(); // 标记缓存过期
+	NormalizeData();
 }
 
 void CHistoryTrafficFile::OnDateChanged()
@@ -333,10 +264,9 @@ void CHistoryTrafficFile::OnDateChanged()
 	m_today_up_traffic = 0;
 	m_today_down_traffic = 0;
 	m_size = 1 + m_history_traffics.size();
-	InvalidateCache(); // 标记缓存过期
 }
 
-void CHistoryTrafficFile::MormalizeData()
+void CHistoryTrafficFile::NormalizeData()
 {
 	HistoryTraffic today_traffic = CreateTodayTraffic();
 
@@ -449,5 +379,4 @@ void CHistoryTrafficFile::MormalizeData()
 
 	// 更新总记录数
 	m_size = 1 + m_history_traffics.size();
-	InvalidateCache(); // 标记缓存过期
 }
