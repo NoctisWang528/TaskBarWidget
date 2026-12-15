@@ -84,8 +84,8 @@ namespace Cards
         winrt::Windows::UI::Composition::CompositionGraphicsDevice CreateGraphicsDevice(
             const winrt::Windows::UI::Composition::Compositor& compositor, std::wstring& error);
 
-        // Decodes a data: URL or a local file, downscaling to at most twice the
-        // requested pixel size so a DPI change re-decodes crisply.
+        // Borrowed until eviction, ForgetImage or Release. Hold a ComPtr across
+        // subsequent decodes (e.g. the outgoing cover during a crossfade).
         ID2D1Bitmap1* DecodeImage(const std::wstring& source, int decodeWidthPixels, int decodeHeightPixels);
         void ForgetImage(const std::wstring& source);
 
@@ -119,6 +119,7 @@ namespace Cards
 
     private:
         bool CreateFactories();
+        bool CreateDeviceResources();
         ID2D1Bitmap1* BitmapFromConverter(IWICFormatConverter* converter);
 
         Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice;
@@ -127,7 +128,14 @@ namespace Cards
         Microsoft::WRL::ComPtr<ID2D1DeviceContext> context;
         Microsoft::WRL::ComPtr<IDWriteFactory5> write;
         Microsoft::WRL::ComPtr<IWICImagingFactory2> wic;
-        std::map<std::wstring, Microsoft::WRL::ComPtr<ID2D1Bitmap1>> bitmaps;
+        using BitmapKey = std::tuple<std::wstring, int, int>;
+        struct CachedBitmap
+        {
+            Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
+            uint64_t bytes;
+        };
+        std::map<BitmapKey, CachedBitmap, std::less<>> bitmaps;
+        uint64_t bitmapBytes{};
         std::map<std::wstring, Microsoft::WRL::ComPtr<IDWriteTextFormat>> formats;
         using LayoutKey = std::tuple<std::wstring, std::wstring, float, int, float, float,
             bool, bool, bool, bool, float, DWRITE_TEXT_ALIGNMENT, DWRITE_PARAGRAPH_ALIGNMENT>;

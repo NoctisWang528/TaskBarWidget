@@ -465,27 +465,64 @@ namespace
         Require(corners > 0 && ink > 4, label + ": circle/glyph check sampled no useful pixels");
     }
 
-    // One opaque BGR pixel encoded as an in-memory BMP: exercises the product decoder without files.
-    std::wstring SolidCover(BYTE red, BYTE green, BYTE blue)
+    // Opaque BGR pixels encoded as an in-memory BMP exercise the product decoder without files.
+    std::wstring SolidCover(BYTE red, BYTE green, BYTE blue, LONG width = 1, LONG height = 1)
     {
-        const BITMAPFILEHEADER header{0x4d42, 58, 0, 0, 54};
-        const BITMAPINFOHEADER info{sizeof(BITMAPINFOHEADER), 1, 1, 1, 24, BI_RGB, 4, 0, 0, 0, 0};
-        BYTE bytes[58]{};
-        std::memcpy(bytes, &header, sizeof(header));
-        std::memcpy(bytes + sizeof(header), &info, sizeof(info));
-        bytes[54] = blue; bytes[55] = green; bytes[56] = red;
+        const DWORD stride = (width * 3 + 3) & ~3u;
+        const BITMAPFILEHEADER header{0x4d42, 54 + stride * height, 0, 0, 54};
+        const BITMAPINFOHEADER info{sizeof(BITMAPINFOHEADER), width, height, 1, 24, BI_RGB, stride * height, 0, 0, 0, 0};
+        std::vector<BYTE> bytes(header.bfSize);
+        std::memcpy(bytes.data(), &header, sizeof(header));
+        std::memcpy(bytes.data() + sizeof(header), &info, sizeof(info));
+        for (LONG y = 0; y < height; ++y)
+        for (LONG x = 0; x < width; ++x)
+        {
+            auto* pixel = bytes.data() + 54 + y * stride + x * 3;
+            pixel[0] = blue; pixel[1] = green; pixel[2] = red;
+        }
         constexpr wchar_t alphabet[] = L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         std::wstring uri = L"data:image/bmp;base64,";
-        for (size_t i = 0; i < sizeof(bytes); i += 3)
+        for (size_t i = 0; i < bytes.size(); i += 3)
         {
             const unsigned value = (unsigned(bytes[i]) << 16) |
-                (i + 1 < sizeof(bytes) ? unsigned(bytes[i + 1]) << 8 : 0) |
-                (i + 2 < sizeof(bytes) ? bytes[i + 2] : 0);
+                (i + 1 < bytes.size() ? unsigned(bytes[i + 1]) << 8 : 0) |
+                (i + 2 < bytes.size() ? bytes[i + 2] : 0);
             uri += alphabet[(value >> 18) & 63]; uri += alphabet[(value >> 12) & 63];
-            uri += i + 1 < sizeof(bytes) ? alphabet[(value >> 6) & 63] : L'=';
-            uri += i + 2 < sizeof(bytes) ? alphabet[value & 63] : L'=';
+            uri += i + 1 < bytes.size() ? alphabet[(value >> 6) & 63] : L'=';
+            uri += i + 2 < bytes.size() ? alphabet[value & 63] : L'=';
         }
         return uri;
+    }
+
+    void CheckImageCache(Graphics& graphics)
+    {
+        auto source = SolidCover(255, 0, 0, 256, 128);
+        const auto copy = source;
+        ComPtr<ID2D1Bitmap1> large = graphics.DecodeImage(source, 64, 64);
+        ComPtr<ID2D1Bitmap1> scaledCover = graphics.DecodeImage(source, 64, 16);
+        Require(large && scaledCover && large->GetPixelSize().width == 64 && large->GetPixelSize().height == 32 &&
+            scaledCover->GetPixelSize().width == 32 && scaledCover->GetPixelSize().height == 16, "cover scale bounds");
+        source = SolidCover(0, 255, 0, 256, 128);
+        ComPtr<ID2D1Bitmap1> other = graphics.DecodeImage(source, 64, 64);
+        Require(other && other.Get() != large.Get() && graphics.DecodeImage(copy, 64, 64) == large.Get(),
+            "cache keys must own and compare cover content");
+        graphics.ForgetImage(copy);
+        ComPtr<ID2D1Bitmap1> fresh = graphics.DecodeImage(copy, 64, 64);
+        ComPtr<ID2D1Bitmap1> freshSmall = graphics.DecodeImage(copy, 64, 16);
+        Require(fresh && fresh != large && freshSmall && freshSmall != scaledCover &&
+            large->GetPixelSize().width == 64 && graphics.DecodeImage(source, 64, 64) == other.Get(),
+            "forget all sizes while preserving retained and unrelated covers");
+        graphics.ForgetImage(source);
+        graphics.ForgetImage(copy);
+
+        // Each UTF-16 key alone exceeds 256 KiB. The 32nd entry must evict the first by byte budget.
+        ComPtr<ID2D1Bitmap1> first = graphics.DecodeImage(copy, 10, 64);
+        for (int width = 11; width <= 41; ++width)
+            Require(graphics.DecodeImage(copy, width, 64) != nullptr, "decode under cache pressure");
+        auto* replacement = graphics.DecodeImage(copy, 10, 64);
+        Require(first && replacement && replacement != first.Get() && first->GetPixelSize().width == 10,
+            "byte eviction must leave the retained cover alive");
+        graphics.ForgetImage(copy);
     }
 
     void CheckCoverCrossfade(Graphics& graphics)
@@ -1026,6 +1063,7 @@ void TestCardRenderingStability(Cards::Graphics& graphics)
     Require(graphics.Ready(), "Graphics must already be initialized in the caller's apartment");
     CheckGlassControls(graphics);
     CheckAiUsageGlassCollection(graphics);
+    CheckImageCache(graphics);
     CheckCoverCrossfade(graphics);
     CheckPeripheralAppearance(graphics);
     const Snapshot snapshot = Fixture();

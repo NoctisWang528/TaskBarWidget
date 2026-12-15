@@ -84,6 +84,7 @@ namespace Cards
         ClearPeripheralBrandCache();
         ReleaseMask();
         bitmaps.clear();
+        bitmapBytes = 0;
         formats.clear();
         layouts.clear();
         weatherIcons.clear();
@@ -162,8 +163,18 @@ namespace Cards
     bool Graphics::Initialize()
     {
         if (ready) return true;
-        if (!factory && !CreateFactories()) return false;
+        if (!CreateFactories() || !CreateDeviceResources())
+        {
+            Release(); // Drop partial COM outputs before retrying, preserving diagnostic.
+            return false;
+        }
+        diagnostic.clear();
+        ready = true;
+        return true;
+    }
 
+    bool Graphics::CreateDeviceResources()
+    {
         ComPtr<ID3D11Device> device;
         ComPtr<ID3D11DeviceContext> deviceContext;
         const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -190,7 +201,6 @@ namespace Cards
         }
         context->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         context->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        ready = true;
         return true;
     }
 
@@ -245,6 +255,7 @@ namespace Cards
                     static_cast<float>(heightPixels)),
                 winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
                 winrt::Windows::Graphics::DirectX::DirectXAlphaMode::Premultiplied);
+            lastResult = S_OK;
             width = widthPixels;
             height = heightPixels;
             return;
@@ -253,13 +264,12 @@ namespace Cards
         try
         {
             const auto resource = Abi<ABI::Windows::UI::Composition::ICompositionDrawingSurfaceInterop>(surface);
-            if (SUCCEEDED(resource->Resize(SIZE{ widthPixels, heightPixels })))
-            {
-                width = widthPixels;
-                height = heightPixels;
-            }
+            lastResult = resource->Resize(SIZE{ widthPixels, heightPixels });
         }
-        catch (...) { Release(); }
+        catch (...) { lastResult = winrt::to_hresult(); }
+        if (FAILED(lastResult)) { Release(); return; }
+        width = widthPixels;
+        height = heightPixels;
     }
 
     ID2D1DeviceContext* DrawingSurface::Begin(D2D1_POINT_2F& offset)
@@ -407,9 +417,15 @@ namespace Cards
         int decodeHeightPixels)
     {
         if (source.empty() || !wic || !context) return nullptr;
-        const std::wstring key = source + L"|" + std::to_wstring(decodeWidthPixels) + L"x" + std::to_wstring(decodeHeightPixels);
+        const auto key = std::tie(source, decodeWidthPixels, decodeHeightPixels);
         const auto cached = bitmaps.find(key);
-        if (cached != bitmaps.end()) return cached->second.Get();
+        if (cached != bitmaps.end()) return cached->second.bitmap.Get();
+
+        // Charge the original "|WxH" suffix without copying the source on hits.
+        constexpr uint64_t budget = 8ull * 1024 * 1024;
+        const uint64_t keyBytes = (source.size() + 2 + std::to_wstring(decodeWidthPixels).size() +
+            std::to_wstring(decodeHeightPixels).size()) * sizeof(wchar_t);
+        if (keyBytes >= budget) return nullptr;
 
         std::vector<BYTE> bytes;
         if (source.rfind(L"data:", 0) == 0)
@@ -441,61 +457,50 @@ namespace Cards
         if (FAILED(converter->GetSize(&sourceWidth, &sourceHeight)) || sourceWidth == 0 || sourceHeight == 0 ||
             sourceWidth > 16384 || sourceHeight > 16384 || static_cast<uint64_t>(sourceWidth) * sourceHeight > 64ull * 1024 * 1024)
             return nullptr;
-        ComPtr<IWICBitmapSource> final = converter;
-        ComPtr<IWICBitmapScaler> scaler;
         const int limitWidth = std::clamp(decodeWidthPixels, 1, 2048);
         const int limitHeight = std::clamp(decodeHeightPixels, 1, 2048);
-        if (sourceWidth > 0 && sourceHeight > 0 &&
-            (sourceWidth > static_cast<UINT>(limitWidth) || sourceHeight > static_cast<UINT>(limitHeight)) &&
-            SUCCEEDED(wic->CreateBitmapScaler(scaler.GetAddressOf())))
+        if (sourceWidth > static_cast<UINT>(limitWidth) || sourceHeight > static_cast<UINT>(limitHeight))
         {
             const double scale = (std::min)(static_cast<double>(limitWidth) / sourceWidth,
                 static_cast<double>(limitHeight) / sourceHeight);
             const UINT targetWidth = (std::max)(1u, static_cast<UINT>(sourceWidth * scale + 0.5));
             const UINT targetHeight = (std::max)(1u, static_cast<UINT>(sourceHeight * scale + 0.5));
-            if (SUCCEEDED(scaler->Initialize(converter.Get(), targetWidth, targetHeight,
-                WICBitmapInterpolationModeFant)))
-            {
-                ComPtr<IWICFormatConverter> scaled;
-                if (SUCCEEDED(wic->CreateFormatConverter(scaled.GetAddressOf())) &&
-                    SUCCEEDED(scaled->Initialize(scaler.Get(), GUID_WICPixelFormat32bppPBGRA,
-                        WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom)))
-                    final = scaled;
-            }
+            ComPtr<IWICBitmapScaler> scaler;
+            ComPtr<IWICFormatConverter> scaled;
+            if (FAILED(wic->CreateBitmapScaler(scaler.GetAddressOf())) ||
+                FAILED(scaler->Initialize(converter.Get(), targetWidth, targetHeight, WICBitmapInterpolationModeFant)) ||
+                FAILED(wic->CreateFormatConverter(scaled.GetAddressOf())) ||
+                FAILED(scaled->Initialize(scaler.Get(), GUID_WICPixelFormat32bppPBGRA,
+                    WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom)))
+                return nullptr;
+            converter = std::move(scaled);
         }
 
-        ComPtr<IWICFormatConverter> finalConverter;
-        final.As(&finalConverter);
-        if (!finalConverter) return nullptr;
         ComPtr<ID2D1Bitmap1> bitmap;
-        bitmap.Attach(BitmapFromConverter(finalConverter.Get()));
+        bitmap.Attach(BitmapFromConverter(converter.Get()));
         if (!bitmap) return nullptr;
-        // Keep ownership bounded across track changes. Callers retain any bitmap
-        // needed for the current drawing operation with their own COM reference.
-        const auto cost = [](const auto& entry)
-        {
-            const auto size = entry.second->GetPixelSize();
-            return static_cast<uint64_t>(entry.first.size()) * sizeof(wchar_t) +
-                static_cast<uint64_t>(size.width) * size.height * 4;
-        };
-        uint64_t bytesHeld = 0;
-        for (const auto& entry : bitmaps) bytesHeld += cost(entry);
         const auto size = bitmap->GetPixelSize();
-        const uint64_t incoming = static_cast<uint64_t>(key.size()) * sizeof(wchar_t) +
-            static_cast<uint64_t>(size.width) * size.height * 4;
-        if (incoming > 8ull * 1024 * 1024) return nullptr;
-        while (!bitmaps.empty() && (bitmaps.size() >= 32 || bytesHeld + incoming > 8ull * 1024 * 1024))
-        { bytesHeld -= cost(*bitmaps.begin()); bitmaps.erase(bitmaps.begin()); }
-        auto entry = bitmaps.emplace(key, bitmap);
-        return entry.first->second.Get();
+        const uint64_t incoming = keyBytes + static_cast<uint64_t>(size.width) * size.height * 4;
+        if (incoming > budget) return nullptr;
+        while (!bitmaps.empty() && (bitmaps.size() >= 32 || bitmapBytes + incoming > budget))
+        {
+            bitmapBytes -= bitmaps.begin()->second.bytes;
+            bitmaps.erase(bitmaps.begin());
+        }
+        const auto [entry, inserted] = bitmaps.emplace(key, CachedBitmap{std::move(bitmap), incoming});
+        if (inserted) bitmapBytes += incoming;
+        return entry->second.bitmap.Get();
     }
 
     void Graphics::ForgetImage(const std::wstring& source)
     {
         if (source.empty()) return;
-        const auto prefix = source + L"|";
         for (auto iter = bitmaps.begin(); iter != bitmaps.end();)
-            if (iter->first.starts_with(prefix)) iter = bitmaps.erase(iter);
+            if (std::get<0>(iter->first) == source)
+            {
+                bitmapBytes -= iter->second.bytes;
+                iter = bitmaps.erase(iter);
+            }
             else ++iter;
     }
 
