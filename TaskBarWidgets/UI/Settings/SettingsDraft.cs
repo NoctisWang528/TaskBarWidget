@@ -157,10 +157,11 @@ internal sealed record DisplayModule(string Id, string Name, string Sample, bool
         ? Id[PeripheralPrefix.Length..] : null;
 }
 
-internal sealed record PeripheralModuleChoice(string Id, string Name, bool Detected, bool InUse)
+internal sealed record PeripheralModuleChoice(string Id, string Name, bool Detected, bool InUse, bool Disconnected)
 {
     public bool Available => Detected && !InUse;
-    public string Title => "外设电量 · " + Name + (Detected ? "" : "（未检测到）");
+    public string DisplayName => Name + (!Detected ? "（未检测到）" : Disconnected ? "（已断开）" : "");
+    public string Title => "外设电量 · " + DisplayName;
 }
 
 // All peripheral edits use the existing revisioned, global Apply draft.
@@ -243,7 +244,8 @@ internal sealed class ModuleLayout(SettingsDraft draft, IReadOnlyList<DisplayMod
     public List<DisplayModule> Ordered() => modules.OrderBy(item => draft.Number(Key(item.Id, "order"))).ToList();
     public List<DisplayModule> InRow(int row) => Ordered().Where(item => Enabled(item.Id) && Row(item.Id) == row).ToList();
     // The pool is an action, never an item in Modules or a key in the native layout.
-    public List<PeripheralModuleChoice> PeripheralChoices(IReadOnlySet<string>? inventory, Func<string, string> canonical)
+    public List<PeripheralModuleChoice> PeripheralChoices(IReadOnlySet<string>? inventory, Func<string, string> canonical,
+        IReadOnlySet<string>? disconnected = null)
     {
         var devices = Ordered().Where(item => item.DeviceId is not null).ToList();
         var used = devices.Where(item => Enabled(item.Id)).Select(item => canonical(item.DeviceId!)).ToHashSet(StringComparer.Ordinal);
@@ -256,7 +258,8 @@ internal sealed class ModuleLayout(SettingsDraft draft, IReadOnlyList<DisplayMod
             var matches = names[item.Name];
             var name = string.IsNullOrWhiteSpace(item.Name) ? "未命名设备" : item.Name;
             if (matches.Count > 1) name += $" ({matches.IndexOf(item.Id) + 1})";
-            return new PeripheralModuleChoice(item.Id, name, inventory?.Contains(device) == true, used.Contains(device));
+            return new PeripheralModuleChoice(item.Id, name, inventory?.Contains(device) == true, used.Contains(device),
+                disconnected?.Contains(device) == true);
         }).ToList();
     }
 

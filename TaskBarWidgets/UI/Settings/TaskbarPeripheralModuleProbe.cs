@@ -125,6 +125,15 @@ public sealed partial class SettingsWindow
             ReadInventory();
             if (!ReferenceEquals(editor, Label(first)) || !Choice(third).IsEnabled || !AddButton().IsEnabled)
                 throw new InvalidOperationException("Hot-plug replaced the live label editor or failed to refresh choices.");
+            var devices = _peripheralSession!.Snapshot["devices"]!.AsArray();
+            devices[2]!["state"] = "disconnected";
+            RefreshSettingControls();
+            if (!ReferenceEquals(editor, Label(first)) || !Choice(third).Content.ToString()!.Contains("已断开"))
+                throw new InvalidOperationException("An offline choice lost its label or replaced the active editor.");
+            devices[2]!["state"] = "online";
+            RefreshSettingControls();
+            if (Choice(third).Content.ToString()!.Contains("已断开"))
+                throw new InvalidOperationException("A reconnected device retained the disconnected label.");
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var writes = 0;
             ProbeRequestHandler = async (action, payload) => {
@@ -158,6 +167,12 @@ public sealed partial class SettingsWindow
                 _native.Text($"items.{first}.labelColor") != "#123456" || _native.Text($"items.{second}.labelColor") != "#654321")
                 throw new InvalidOperationException("The next save did not retire the device draft.");
 
+            var offlineKey = "items." + DisplayModule.PeripheralPrefix + new string('f', 32) + ".label";
+            _native.Set(offlineKey, "未提交的名称");
+            UpdateSaveStatus();
+            if (_native.HasSavableEdits || !_saveStatus.Text.Contains("等待外设重新连接"))
+                throw new InvalidOperationException("Offline-only drafts must not claim automatic saving is underway.");
+            _native.Pending.Remove(offlineKey);
             PeripheralConnectionChanged(false);
             _root.UpdateLayout();
             if (AddButton().IsEnabled || AddPeripheralModule(0, 0))

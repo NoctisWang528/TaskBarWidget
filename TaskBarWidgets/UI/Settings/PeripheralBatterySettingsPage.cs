@@ -179,6 +179,8 @@ public sealed partial class SettingsWindow
                 throw new InvalidDataException("外设电量数据格式不受支持。");
             var revision = (long)Number(snapshot["revision"]);
             if (revision < page.Revision) return;
+            var connectionChanged = _currentPage == "taskbar" && page.Revision != revision &&
+                !DisconnectedPeripherals(page.Snapshot).SetEquals(DisconnectedPeripherals(snapshot));
             page.Revision = revision;
             _media.SetPeripheralAliases(snapshot);
             UpdateSaveStatus();
@@ -189,8 +191,11 @@ public sealed partial class SettingsWindow
                 UpdatePeripheralRows(view);
             }
             var inventory = PeripheralSettingsDraft.InventoryKey(snapshot);
-            if (_peripheralInventory != inventory && await RefreshPeripheralModuleSchemaAsync())
-                _peripheralInventory = inventory;
+            if (_peripheralInventory != inventory)
+            {
+                if (await RefreshPeripheralModuleSchemaAsync()) _peripheralInventory = inventory;
+            }
+            else if (connectionChanged) RefreshSettingControls();
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or OperationCanceledException or ObjectDisposedException)
         {

@@ -678,7 +678,7 @@ public sealed partial class SettingsWindow : Window
         (_native.Pending.Count + _media.Pending.Count > 0 || HasWeatherDraft());
     private void UpdateSaveStatus()
     {
-        var pending = _native.Pending.Count + _media.Pending.Count > 0;
+        var pending = _native.HasSavableEdits || _media.Pending.Count > 0;
         var empty = _loaded && _layout is not null && !_native.Bool("taskbar.status_ring") && !_layout.Modules.Any(module => _layout.Enabled(module.Id));
         _retrySync.Visibility = _syncFailed ? Visibility.Visible : Visibility.Collapsed;
         _retrySync.IsEnabled = !_busy && !_aiUsageMutating && _weatherPage is not { Committing: true };
@@ -686,6 +686,7 @@ public sealed partial class SettingsWindow : Window
         else if (_syncFailed) SetHeaderStatus("未保存", "\uE7BA");
         else if (empty) SetHeaderStatus("请至少保留一个显示模块", "\uE7BA");
         else if (pending) SetHeaderStatus("等待自动保存…", "\uE823");
+        else if (_native.HasMissingModuleEdits) SetHeaderStatus("等待外设重新连接", "\uE823");
         else if (HasWeatherDraft()) SetHeaderStatus("请选择城市或验证连接", "\uE823");
         else SetHeaderStatus("已自动保存", "\uE73E");
         if (_weatherPage is not null) UpdateWeatherButtons(_weatherPage);

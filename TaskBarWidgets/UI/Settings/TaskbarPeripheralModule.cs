@@ -11,13 +11,19 @@ public sealed partial class SettingsWindow
     private JsonArray? CurrentPeripheralInventory => _peripheralSession is { Revision: >= 0 } session
         ? session.Snapshot["devices"] as JsonArray : null;
 
+    private HashSet<string> DisconnectedPeripherals(JsonObject snapshot) =>
+        (snapshot["devices"] as JsonArray ?? []).OfType<JsonObject>()
+            .Where(device => Text(device["state"]) == "disconnected")
+            .Select(device => _media.PeripheralId(Text(device["id"]))).ToHashSet(StringComparer.Ordinal);
+
     private List<PeripheralModuleChoice> PeripheralChoices()
     {
         // Only schema items can be edited. A snapshot can arrive before their
         // descriptors, and selected devices may stay in the schema while absent.
         var inventory = CurrentPeripheralInventory?.OfType<JsonObject>()
             .Select(device => _media.PeripheralId(Text(device["id"]))).ToHashSet(StringComparer.Ordinal);
-        return _layout?.PeripheralChoices(inventory, _media.PeripheralId) ?? [];
+        return _layout?.PeripheralChoices(inventory, _media.PeripheralId,
+            _peripheralSession is { Revision: >= 0 } session ? DisconnectedPeripherals(session.Snapshot) : null) ?? [];
     }
 
     private void ActivateModule(string? id)
@@ -28,7 +34,9 @@ public sealed partial class SettingsWindow
 
     private bool AddPeripheralModule(int? row, int gap)
     {
-        if (_layout is null || PeripheralChoices().FirstOrDefault(choice => choice.Available) is not { } next)
+        // Preserve the ability to configure a known offline device, but prefer a connected one.
+        if (_layout is null || PeripheralChoices().Where(choice => choice.Available)
+            .OrderBy(choice => choice.Disconnected).FirstOrDefault() is not { } next)
             return false;
 
         // Resolve at drop time, never at pointer-down. Inventory may have changed during capture.
@@ -67,9 +75,8 @@ public sealed partial class SettingsWindow
         {
             var choice = ordered[index];
             var selected = choice.Id == id;
-            var suffix = !choice.Detected ? "（未检测到）" : !selected && choice.InUse ? "（交换位置）" : "";
             var item = (ComboBoxItem)selector.Items[index];
-            item.Content = choice.Name + suffix;
+            item.Content = choice.DisplayName + (choice.Detected && !selected && choice.InUse ? "（交换位置）" : "");
             item.IsEnabled = selected || choice.Detected;
             ToolTipService.SetToolTip(item, item.Content);
             if (selected) selector.SelectedItem = item;
