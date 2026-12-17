@@ -172,13 +172,13 @@ namespace
     void TestPeripheralFooterGeometry()
     {
         using namespace Cards::Layout;
-        assert(HeightPeripheralCompact == 184 && HeightPeripheralDetailed == 288);
-        assert(PeripheralCompactStatusTop + PeripheralCompactStatusHeight < PeripheralPagingTop(HeightPeripheralCompact));
+        assert(HeightPeripheralCompact == 200 && HeightPeripheralDetailed == 300);
+        assert(PeripheralCompactStatusTop + PeripheralCompactStatusHeight < PagingTop(HeightPeripheralCompact));
         for (int rows = 1; rows <= 4; ++rows)
         {
             const float height = HeightPeripheralDetailed - (4 - rows) * 50.f;
-            assert(48 + (rows - 1) * 50 + 48 <= PeripheralPagingTop(height));
-            assert(PeripheralPagingTop(height) + 24 == height - PeripheralFooterBottomGap);
+            assert(PeripheralRowTop + (rows - 1) * 50 + 48 <= PagingTop(height));
+            assert(PagingTop(height) + 24 == height - Padding);
         }
     }
 

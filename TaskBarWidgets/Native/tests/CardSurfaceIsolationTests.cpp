@@ -374,7 +374,7 @@ void TestCardSurfaceIsolation(Cards::Graphics& graphics,
     const LONG y = GetSystemMetrics(SM_YVIRTUALSCREEN) - 1000;
     traffic.Place({x, y, x + 384, y + 284}, 1);
     media.Place({x + 400, y, x + 784, y + 248}, 1);
-    peripheral.Place({x, y - 320, x + 384, y - 136}, 1);
+    peripheral.Place({x, y - 320, x + 384, y - 320 + static_cast<LONG>(Cards::Layout::HeightPeripheralCompact)}, 1);
     traffic.Show(false); media.Show(false); peripheral.Show(false); // SW_SHOWNOACTIVATE; no host, hooks, picker or user HWND.
     const auto emptyTraffic = capture.Pixels(traffic, compositor);
     const auto emptyMedia = capture.Pixels(media, compositor);
@@ -422,7 +422,8 @@ void TestCardSurfaceIsolation(Cards::Graphics& graphics,
             churn.push_back(std::move(surface));
         }
         snapshot.media.revision = round;
-        snapshot.media.title = round % 2 ? L"SURFACE ISOLATION MEDIA A" : L"SURFACE ISOLATION MEDIA B";
+        // Mutate visible glyphs even when the metadata column trims the end of a long title.
+        snapshot.media.title = round % 2 ? L"A - SURFACE ISOLATION MEDIA" : L"B - SURFACE ISOLATION MEDIA";
         media.SetSnapshot(snapshot);
         RequireIsolation(ChangedPixels(trafficPixels, capture.Pixels(traffic, compositor)) == 0,
             "ISOLATION FAILURE: media update changed committed traffic pixels");

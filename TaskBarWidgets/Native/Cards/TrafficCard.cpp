@@ -10,7 +10,6 @@ namespace Cards::Paint
         constexpr float Cell = Slot - 4;
         constexpr float Radius = 4.5f;
         constexpr float GridTop = Layout::TrafficGridTop;
-        constexpr float ButtonHeight = 24;
         enum class Ink { Normal, Top, Center };
         constexpr const wchar_t* Weekdays[]{ L"一", L"二", L"三", L"四", L"五", L"六", L"日" };
 
@@ -79,7 +78,7 @@ namespace Cards::Paint
             const auto fade = [opacity](Color color) { return WithAlpha(color, color.a * opacity); };
             if (reading && reading->date == traffic.today)
             {
-                const auto tag = Draw::Rect(84, 14, 121, 32);
+                const auto tag = Draw::Rect(84, Layout::Padding, 121, Layout::Padding + 18);
                 Draw::FillRound(context, tag, 9, WithAlpha(palette.accent, .12f * opacity));
                 text(L"今天", 10, 600, fade(palette.accent), tag, DWRITE_TEXT_ALIGNMENT_CENTER, Ink::Center);
             }
@@ -105,7 +104,7 @@ namespace Cards::Paint
                     DWRITE_TEXT_ALIGNMENT_CENTER);
             }
             const float bottom = heightDip - Layout::Padding;
-            const float footer = bottom - ButtonHeight;
+            const float footer = Layout::PagingTop(heightDip);
             const float centerY = (footer + bottom) * .5f;
             Draw::Line(context, {left, footer - 3}, {right, footer - 3}, palette.border, 1);
             text(L"少", 10, 400, palette.secondary, Draw::Rect(left, footer, left + 14, bottom));

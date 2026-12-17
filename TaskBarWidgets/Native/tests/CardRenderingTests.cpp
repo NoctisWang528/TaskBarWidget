@@ -569,7 +569,7 @@ namespace
 
     void CheckGalleryFrame(const Frame& frame, float scale, const std::string& label)
     {
-        const UINT left = static_cast<UINT>((frame.kind == Kind::Media ? 92.f : Layout::Padding) * scale);
+        const UINT left = static_cast<UINT>((frame.kind == Kind::Media ? Layout::Padding + Layout::MediaCover + 12.f : Layout::Padding) * scale);
         const UINT right = left + static_cast<UINT>(64 * scale);
         const UINT bottom = static_cast<UINT>(42 * scale);
         Require(frame.width >= right && frame.height >= bottom, label + ": card smaller than header");
@@ -577,6 +577,20 @@ namespace
         Require(frame.Pixel(0, 0)[1] != background, label + ": missing rounded fallback background");
         Require(!frame.regions.All().empty(), label + ": painter produced no regions");
 
+        // In gallery mode the area outside the common inset is the flat card fill.
+        // Ignore rounded corners and allow one physical pixel for shape antialiasing.
+        const auto limit = static_cast<UINT>(std::floor(Layout::Padding * scale)) - 1;
+        const auto corner = static_cast<UINT>(std::ceil(Layout::CornerRadius * scale)) + 1;
+        const auto* fill = frame.Pixel(frame.width / 2, 2);
+        for (UINT y = 0; y < frame.height; ++y)
+        for (UINT x = 0; x < frame.width; ++x)
+        {
+            if (x >= limit && y >= limit && x + limit < frame.width && y + limit < frame.height) continue;
+            if ((x < corner || x + corner >= frame.width) && (y < corner || y + corner >= frame.height)) continue;
+            const auto* pixel = frame.Pixel(x, y);
+            if (std::abs(pixel[0] - fill[0]) > 4 || std::abs(pixel[1] - fill[1]) > 4 || std::abs(pixel[2] - fill[2]) > 4)
+                Require(false, label + ": content outside 16-DIP padding at " + std::to_string(x) + "," + std::to_string(y));
+        }
         // Sample the leading header text only. Skip the media cover so a decoded
         // bitmap cannot masquerade as a working DirectWrite path.
         size_t ink = 0;
@@ -635,7 +649,7 @@ namespace
                 for (int x = 24; x < 40; ++x)
                 {
                     const auto pixel = frame.Pixel(static_cast<UINT>((Layout::Padding + x) * scale),
-                        static_cast<UINT>((Layout::Padding + 5 + y) * scale));
+                        static_cast<UINT>((Layout::Padding + y) * scale));
                     Require(std::abs(int(pixel[0]) - blue) <= 1 && std::abs(int(pixel[1]) - green) <= 1 &&
                         std::abs(int(pixel[2]) - red) <= 1 && pixel[3] == 255, label + ": unexpected BGRA cover pixel");
                 }
@@ -717,8 +731,8 @@ namespace
                 Require(Layout::PeripheralCompactNameTop + Layout::PeripheralCompactNameHeight <= Layout::PeripheralCompactDetailsTop &&
                     Layout::PeripheralCompactDetailsTop + 2 * Layout::PeripheralCompactDetailHeight <= Layout::PeripheralCompactStatusTop &&
                     Layout::PeripheralCompactStatusTop + Layout::PeripheralCompactStatusHeight < baseline.regions.Find(602)->bounds.top &&
-                    baseline.regions.Find(602)->bounds.bottom == 184 - 8 && !baseline.regions.Find(604),
-                    "compact content and paging do not overlap; keep eight-DIP bottom inset");
+                    baseline.regions.Find(602)->bounds.bottom == Layout::HeightPeripheralCompact - Layout::Padding && !baseline.regions.Find(604),
+                    "compact content and paging preserve the common inset without overlap");
                 for (const auto& sample : {std::pair{L"超长名称的真无线耳机", 12.f}, std::pair{L"连接方式未知", 9.f}})
                 {
                     const float available = sample.second == 12 ? Layout::PeripheralCompactNameHeight : Layout::PeripheralCompactStatusHeight;
@@ -734,7 +748,7 @@ namespace
                 Compare(baseline, Render(graphics, Kind::PeripheralBattery, snapshot, !dark, scale, {}, {}, {},
                     FrameBackground::Theme, 0, true), scale, label + " current Windows high-contrast palette overrides app dark flag");
             Require(baseline.width == UINT(std::ceil(384 * scale)) &&
-                baseline.height == UINT(std::ceil((snapshot.peripheralBattery.mode == L"detailed" ? 288 : 184) * scale)),
+                baseline.height == UINT(std::ceil((snapshot.peripheralBattery.mode == L"detailed" ? 300 : 200) * scale)),
                 label + ": fixed mode dimensions");
             Compare(baseline, render(snapshot), scale, label + " stable");
             Compare(baseline, render(snapshot, 0, {17, 29}), scale, label + " atlas", {}, 1);
@@ -743,7 +757,7 @@ namespace
                 const auto frame = render(snapshot, page);
                 const int count = std::min(snapshot.peripheralBattery.PageSize(), 7 - page * snapshot.peripheralBattery.PageSize());
                 Require(frame.regions.All().size() == size_t(4 + count), label + ": page readings and control count");
-                const float pageHeight = snapshot.peripheralBattery.mode == L"detailed" ? 88.f + count * 50 : 184.f;
+                const float pageHeight = snapshot.peripheralBattery.mode == L"detailed" ? 100.f + count * 50 : 200.f;
                 Require(frame.height == UINT(std::ceil(pageHeight * scale)), label + ": tail page shrinks to actual rows");
                 for (const auto& region : frame.regions.All())
                     Require(region.bounds.left >= 0 && region.bounds.top >= 0 &&
@@ -760,7 +774,7 @@ namespace
             independent.peripheralBattery.devices[2].batteries[0].percentage = 50;
             independent.peripheralBattery.devices[2].batteries[0].charging = true;
             const auto details = snapshot.peripheralBattery.mode == L"detailed" ?
-                D2D1::RectF(262, 142, 370, 193) : D2D1::RectF(254, 112, 370, 139);
+                D2D1::RectF(262, 146, 370, 197) : D2D1::RectF(254, 116, 370, 143);
             Require(Compare(baseline, render(independent), scale, label + " independent roles/vector charging", details) > 4,
                 label + ": role change must not invent an overall ring/bar percentage");
             auto refreshing = snapshot; refreshing.peripheralBattery.refreshing = true;
@@ -1117,7 +1131,7 @@ void WritePeripheralPreviews(Cards::Graphics& graphics, const wchar_t* directory
         }
         Require(normal.pixels == reduced.pixels, "static battery previews must not depend on animation timing");
         Require(normal.width == static_cast<UINT>(384 * scale) &&
-            normal.height == static_cast<UINT>((snapshot.peripheralBattery.mode == L"detailed" ? 288 : 184) * scale),
+            normal.height == static_cast<UINT>((snapshot.peripheralBattery.mode == L"detailed" ? 300 : 200) * scale),
             "battery preview fixed dimensions");
         const std::wstring theme = contrast ? std::wstring(L"high-contrast-system-") + (dark ? L"dark-flag" : L"light-flag") :
             (dark ? L"dark" : L"light");
@@ -1138,7 +1152,7 @@ void WritePeripheralPreviews(Cards::Graphics& graphics, const wchar_t* directory
         {
             rows.peripheralBattery.devices.resize(count);
             const auto frame = Render(graphics, Kind::PeripheralBattery, rows, dark, 1, {});
-            Require(frame.height == 88 + count * 50, "preview height follows actual device rows");
+            Require(frame.height == 100 + count * 50, "preview height follows actual device rows");
             WritePng(graphics, frame, folder / (L"rows-" + std::to_wstring(count) + L"-" + theme + L".png"), 1);
         }
         auto controls = Fixture();

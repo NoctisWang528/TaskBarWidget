@@ -77,7 +77,6 @@ namespace Cards::Paint
     void AiUsage(ID2D1DeviceContext* context, const Snapshot& snapshot, const CardEnvironment& environment,
         Layout::Table& regions, float widthDip, float heightDip, const Interaction& interaction)
     {
-        UNREFERENCED_PARAMETER(heightDip);
         if (!context || !environment.graphics) return;
         auto& graphics = *environment.graphics;
         const auto palette = Draw::Colors(environment);
@@ -124,7 +123,7 @@ namespace Cards::Paint
         const bool loading = state.status == L"loading";
 
         // Header: title + source on the left; provider pager, details and refresh on the right.
-        const float headerTop = 16, headerBottom = 44;
+        constexpr float headerTop = Layout::Padding, headerBottom = Layout::HeaderBottom;
         const auto refresh = Draw::Rect(right - 28, headerTop, right, headerBottom);
         const bool canRefresh = !loading && selectedVisible;
         Draw::ControlBackground(context, refresh, 14, WithAlpha(palette.fill, 0), palette.accent, interaction, 700, canRefresh);
@@ -333,7 +332,7 @@ namespace Cards::Paint
         }
 
         // Footer: totals with data time, then the status line.
-        const float footerTop = gridTop + 7 * SlotSize + 10;
+        const float footerTop = heightDip - Layout::Padding - 38;
         const auto current = state.days.find(Date(today));
         const auto todayText = current == state.days.end() ? L"—" : Count(current->second);
         const auto totals = std::wstring(state.activityUtc ? L"今日 UTC " : L"今日 ") + todayText + L" · 累计 " +
@@ -345,7 +344,7 @@ namespace Cards::Paint
             : state.status == L"partial" ? L"部分数据暂不可用" : state.status == L"error" ? L"读取失败，请刷新重试"
             : state.status == L"idle" ? L"等待连接所选来源" : !state.historyNote.empty() ? state.historyNote : L"额度与活动记录分别统计";
         text(status, 10.f, palette.secondary, Draw::Rect(left, footerTop + 22, right, footerTop + 38));
-        Draw::AddText(regions, 720, Draw::Rect(left, footerTop, right, footerTop + 36), status + L"，来源 " + state.sourceLabel +
+        Draw::AddText(regions, 720, Draw::Rect(left, footerTop, right, footerTop + 38), status + L"，来源 " + state.sourceLabel +
             L"，数据时间 " + state.updatedAt + L"，" + state.quotaNote + L"，" + state.historyNote + L"，淡色格=无记录，空白=未来");
     }
 }

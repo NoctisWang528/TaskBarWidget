@@ -96,9 +96,9 @@ void TestPeripheralAliasesAndLayout(Cards::Graphics& graphics)
             winrt::check_hresult(context->EndDraw()); context->SetTarget(nullptr);
             RequireAliasCard(!regions.Find(604), "removed attribution has no input or accessibility region");
             const int visible = std::min(snapshot.peripheralBattery.PageSize(), 5 - page * snapshot.peripheralBattery.PageSize());
-            RequireAliasCard(height == (snapshot.peripheralBattery.mode == L"compact" ? 184.f : 88.f + visible * 50) &&
+            RequireAliasCard(height == (snapshot.peripheralBattery.mode == L"compact" ? 200.f : 100.f + visible * 50) &&
                 regions.All().size() == size_t(4 + visible), "natural card height and active region count");
-            RequireAliasCard(regions.Find(602)->bounds.bottom == height - 8,
+            RequireAliasCard(regions.Find(602)->bounds.bottom == height - Layout::Padding,
                 "paging ends at the natural bottom inset");
             const auto* focus = regions.NextFocus(nullptr, 1);
             bool reachable = false;
@@ -108,12 +108,12 @@ void TestPeripheralAliasesAndLayout(Cards::Graphics& graphics)
                 "refresh remains reachable by keyboard and hit testing");
             for (const auto& region : regions.All())
                 if (region.action == L"peripheralReading") RequireAliasCard(
-                    region.bounds.bottom <= Layout::PeripheralPagingTop(height), "readings cannot overlap paging");
+                    region.bounds.bottom <= Layout::PagingTop(height), "readings cannot overlap paging");
             winrt::check_hresult(readback->CopyFromBitmap(nullptr, target.Get(), nullptr));
             D2D1_MAPPED_RECT pixels{};
             winrt::check_hresult(readback->Map(D2D1_MAP_OPTIONS_READ, &pixels));
             size_t painted = 0;
-            for (UINT y = UINT(Layout::PeripheralPagingTop(height) * scale); y < UINT((height - 8) * scale); ++y)
+            for (UINT y = UINT(Layout::PagingTop(height) * scale); y < UINT((height - Layout::Padding) * scale); ++y)
                 for (UINT x = UINT(16 * scale); x < UINT(368 * scale); ++x)
                     painted += pixels.bits[y * pixels.pitch + x * 4 + 3] != 0;
             readback->Unmap();

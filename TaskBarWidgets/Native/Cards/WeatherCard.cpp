@@ -262,16 +262,16 @@ namespace Cards::Paint
             regions.Add(std::move(region));
         };
         const float tabsLeft = right - 130;
-        const auto cityRect = Draw::Rect(left - 4, 16, tabsLeft - 8, 44);
+        const auto cityRect = Draw::Rect(left, Layout::Padding, tabsLeft - 8, Layout::HeaderBottom);
         button(401, cityRect, L"openWeatherSettings", L"打开天气设置", true);
         Draw::Text(context, graphics, HasValue(ShownCity(weather)) ? ShownCity(weather) : L"设置天气城市",
-            environment.fontFamily, 14, 600, palette.primary, Draw::Rect(left, 16, cityRect.right - 4, 44),
+            environment.fontFamily, 14, 600, palette.primary, Draw::Rect(left, Layout::Padding, cityRect.right - 4, Layout::HeaderBottom),
             DWRITE_TEXT_ALIGNMENT_LEADING, false, false, false, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        const auto tabs = Draw::Rect(tabsLeft - 2, 16, tabsLeft + 90, 44);
+        const auto tabs = Draw::Rect(tabsLeft - 2, Layout::Padding, tabsLeft + 90, Layout::HeaderBottom);
         // Decorative visuals must not reuse the paging input IDs 406/407.
         Draw::ControlBackground(context, tabs, 14, WithAlpha(palette.primary, .06f), palette.accent, interaction, 4406);
         const float selectedLeft = tabsLeft + (weather.forecastView ? 44.f : 0.f);
-        const auto selection = Draw::Rect(selectedLeft, 18, selectedLeft + 44, 42);
+        const auto selection = Draw::Rect(selectedLeft, Layout::Padding + 2, selectedLeft + 44, Layout::HeaderBottom - 2);
         if (interaction.glass && interaction.compositedGlass)
         {
             if (interaction.glassControls)
@@ -286,14 +286,14 @@ namespace Cards::Paint
             }
         }
         else Draw::FillRound(context, selection, 12, WithAlpha(palette.primary, environment.dark ? .16f : .12f));
-        button(404, Draw::Rect(tabsLeft, 16, tabsLeft + 44, 44), L"weatherView:today", L"小时", true, !weather.forecastView);
-        button(405, Draw::Rect(tabsLeft + 44, 16, tabsLeft + 88, 44), L"weatherView:forecast", L"多日", true, weather.forecastView);
+        button(404, Draw::Rect(tabsLeft, Layout::Padding, tabsLeft + 44, Layout::HeaderBottom), L"weatherView:today", L"小时", true, !weather.forecastView);
+        button(405, Draw::Rect(tabsLeft + 44, Layout::Padding, tabsLeft + 88, Layout::HeaderBottom), L"weatherView:forecast", L"多日", true, weather.forecastView);
         for (int tab = 0; tab < 2; ++tab)
             Draw::Text(context, graphics, tab ? L"多日" : L"小时", environment.fontFamily, 12, 600,
                 (tab == 1) == weather.forecastView ? palette.primary : palette.secondary,
-                Draw::Rect(tabsLeft + tab * 44, 16, tabsLeft + (tab + 1) * 44, 44),
+                Draw::Rect(tabsLeft + tab * 44, Layout::Padding, tabsLeft + (tab + 1) * 44, Layout::HeaderBottom),
                 DWRITE_TEXT_ALIGNMENT_CENTER, false, false, false, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        const auto refreshRect = Draw::Rect(right - 28, 16, right, 44);
+        const auto refreshRect = Draw::Rect(right - 28, Layout::Padding, right, Layout::HeaderBottom);
         button(400, refreshRect, L"refreshWeather", L"刷新天气", !weather.updating);
         DrawGlyph(context, Glyph::Refresh, WithAlpha(palette.primary, weather.updating ? 0.4f : 0.9f),
             right - 22, 22, 16);

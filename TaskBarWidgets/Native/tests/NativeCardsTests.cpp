@@ -694,9 +694,9 @@ static void CheckCardPaging(Cards::CardEnvironment environment)
         device.batteries.push_back({L"main", count * 10, L"", false, false});
         fixture.peripheralBattery.devices.push_back(device);
         Require(Paint::MeasureHeight(Kind::PeripheralBattery, fixture, environment, 384) ==
-            88 + std::min(count, 4) * 50, "detailed height follows visible rows");
+            100 + std::min(count, 4) * 50, "detailed height follows visible rows");
     }
-    Require(Paint::MeasureHeight(Kind::PeripheralBattery, fixture, environment, 384, 1) == 138,
+    Require(Paint::MeasureHeight(Kind::PeripheralBattery, fixture, environment, 384, 1) == 150,
         "five-device last page has no three-row blank space");
     struct PageServices : Services
     {
@@ -716,12 +716,12 @@ static void CheckCardPaging(Cards::CardEnvironment environment)
     const LONG y = GetSystemMetrics(SM_YVIRTUALSCREEN) - 1200;
     CardWindow peripheral(Kind::PeripheralBattery, services); services.card = &peripheral;
     Require(peripheral.Create(environment, GetModuleHandleW(nullptr)), "create paging peripheral");
-    peripheral.SetSnapshot(fixture); peripheral.Place({x, y, x + 384, y + 288}, 1); peripheral.Show(false);
+    peripheral.SetSnapshot(fixture); peripheral.Place({x, y, x + 384, y + 300}, 1); peripheral.Show(false);
     peripheral.TurnPage(1);
-    Require(peripheral.PeripheralPage() == 1 && peripheral.MeasuredHeightDip() == 138 &&
+    Require(peripheral.PeripheralPage() == 1 && peripheral.MeasuredHeightDip() == 150 &&
         peripheral.PageTransitionRunning(), "tail page resizes and starts Composition transition");
     for (const auto& region : peripheral.Regions().All())
-        Require(region.bounds.bottom <= 138, "tail-page controls stay inside measured height");
+        Require(region.bounds.bottom <= 150, "tail-page controls stay inside measured height");
     peripheral.TurnPage(-1); peripheral.TurnPage(1);
     const auto paints = peripheral.ContentPaintCount();
     Require(PumpFor(260, peripheral.Handle()) == 0 && !peripheral.PageTransitionRunning() &&
@@ -729,7 +729,7 @@ static void CheckCardPaging(Cards::CardEnvironment environment)
     peripheral.TurnPage(1);
     Require(!peripheral.PageTransitionRunning(), "last-page wheel is a no-op");
     fixture.peripheralBattery.devices.resize(2); peripheral.SetSnapshot(fixture); services.OnPageLayoutChanged();
-    Require(peripheral.PeripheralPage() == 0 && peripheral.MeasuredHeightDip() == 188,
+    Require(peripheral.PeripheralPage() == 0 && peripheral.MeasuredHeightDip() == 200,
         "removing tail devices clamps page and height");
     peripheral.Hide(false);
 
@@ -806,14 +806,14 @@ static void CheckPeripheralBattery(Cards::CardEnvironment environment)
     Require(Protocol::ApplyPeripheralBatteryReply(reset.peripheralBattery, LR"({"version":1,"revision":0,"devices":[]})"),
         "connection reset accepts restarted revision counter");
     Require(Layout::WidthDip(Kind::PeripheralBattery) == 384 &&
-        Paint::MeasureHeight(Kind::PeripheralBattery, snapshot, environment, 384) == 184, "compact natural shape");
+        Paint::MeasureHeight(Kind::PeripheralBattery, snapshot, environment, 384) == 200, "compact natural shape");
 
     Services services;
     CardWindow card(Kind::PeripheralBattery, services);
     Require(card.Create(environment, GetModuleHandleW(nullptr)), "create isolated peripheral fixture");
     card.SetSnapshot(snapshot);
     const LONG x = GetSystemMetrics(SM_XVIRTUALSCREEN) - 1000, y = GetSystemMetrics(SM_YVIRTUALSCREEN) - 1000;
-    card.Place({x, y, x + 384, y + 184}, 1);
+    card.Place({x, y, x + 384, y + 200}, 1);
     card.Show(false);
     Require(card.Regions().Find(612) && !card.Regions().Find(613) && card.Regions().Find(603)->enabled &&
         !card.Regions().Find(602)->enabled, "compact renders exactly three devices and page actions");
@@ -861,30 +861,30 @@ static void CheckPeripheralBattery(Cards::CardEnvironment environment)
     click(600); Require(services.action == L"peripheralMode:detailed", "mode requests persisted backend readback");
     ++next.peripheralBattery.revision; next.peripheralBattery.mode = L"detailed";
     card.SetSnapshot(next);
-    const RECT expanded{x, y, x + 384, y + 288};
+    const RECT expanded{x, y, x + 384, y + 300};
     card.PrepareGroupReflow(expanded, 1);
     const auto preparedPaints = card.ContentPaintCount();
-    for (LONG height : { 208L, 240L, 272L, 288L })
+    for (LONG height : { 208L, 240L, 272L, 300L })
     {
         const RECT frame{x, y, x + 384, y + height};
         SetWindowPos(card.Handle(), nullptr, x, y, 384, height, SWP_NOZORDER | SWP_NOACTIVATE);
         card.CommitGroupBounds(frame);
         card.Paint();
-        Require(card.ContentPaintCount() == preparedPaints && card.MeasuredHeightDip() == 288,
+        Require(card.ContentPaintCount() == preparedPaints && card.MeasuredHeightDip() == 300,
             "resize frames reveal the prepared content without stretching or repainting it");
     }
-    card.Place({x, y, x + 384, y + 288}, 1);
+    card.Place({x, y, x + 384, y + 300}, 1);
     Require(card.ContentPaintCount() == preparedPaints, "settled reflow reuses its prepared content");
     Require(card.PeripheralPage() == 0 && card.Regions().Find(613) && !card.Regions().Find(603)->enabled &&
-        Paint::MeasureHeight(Kind::PeripheralBattery, next, environment, 384) == 288, "detailed four per page resets local page");
+        Paint::MeasureHeight(Kind::PeripheralBattery, next, environment, 384) == 300, "detailed four per page resets local page");
     for (int i = 0; i < 4; ++i)
     {
         const auto r = card.Regions().Find(610 + i)->bounds;
-        Require(r.left == 16 && r.right == 368 && r.top == 48 + i * 50 && r.bottom == r.top + 48,
+        Require(r.left == 16 && r.right == 368 && r.top == 52 + i * 50 && r.bottom == r.top + 48,
             "detailed uses four full-width icon/name/state/bar/percentage rows");
     }
     for (const auto& region : card.Regions().All())
-        Require(region.bounds.left >= 0 && region.bounds.top >= 0 && region.bounds.right <= 384 && region.bounds.bottom <= 288,
+        Require(region.bounds.left >= 0 && region.bounds.top >= 0 && region.bounds.right <= 384 && region.bounds.bottom <= 300,
             "all controls and readings remain within fixed shape");
     card.Hide(false);
     const auto hiddenPaints = card.ContentPaintCount();

@@ -19,6 +19,9 @@ namespace Cards
         constexpr float UpdateCardWidth{ 220.0f };
         constexpr float Gap{ 12.0f };
         constexpr float Padding{ 16.0f };
+        constexpr float HeaderBottom{ Padding + 28.f };
+        constexpr float PagingHeight{ 24.f };
+        constexpr float PagingTop(float height) { return height - Padding - PagingHeight; }
         constexpr float HeightTraffic{ 284.0f };
         constexpr int TrafficWeeks{ 14 };
         constexpr float TrafficCalendarTop{ 54.f };
@@ -28,19 +31,18 @@ namespace Cards
         constexpr int TrafficPrevious{ 3900 }, TrafficToday{ 3901 }, TrafficNext{ 3902 };
         constexpr float HeightDevice{ 244.0f };   // fallback when measurement is unavailable
         constexpr float HeightMedia{ 248.0f };
+        constexpr float MediaCover{ 80.0f };
         constexpr float HeightWeather{ 388.0f };  // fallback when measurement is unavailable
         constexpr float HeightUpdate{ 180.0f };
-        constexpr float HeightPeripheralCompact{ 184.0f };
-        constexpr float HeightPeripheralDetailed{ 288.0f };
-        constexpr float PeripheralCompactNameTop{ 96.0f };
+        constexpr float HeightPeripheralCompact{ 200.f };
+        constexpr float HeightPeripheralDetailed{ 300.f };
+        constexpr float PeripheralRowTop{ HeaderBottom + 8.f };
+        constexpr float PeripheralCompactNameTop{ PeripheralRowTop + 48.f };
         constexpr float PeripheralCompactNameHeight{ 16.0f };
-        constexpr float PeripheralCompactDetailsTop{ 114.0f };
+        constexpr float PeripheralCompactDetailsTop{ PeripheralCompactNameTop + PeripheralCompactNameHeight + 2.f };
         constexpr float PeripheralCompactDetailHeight{ 12.0f };
-        constexpr float PeripheralCompactStatusTop{ 139.0f };
+        constexpr float PeripheralCompactStatusTop{ PeripheralCompactDetailsTop + 2.f * PeripheralCompactDetailHeight + 1.f };
         constexpr float PeripheralCompactStatusHeight{ 12.0f };
-        constexpr float PeripheralFooterBottomGap{ 8.0f };
-        constexpr float PeripheralPagingTop(float height)
-        { return height - PeripheralFooterBottomGap - 24.f; }
         constexpr float CornerRadius{ 8.0f };
         constexpr float EdgeReserve{ 20.0f };
 

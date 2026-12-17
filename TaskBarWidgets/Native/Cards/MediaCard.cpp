@@ -6,7 +6,7 @@ namespace Cards::Paint
 {
     namespace
     {
-        constexpr float Cover{ 64.0f };
+        constexpr float Cover{ Layout::MediaCover };
         constexpr float Gap{ 12.0f };
         constexpr float LyricHeight{ 46.0f };
 
@@ -185,7 +185,7 @@ namespace Cards::Paint
 
         if (dynamic)
         {
-            const D2D1_RECT_F cover = Draw::Rect(left, top + 5.0f, left + Cover, top + 5.0f + Cover);
+            const D2D1_RECT_F cover = Draw::Rect(left, top, left + Cover, top + Cover);
             // One bitmap brush replaces the solid backing and rectangular clips.
             // Both images use the same rounded silhouette during a crossfade.
             const auto shape = D2D1::RoundedRect(cover, 9.0f, 9.0f);
@@ -232,7 +232,7 @@ namespace Cards::Paint
                 palette.secondary, Draw::Rect(metadataLeft, top + 22.0f, metadataLeft + metadataWidth, top + 40.0f));
 
             // Source selector with its icon and chevron.
-            const float sourceTop = top + 46.0f;
+            const float sourceTop = top + Cover - 34.0f;
             const D2D1_RECT_F sourceRect = Draw::Rect(metadataLeft, sourceTop,
                 metadataLeft + metadataWidth, sourceTop + 34.0f);
             Draw::ControlBackground(context, sourceRect, 9.0f, palette.fill,
@@ -274,14 +274,14 @@ namespace Cards::Paint
             contentWidth);
 
         // Transport row centred above the progress bar.
-        const float transportTop = heightDip - Layout::Padding - 84.0f;
+        const float transportTop = heightDip - Layout::Padding - 81.0f;
         if (stable) DrawTransport(context, graphics, palette, environment, snapshot, regions,
             widthDip / 2.0f, transportTop, interaction, rebuildRegions);
 
         if (dynamic)
         {
             // Progress + times.
-            const float progressTop = heightDip - Layout::Padding - 24.0f;
+            const float progressTop = heightDip - Layout::Padding - 18.0f;
             const std::wstring position = FormatDuration(snapshot.media.position);
             const std::wstring duration = FormatDuration(snapshot.media.duration);
             // Keep the hour form within the same 40 DIP slots on either side of the rail.

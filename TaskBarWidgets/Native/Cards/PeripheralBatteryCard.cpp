@@ -219,19 +219,22 @@ namespace Cards::Paint
             if (layout && brush)
                 context->DrawTextLayout({rect.left, rect.top}, layout.Get(), brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
         };
-        text(L"外设电量", 14, palette.primary, Draw::Rect(16, 17, 200, 38), 600);
+        constexpr float left = Layout::Padding;
+        const float edge = widthDip - left;
+        text(L"外设电量", 14, palette.primary, Draw::Rect(left, left, 200, Layout::HeaderBottom),
+            600, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         const auto button = [&](int id, D2D1_RECT_F rect, const std::wstring& action,
             const std::wstring& label, bool enabled = true)
         {
             Draw::ControlBackground(context, rect, 9, palette.fill, palette.accent, interaction, id, enabled);
             Draw::AddButton(regions, id, rect, action, label, enabled);
         };
-        const auto mode = Draw::Rect(widthDip - 120, 12, widthDip - 56, 40);
+        const auto mode = Draw::Rect(edge - 104, Layout::Padding, edge - 40, Layout::HeaderBottom);
         button(600, mode, detailed ? L"peripheralMode:compact" : L"peripheralMode:detailed",
             detailed ? L"切换为缩略模式" : L"切换为详细模式");
         text(detailed ? L"缩略" : L"详细", 12, palette.primary,
             mode, 600, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        const auto refresh = Draw::Rect(widthDip - 44, 12, widthDip - 16, 40);
+        const auto refresh = Draw::Rect(edge - 28, Layout::Padding, edge, Layout::HeaderBottom);
         button(601, refresh, L"refreshPeripheralBatteries", state.refreshing ? L"正在刷新" : L"刷新", !state.refreshing);
         DrawGlyph(context, Glyph::Refresh, interaction.glass
             ? WithAlpha(palette.primary, state.refreshing ? 0.4f : 0.9f)
@@ -242,10 +245,10 @@ namespace Cards::Paint
         for (int item = 0; item < state.PageSize() && first + item < static_cast<int>(selected.size()); ++item)
         {
             const auto& device = *selected[first + item];
-            const float tileWidth = (widthDip - 48) / 3;
-            const float x = detailed ? 16 : 16 + item * (tileWidth + 8);
-            const float y = detailed ? 48 + item * 50.f : 46;
-            const float right = detailed ? widthDip - 16 : x + tileWidth;
+            const float tileWidth = (edge - left - 2 * 8) / 3;
+            const float x = detailed ? left : left + item * (tileWidth + 8);
+            const float y = Layout::PeripheralRowTop + (detailed ? item * 50.f : 0.f);
+            const float right = detailed ? edge : x + tileWidth;
             const auto* primary = PrimaryBattery(device);
             const bool multiple = device.batteries.size() > 1;
             const int batteryCount = static_cast<int>(device.batteries.size());
@@ -287,8 +290,8 @@ namespace Cards::Paint
             }
             else
             {
-                Ring(context, x + tileWidth / 2, 70, 22, primary, palette, environment);
-                DrawPeripheralIcon(context, device.kind, palette.primary, x + tileWidth / 2 - 12, 58, 24);
+                Ring(context, x + tileWidth / 2, y + 24, 22, primary, palette, environment);
+                DrawPeripheralIcon(context, device.kind, palette.primary, x + tileWidth / 2 - 12, y + 12, 24);
                 DeviceName(context, graphics, device, environment, palette.primary, Draw::Rect(x + 2, Layout::PeripheralCompactNameTop,
                     right - 2, Layout::PeripheralCompactNameTop + Layout::PeripheralCompactNameHeight),
                     12, true, names);
@@ -336,11 +339,11 @@ namespace Cards::Paint
             regions.Add(std::move(reading));
         }
 
-        const float footer = Layout::PeripheralPagingTop(heightDip);
+        const float footer = Layout::PagingTop(heightDip);
         text(state.refreshing ? L"正在刷新…" : L"",
-            11, palette.secondary, Draw::Rect(16, footer + 4, 220, footer + 22));
-        const auto previous = Draw::Rect(widthDip - 156, footer, widthDip - 128, footer + 24);
-        const auto next = Draw::Rect(widthDip - 44, footer, widthDip - 16, footer + 24);
+            11, palette.secondary, Draw::Rect(left, footer + 4, 220, footer + 22));
+        const auto previous = Draw::Rect(edge - 140, footer, edge - 112, footer + Layout::PagingHeight);
+        const auto next = Draw::Rect(edge - 28, footer, edge, footer + Layout::PagingHeight);
         const bool canPrevious = page > 0, canNext = page + 1 < state.PageCount();
         button(602, previous, L"peripheralPage:previous", L"上一页", canPrevious);
         button(603, next, L"peripheralPage:next", L"下一页", canNext);
@@ -355,6 +358,7 @@ namespace Cards::Paint
         text(L"›", 18, pageInk(canNext), next,
             600, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         text(std::to_wstring(page + 1) + L" / " + std::to_wstring(state.PageCount()), 11, palette.secondary,
-            Draw::Rect(widthDip - 124, footer + 4, widthDip - 48, footer + 22), 400, DWRITE_TEXT_ALIGNMENT_CENTER);
+            Draw::Rect(edge - 108, footer, edge - 32, footer + Layout::PagingHeight),
+            400, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
 }
