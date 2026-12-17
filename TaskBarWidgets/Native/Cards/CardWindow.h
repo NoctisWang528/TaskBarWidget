@@ -30,6 +30,7 @@
 
 namespace Cards
 {
+    struct TrafficSelectionFrame;
     namespace Paint { struct Interaction; struct PeripheralName; }
     // Host services a card reports to. The host owns the pipe, the group and
     // the lifetime; a card only says what the user did.
@@ -271,7 +272,8 @@ namespace Cards
         enum class TrafficLayer { All, Summary, Calendar };
         void Traffic(ID2D1DeviceContext* context, const Snapshot& snapshot,
             const CardEnvironment& environment, Layout::Table& regions, float widthDip, float heightDip,
-            const Interaction& interaction = {}, TrafficLayer layer = TrafficLayer::All);
+            const Interaction& interaction = {}, TrafficLayer layer = TrafficLayer::All,
+            const TrafficSelectionFrame* selection = nullptr, bool rebuildRegions = true);
         void Weather(ID2D1DeviceContext* context, const Snapshot& snapshot,
             const CardEnvironment& environment, Layout::Table& regions, float widthDip, float heightDip,
             const Interaction& interaction = {});

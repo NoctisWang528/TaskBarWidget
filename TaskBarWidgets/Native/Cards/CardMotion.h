@@ -1,4 +1,5 @@
 #pragma once
+#include "CardTypes.h"
 #include <Windows.h>
 #include <algorithm>
 #include <atomic>
@@ -9,6 +10,70 @@
 namespace Cards
 {
     inline constexpr UINT MotionCompleted = WM_APP + 0x216;
+
+    // Fractional grid coordinates are visual only. The hit table and the
+    // accessible selection always describe the destination snapshot.
+    struct TrafficSelectionFrame
+    {
+        float week{}, weekday{};
+        const TrafficDay* outgoing{};
+        float opacity{ 1 };
+    };
+
+    class TrafficSelectionMotion
+    {
+    public:
+        bool Running() const { return started != 0; }
+        bool Finished(ULONGLONG now) const { return now - started >= Duration; }
+
+        void Start(const TrafficDay& previous, const TrafficDay& next, ULONGLONG now)
+        {
+            const auto frame = Sample(previous, now);
+            fromWeek = frame.week;
+            fromWeekday = frame.weekday;
+            // A second click during fade-out keeps the original reading and
+            // its deadline. Never flash an intermediate date at full opacity.
+            if (!frame.outgoing)
+            {
+                outgoing = previous;
+                switchAt = now + FadeOut;
+            }
+            if (outgoing.date == next.date || frame.opacity == 0) switchAt = now;
+            fromOpacity = frame.opacity;
+            started = now;
+        }
+
+        TrafficSelectionFrame Sample(const TrafficDay& target, ULONGLONG now) const
+        {
+            TrafficSelectionFrame frame{ static_cast<float>(target.week), static_cast<float>(target.weekday) };
+            if (!Running() || Finished(now)) return frame;
+            const float remaining = 1.f - static_cast<float>(now - started) / Duration;
+            const float weight = remaining * remaining * remaining;
+            frame.week += (fromWeek - frame.week) * weight;
+            frame.weekday += (fromWeekday - frame.weekday) * weight;
+
+            // Fade one real date/value pair at a time. Mixing glyphs can
+            // briefly turn two valid totals into a third, misleading number.
+            if (now < switchAt)
+            {
+                frame.outgoing = &outgoing;
+                frame.opacity = fromOpacity * static_cast<float>(switchAt - now) / static_cast<float>(switchAt - started);
+            }
+            else
+            {
+                const float t = static_cast<float>(now - switchAt) / static_cast<float>(started + Duration - switchAt);
+                const float initial = switchAt == started ? fromOpacity : 0.f;
+                frame.opacity = 1.f - (1.f - initial) * (1.f - t) * (1.f - t) * (1.f - t);
+            }
+            return frame;
+        }
+
+    private:
+        static constexpr ULONGLONG Duration = 160, FadeOut = 48;
+        ULONGLONG started{}, switchAt{};
+        TrafficDay outgoing;
+        float fromWeek{}, fromWeekday{}, fromOpacity{};
+    };
 
     // Card/menu opacity and translation are compositor animations. The clock
     // estimates hit testing and duration; it never submits per-frame values.

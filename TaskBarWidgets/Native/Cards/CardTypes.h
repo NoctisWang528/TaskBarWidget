@@ -161,6 +161,7 @@ namespace Cards
 
     struct TrafficDay
     {
+        bool operator==(const TrafficDay&) const = default;
         int week{ 0 };
         int weekday{ 0 };
         std::wstring date;

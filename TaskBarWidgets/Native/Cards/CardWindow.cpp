@@ -25,6 +25,14 @@ namespace Cards
         constexpr ULONGLONG LyricWrapMilliseconds = 180;
         constexpr ULONGLONG HoverMilliseconds = 140;
 
+        bool VisibleSelection(const TrafficState& state, const TrafficDay* day)
+        {
+            // Selected() can return a retained reading with stale grid coordinates.
+            return day && !day->isFuture && day->week >= 0 && day->week < std::min(state.weeks, Layout::TrafficWeeks) &&
+                day->weekday >= 0 && day->weekday < 7 && std::any_of(state.days.begin(), state.days.end(),
+                    [day](const auto& cell) { return &cell == day; });
+        }
+
         bool SameSources(const MediaState& a, const MediaState& b)
         {
             if (a.sources.size() != b.sources.size()) return false;
@@ -239,6 +247,7 @@ namespace Cards
             }
         };
         std::map<int, HoverFade> hover;
+        TrafficSelectionMotion trafficSelection;
         int focusedRegion{ 0 };
         bool keyboardFocus{};
         int capturedRegion{ 0 };
@@ -395,6 +404,7 @@ namespace Cards
 
     void CardWindow::Destroy()
     {
+        impl->trafficSelection = {};
         ResetPageAnimation();
         ClearPeripheralNames();
         impl->transition.Detach();
@@ -452,6 +462,7 @@ namespace Cards
         ResetPageAnimation();
         if (environment.reducedMotion || environment.highContrast)
         {
+            impl->trafficSelection = {};
             impl->hover.clear();
             if (visible && impl->hotRegion) impl->hover[impl->hotRegion] = { 1.0f, 1.0f, 0 };
             impl->transition.Set(visible, scale);
@@ -559,6 +570,11 @@ namespace Cards
                 static_cast<float>(bounds.bottom - bounds.top), scale, environment.material.glassBlur, environment.dark);
         if (impl->glassActive)
         {
+            if (impl->trafficSelection.Running())
+            {
+                impl->trafficSelection = {};
+                UpdateTimer();
+            }
             impl->wash.Brush(nullptr);
             if (!impl->wash.Children().Count()) impl->wash.Children().InsertAtTop(impl->glass.Visual());
             impl->rim.Brush(impl->glass.Rim());
@@ -679,9 +695,40 @@ namespace Cards
         {
             const int shift = kind == Kind::Traffic && snapshot.traffic.available && value.traffic.available
                 ? snapshot.traffic.weeksBack - value.traffic.weeksBack : 0;
-            const bool calendarChanged = kind == Kind::Traffic && (shift != 0 ||
-                snapshot.traffic.today != value.traffic.today || snapshot.traffic.weeks != value.traffic.weeks ||
-                snapshot.traffic.available != value.traffic.available);
+            bool calendarChanged = false;
+            if (kind == Kind::Traffic)
+            {
+                const auto& before = snapshot.traffic;
+                const auto& after = value.traffic;
+                calendarChanged = before.weeksBack != after.weeksBack || before.today != after.today ||
+                    before.weeks != after.weeks || before.available != after.available ||
+                    !std::equal(before.days.begin(), before.days.end(), after.days.begin(), after.days.end(),
+                        [](const auto& a, const auto& b) {
+                            return a.week == b.week && a.weekday == b.weekday && a.date == b.date;
+                        });
+                const auto* from = before.Selected();
+                const auto* to = after.Selected();
+                const bool sameSelection = from && to ? *from == *to : from == to;
+                if (!calendarChanged && sameSelection && before.maxWeeksBack == after.maxWeeksBack &&
+                    before.scopeLabel == after.scopeLabel && before.peakKiB == after.peakKiB &&
+                    snapshot.statusText == value.statusText &&
+                    before.days == after.days)
+                {
+                    // Revision-only refreshes and reselecting today may still
+                    // change follow-today state. Keep it without restarting a fade.
+                    snapshot.traffic = after;
+                    if (visible) Paint();
+                    return;
+                }
+                const bool changedDate = from && to && from->date != to->date;
+                if (!calendarChanged && changedDate && PageTransitionRunning()) ResetPageAnimation();
+                if (!visible || calendarChanged || !after.available || environment.reducedMotion ||
+                    environment.highContrast || !VisibleSelection(before, from) ||
+                    !VisibleSelection(after, to))
+                    impl->trafficSelection = {};
+                else if (changedDate)
+                    impl->trafficSelection.Start(*from, *to, GetTickCount64());
+            }
             if (calendarChanged)
             {
                 CancelPointer();
@@ -1167,7 +1214,8 @@ namespace Cards
         if (!window) return;
         CancelPointer();
         const bool hadFeedback = impl->hotRegion || !impl->hover.empty();
-        impl->dirty |= hadFeedback || impl->coverFadeStart || impl->lyricWrapStart;
+        impl->dirty |= hadFeedback || impl->coverFadeStart || impl->lyricWrapStart || impl->trafficSelection.Running();
+        impl->trafficSelection = {};
         impl->mediaStaticDirty |= hadFeedback;
         impl->hotRegion = 0;
         impl->hover.clear();
@@ -1288,7 +1336,7 @@ namespace Cards
             (kind == Kind::Weather && snapshot.weather.alerts.size() > 1));
         const bool hoverAnimating = visible && std::any_of(impl->hover.begin(), impl->hover.end(),
             [](const auto& item) { return item.second.started != 0; });
-        const UINT interval = hoverAnimating ? 16 :
+        const UINT interval = hoverAnimating || (visible && impl->trafficSelection.Running()) ? 16 :
             dynamic ? (kind == Kind::Weather ? 1000 :
                 impl->coverFadeStart || impl->lyricWrapStart || smoothLyrics ? 33 : 250) : 0;
         if (interval == impl->timerInterval) return;
@@ -1309,6 +1357,11 @@ namespace Cards
         }
         if (visible)
         {
+            if (impl->trafficSelection.Running())
+            {
+                repaint = true;
+                if (impl->trafficSelection.Finished(now)) impl->trafficSelection = {};
+            }
             for (auto item = impl->hover.begin(); item != impl->hover.end();)
             {
                 auto& fade = item->second;
@@ -1346,7 +1399,13 @@ namespace Cards
             if (kind == Kind::Media && snapshot.media.isPlaying && (scanAdvancing || timelineAdvancing) &&
                 now - impl->lastLyricPaint >= (scanAdvancing ? 33 : 250))
             { impl->lastLyricPaint = now; repaint = true; }
-            if (repaint) { impl->dirty = true; Paint(); }
+            if (repaint)
+            {
+                // Calendar feedback changes pixels only. Keep the live UIA
+                // table built synchronously when the selection changed.
+                if (kind == Kind::Traffic && !impl->dirty) PaintContent(false);
+                else { impl->dirty = true; Paint(); }
+            }
         }
         UpdateTimer();
         return impl->transition.Running();
@@ -1365,6 +1424,13 @@ namespace Cards
         if (kind == Kind::Media || HasPageContent()) impl->dynamicSurface.Ensure(environment.device, widthPixels, heightPixels);
         if (rebuildRegions) { regions.Clear(); ++regionBuildCount; }
         const bool paintStable = kind != Kind::Media || impl->mediaStaticDirty || !impl->content.Brush();
+        // Both surfaces must use the same instant, even on the text switch frame.
+        std::optional<TrafficSelectionFrame> selection;
+        if (impl->trafficSelection.Running())
+        {
+            if (const auto* day = snapshot.traffic.Selected())
+                selection = impl->trafficSelection.Sample(*day, GetTickCount64());
+        }
         std::vector<Paint::PeripheralName> peripheralNames;
         for (int layer = 0; layer < (kind == Kind::Media || HasPageContent() ? 2 : 1); ++layer)
         {
@@ -1482,7 +1548,8 @@ namespace Cards
                     break;
                 case Kind::Traffic:
                     Paint::Traffic(context, painted, environment, regions, widthDip, heightDip, interaction,
-                        layer == 0 ? Paint::TrafficLayer::Summary : Paint::TrafficLayer::Calendar);
+                        layer == 0 ? Paint::TrafficLayer::Summary : Paint::TrafficLayer::Calendar,
+                        selection ? &*selection : nullptr, rebuildRegions);
                     break;
                 case Kind::Weather:
                     Paint::Weather(context, painted, environment, layerRegions, widthDip, heightDip, interaction);
@@ -1574,7 +1641,7 @@ namespace Cards
             impl->dynamicContent.Brush(brush);
             impl->boundDynamicSurface = impl->dynamicSurface.Handle();
         }
-        if (HasPageContent())
+        if (HasPageContent() && (kind != Kind::Traffic || rebuildRegions))
         {
             const auto area = PageContentBounds();
             auto clip = impl->compositor.CreateInsetClip(area.left * scale, area.top * scale,
@@ -1762,8 +1829,11 @@ namespace Cards
             impl->dragging = false; impl->capturedRegion = 0;
             if (dragged) FinishSlider();
             if (GetCapture() == window) ReleaseCapture();
+            // A calendar command can synchronously paint the released state
+            // through SetSnapshot. Do not invalidate that same frame twice.
+            if (kind == Kind::Traffic && region) impl->dirty = true;
             if (!dragged && region && region->enabled && region->id == id) Activate(*region);
-            impl->dirty = true;
+            if (kind != Kind::Traffic) impl->dirty = true;
             impl->mediaStaticDirty = true;
             if (visible) Paint();
             return true;

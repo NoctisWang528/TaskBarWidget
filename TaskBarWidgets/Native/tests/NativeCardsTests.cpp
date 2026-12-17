@@ -5,6 +5,7 @@
 #include <filesystem>
 #include "CardHost.h"
 #include "CardWindow.h"
+#include "CardMotion.h"
 #include "CardDraw.h"
 #include "CardProtocol.h"
 #include "CardPopup.h"
@@ -450,6 +451,41 @@ void TestCardSurfaceIsolation(Cards::Graphics& graphics,
     winrt::Windows::UI::Composition::Compositor const& compositor,
     winrt::Windows::UI::Composition::CompositionGraphicsDevice const& device);
 
+static void CheckTrafficSelectionMotion(const Cards::TrafficState& state)
+{
+    const auto& today = state.days.at(96);
+    const auto& zero = state.days.at(0);
+    const auto& unknown = state.days.at(3);
+    Cards::TrafficSelectionMotion motion;
+    motion.Start(today, zero, 1000);
+    const auto start = motion.Sample(zero, 1000);
+    Require(start.week == today.week && start.weekday == today.weekday && start.opacity == 1 &&
+        start.outgoing && start.outgoing->date == today.date && start.outgoing->totalKiB == today.totalKiB,
+        "selection starts at the actual old cell and reading");
+    const auto redirect = [&](const auto& from, const auto& to, ULONGLONG now)
+    {
+        const auto before = motion.Sample(from, now);
+        motion.Start(from, to, now);
+        const auto after = motion.Sample(to, now);
+        Require(std::abs(before.week - after.week) < .001f && std::abs(before.weekday - after.weekday) < .001f &&
+            std::abs(before.opacity - after.opacity) < .001f, "retargeting preserves ring and reading opacity");
+        return after;
+    };
+    const auto early = redirect(zero, unknown, 1020);
+    Require(early.week > zero.week && early.week < today.week && early.opacity > 0 && early.opacity < 1 &&
+        early.outgoing && early.outgoing->date == today.date, "a skipped target never flashes during fade-out");
+    const auto incoming = motion.Sample(unknown, 1080);
+    Require(!incoming.outgoing && incoming.opacity > 0 && incoming.opacity < 1, "new reading fades in alone");
+    const auto late = redirect(unknown, zero, 1080);
+    Require(late.outgoing && late.outgoing->date == unknown.date && !late.outgoing->known,
+        "interrupted unknown reading stays unknown");
+    const auto reversed = redirect(zero, unknown, 1090);
+    Require(!reversed.outgoing, "returning to the visible date reverses its fade");
+    const auto end = motion.Sample(unknown, 1300);
+    Require(motion.Finished(1300) && end.week == unknown.week && end.weekday == unknown.weekday &&
+        !end.outgoing && end.opacity == 1, "selection settles exactly on the latest date");
+}
+
 static void CheckCardPaging(Cards::CardEnvironment environment)
 {
     using namespace Cards;
@@ -498,9 +534,10 @@ static void CheckCardPaging(Cards::CardEnvironment environment)
         appearance.material.kind = MaterialKind::Solid;
         CardWindow traffic(Kind::Traffic, service);
         Require(traffic.Create(appearance, GetModuleHandleW(nullptr)), "create traffic interaction fixture");
-        traffic.SetSnapshot(history);
+        CheckTrafficSelectionMotion(state);
         traffic.Place({x, y, x + 480, y + 355}, 1.25f);
         traffic.Show(false);
+        traffic.SetSnapshot(history);
         const auto& regions = traffic.Regions();
         const auto id = [&](int index) { return state.CellId(state.days.at(index)); };
         Require(regions.All().size() == 101 && regions.Find(id(97)) && !regions.Find(id(97))->enabled &&
@@ -508,6 +545,83 @@ static void CheckCardPaging(Cards::CardEnvironment environment)
             regions.Find(id(3))->name.find(L"未记录") != std::wstring::npos &&
             regions.Find(Layout::TrafficPrevious)->enabled && !regions.Find(Layout::TrafficNext)->enabled,
             "98 heatmap cells plus paging buttons, accessible values and bounds");
+        for (int button : {Layout::TrafficPrevious, Layout::TrafficToday, Layout::TrafficNext})
+        {
+            const auto rect = regions.Find(button)->bounds;
+            Require(rect.bottom == Layout::HeightTraffic - Layout::Padding &&
+                rect.top == regions.Find(Layout::TrafficToday)->bounds.top && rect.top > Layout::TrafficCalendarBottom,
+                "calendar navigation shares a center and leaves the standard bottom inset");
+        }
+        const auto expectSettled = [&](const char* message)
+        {
+            const auto paints = traffic.ContentPaintCount();
+            traffic.Tick();
+            Require(traffic.ContentPaintCount() == paints, message);
+        };
+        expectSettled("first history reply has no outgoing selection");
+        const auto selectDay = [&](int index)
+        {
+            state.Select(state.days.at(index).date);
+            traffic.SetSnapshot(history);
+            const auto* current = traffic.CurrentSnapshot().traffic.Selected();
+            const auto* region = regions.Find(id(index));
+            Require(region && region->selected && current && current->date == state.days.at(index).date,
+                "selection and automation update before the first animation tick");
+        };
+        selectDay(3);
+        Require(traffic.CurrentSnapshot().traffic.SelectedUsage() == L"未记录", "unknown day stays unknown");
+        selectDay(0);
+        Require(!regions.Find(id(3))->selected && traffic.CurrentSnapshot().traffic.SelectedUsage() == L"0 MB",
+            "a rapid second selection exposes recorded zero immediately");
+        const auto frames = traffic.ContentPaintCount();
+        const auto builds = traffic.RegionBuildCount();
+        ++state.revision;
+        selectDay(0);
+        Require(traffic.ContentPaintCount() == frames && traffic.CurrentSnapshot().traffic.revision == state.revision,
+            "revision-only refresh and same-day selection leave the current frame alone");
+        Require(PumpFor(260, traffic.Handle()) > 0 && traffic.ContentPaintCount() > frames &&
+            traffic.RegionBuildCount() == builds, "selection alone drives frames without rebuilding UIA regions");
+        const auto settled = traffic.ContentPaintCount();
+        Require(PumpFor(80, traffic.Handle()) == 0 && traffic.ContentPaintCount() == settled,
+            "settled calendar selection stops the frame timer");
+        state.days[0].totalKiB = 1024;
+        traffic.SetSnapshot(history);
+        Require(regions.Find(id(0))->name.find(L"1 MB") != std::wstring::npos,
+            "automatic refresh immediately updates the selected cell value");
+        expectSettled("refresh of the same date does not animate");
+        for (bool contrast : {false, true})
+        {
+            selectDay(1);
+            auto instant = appearance;
+            instant.highContrast = contrast;
+            instant.reducedMotion = !contrast;
+            traffic.ApplyEnvironment(instant);
+            expectSettled("accessibility settings settle an active selection");
+            selectDay(0);
+            expectSettled("accessibility settings suppress further selection frames");
+            traffic.ApplyEnvironment(appearance);
+        }
+        selectDay(2);
+        if (LiquidGlassBrush::EffectsEnabled())
+        {
+            auto glass = appearance;
+            glass.material.kind = MaterialKind::LiquidGlass;
+            traffic.ApplyEnvironment(glass);
+            Require(traffic.HasLiquidGlass(), "calendar glass fixture requires active lenses");
+            expectSettled("switching to glass settles the moving ring");
+            selectDay(1);
+            const auto glassFrames = traffic.ContentPaintCount();
+            Require(PumpFor(260, traffic.Handle()) > 0 && traffic.ContentPaintCount() > glassFrames,
+                "glass selection animates the summary without moving the lenses");
+            expectSettled("glass summary stops updating after the transition");
+            traffic.ApplyEnvironment(appearance);
+            selectDay(2);
+        }
+        traffic.Hide(false);
+        traffic.Show(false);
+        expectSettled("reopening never resumes a stale selection");
+        state.FollowToday();
+        traffic.SetSnapshot(history);
         const auto point = [&](int target)
         {
             const auto rect = regions.Find(target)->bounds;
@@ -551,8 +665,18 @@ static void CheckCardPaging(Cards::CardEnvironment environment)
         traffic.OnPointer(WM_LBUTTONUP, down, false);
         Require(service.action.empty(), "calendar movement cannot retarget a pending click");
         Require(traffic.OnKey(VK_HOME, false, false) && service.action == L"traffic:today", "return to today by keyboard");
+        populate(state.maxWeeksBack);
+        traffic.SetSnapshot(history);
+        Require(!regions.Find(original) && traffic.CurrentSnapshot().traffic.SelectedUsage() == L"15 MB",
+            "paging offscreen preserves the chosen reading");
+        expectSettled("paging cancels selection frames without disturbing the compositor slide");
+        selectDay(5);
+        Require(!traffic.PageTransitionRunning(), "non-pointer selection also settles a moving calendar");
+        expectSettled("a retained offscreen reading cannot supply a stale animation origin");
         appearance.reducedMotion = true;
         traffic.ApplyEnvironment(appearance);
+        populate(1);
+        traffic.SetSnapshot(history);
         populate(state.maxWeeksBack);
         traffic.SetSnapshot(history);
         Require(!traffic.PageTransitionRunning() && !regions.Find(Layout::TrafficPrevious)->enabled &&
