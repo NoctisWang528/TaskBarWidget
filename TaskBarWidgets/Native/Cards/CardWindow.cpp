@@ -56,8 +56,7 @@ namespace Cards
                 lyrics.translationMode, lyrics.animateTransition, lyrics.currentLineIndex,
                 lyrics.scene, lyrics.current, lyrics.next, lyrics.currentTranslation,
                 lyrics.fontFamily, lyrics.fontSize, lyrics.fontWeight, lyrics.fontItalic,
-                lyrics.fontUnderline, lyrics.fontStrikeOut, lyrics.primaryColor, lyrics.secondaryColor,
-                lyrics.translationColor, lyrics.scanColor, lyrics.textShadow, lyrics.textAlignment,
+                lyrics.fontUnderline, lyrics.fontStrikeOut, lyrics.textShadow, lyrics.textAlignment,
                 lyrics.layoutScalePercent);
         }
 

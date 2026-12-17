@@ -235,14 +235,7 @@ namespace Cards::Protocol
                 if (!font.empty()) state.fontFamily = font;
                 state.fontSize = Number(style, L"fontSize", state.fontSize);
                 state.fontWeight = NativeMedia::Json::FontWeight(style, L"fontWeight", state.fontWeight);
-                const auto primary = Text(style, L"primaryColor");
-                if (!primary.empty()) state.primaryColor = primary;
-                const auto secondary = Text(style, L"secondaryColor");
-                if (!secondary.empty()) state.secondaryColor = secondary;
-                const auto translation = Text(style, L"translationColor");
-                if (!translation.empty()) state.translationColor = translation;
-                const auto scan = Text(style, L"wordScanOverlayColor");
-                if (!scan.empty()) state.scanColor = scan;
+                // The taskbar also receives this style. Card ink follows its own theme.
                 state.textShadow = Text(style, L"textShadow");
                 state.textAlignment = Text(style, L"textAlignment");
                 state.layoutScalePercent = Number(style, L"layoutScalePercent", state.layoutScalePercent);

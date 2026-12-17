@@ -150,10 +150,6 @@ namespace Cards
         bool fontItalic{ false };
         bool fontUnderline{ false };
         bool fontStrikeOut{ false };
-        std::wstring primaryColor;
-        std::wstring secondaryColor;
-        std::wstring translationColor;
-        std::wstring scanColor;
         std::wstring textShadow;
         std::wstring textAlignment;
         double layoutScalePercent{ 100 };

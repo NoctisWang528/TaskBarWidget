@@ -1,6 +1,7 @@
 #include "CardPch.h"
 #include "TrafficCalendarFixture.h"
 #include "CardDraw.h"
+#include "CardProtocol.h"
 
 #include <climits>
 #include <cstring>
@@ -1187,6 +1188,34 @@ void TestCardRenderingStability(Cards::Graphics& graphics)
     CheckCoverCrossfade(graphics);
     CheckPeripheralAppearance(graphics);
     const Snapshot snapshot = Fixture();
+    // Taskbar themes arrive on the shared wire. Neither lyric row nor
+    // the sung part of a word should inherit these four saturated colours.
+    auto themed = snapshot;
+    Protocol::Changes change;
+    Require(Protocol::ApplySnapshot(themed, LR"({"lyrics":{"revision":800,"available":true,
+        "currentLineIndex":0,"current":"当前歌词","next":"下一行","currentTranslation":"本行译文",
+        "style":{"primaryColor":"#FFFF0000","secondaryColor":"#FF00FF00",
+        "translationColor":"#FF0000FF","wordScanOverlayColor":"#FFFF00FF"}}})", change) &&
+        change.lyrics && themed.lyrics.current == L"当前歌词", "recognize themed lyrics");
+    auto neutral = snapshot;
+    Require(Protocol::ApplySnapshot(neutral, LR"({"lyrics":{"revision":800,"available":true,
+        "currentLineIndex":0,"current":"当前歌词","next":"下一行","currentTranslation":"本行译文"}})", change),
+        "recognize lyrics without taskbar overrides");
+    for (bool dark : {false, true})
+    for (bool translation : {false, true})
+    for (double scan : {-1., .5})
+    {
+        themed.lyrics.translationMode = neutral.lyrics.translationMode = translation;
+        themed.lyrics.wordScan = neutral.lyrics.wordScan = scan;
+        const auto normal = Render(graphics, Kind::Media, neutral, dark, 1.25f, {});
+        const auto coloured = Render(graphics, Kind::Media, themed, dark, 1.25f, {});
+        Require(normal.pixels == coloured.pixels, "taskbar colours must not affect card lyrics");
+        auto changed = themed;
+        changed.lyrics.current.clear();
+        changed.lyrics.currentLineIndex = -1;
+        Require(Render(graphics, Kind::Media, changed, dark, 1.25f, {}).pixels != normal.pixels,
+            "media colour comparison must contain visible lyrics");
+    }
     auto noCredits = snapshot;
     noCredits.weather.provider.clear(); noCredits.weather.alertsAttribution.clear(); noCredits.weather.airAttribution.clear();
     for (bool dark : {false, true})

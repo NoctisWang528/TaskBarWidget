@@ -92,11 +92,8 @@ namespace Cards::Paint
             const float mainSize = std::min(requestedSize, std::max(11.2f * layoutScale, rowHeight * 0.92f));
             const float secondarySize = std::max(9.0f * layoutScale, mainSize * 0.92f);
             const std::wstring family = lyrics.fontFamily.empty() ? environment.fontFamily : lyrics.fontFamily;
-            const Color primary = environment.highContrast ? palette.primary
-                : ParseColor(lyrics.primaryColor, palette.primary);
-            Color secondaryColor = environment.highContrast ? palette.primary
-                : ParseColor(lyrics.translationMode ? lyrics.translationColor : lyrics.secondaryColor,
-                    palette.secondary);
+            const auto primary = palette.primary;
+            auto secondaryColor = palette.secondary;
             if (!environment.highContrast && lyrics.translationMode && lyrics.currentTranslation.empty())
                 secondaryColor.a *= 0.55f;
             Color shadowColor = WithAlpha(Color{ 0, 0, 0, 1 }, 0.36f);
@@ -134,14 +131,13 @@ namespace Cards::Paint
                 const auto rect = Draw::Rect(left, rowTop, left + width, rowTop + rowHeight);
                 context->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                 if (shadowColor.a > 0.0f) draw(shadowColor, rowTop + 1.0f);
-                draw(scanning && !environment.highContrast
-                    ? ParseColor(lyrics.secondaryColor, palette.secondary) : color, rowTop);
+                draw(scanning && !environment.highContrast ? palette.secondary : color, rowTop);
                 if (scanning && progress > 0.0f)
                 {
                     const float scanRight = std::clamp(textLeft + textWidth * progress, left, left + width);
                     context->PushAxisAlignedClip(Draw::Rect(left, rowTop, scanRight, rect.bottom),
                         D2D1_ANTIALIAS_MODE_ALIASED);
-                    draw(environment.highContrast ? palette.primary : ParseColor(lyrics.scanColor, palette.accent), rowTop);
+                    draw(palette.primary, rowTop);
                     context->PopAxisAlignedClip();
                 }
                 context->PopAxisAlignedClip();
