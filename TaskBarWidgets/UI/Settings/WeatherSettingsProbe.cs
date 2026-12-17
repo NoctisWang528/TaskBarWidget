@@ -28,6 +28,8 @@ public sealed partial class SettingsWindow
         var searchStarted = false; var configureCount = 0; var cleared = false; var failRefresh = true; var statusReads = 0;
         var refreshCount = 0; var alertsError = ""; var airError = ""; var failCredentials = false;
         var jobs = new Dictionary<long, JsonObject>();
+        TaskCompletionSource? finalSearchReceived = null;
+        var releaseFinalSearch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         long nextJobId = 0;
         JsonObject Status() => new() {
             ["provider"] = provider, ["city"] = savedCity.DeepClone(), ["apiHost"] = apiHost, ["hasApiKey"] = hasKey,
@@ -58,6 +60,11 @@ public sealed partial class SettingsWindow
                     if (operation == "search")
                     {
                         searchStarted = true;
+                        if (finalSearchReceived is not null)
+                        {
+                            finalSearchReceived.TrySetResult();
+                            await releaseFinalSearch.Task.WaitAsync(timeout.Token);
+                        }
                         if (Text(payload["query"]) != "南京") throw new InvalidOperationException("Weather search did not send the typed city name.");
                         completed["cities"] = new JsonArray(new JsonObject { ["id"] = "101190101", ["name"] = "南京", ["region"] = "江苏" });
                     }
@@ -302,8 +309,14 @@ public sealed partial class SettingsWindow
             airError = "";
             await window.RefreshWeatherAsync(page).WaitAsync(timeout.Token);
             if (page.Message.Severity != InfoBarSeverity.Success || page.Status.Text.Contains("模拟错误")) throw new InvalidOperationException("Refresh could not recover after failure.");
+            // Cancel an in-flight search, not an incomplete pipe write. The client correctly
+            // disconnects on partial writes, which would invalidate this single-connection fixture.
+            finalSearchReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var pending = window.SearchWeatherCityAsync(page);
-            window.ShowPage("hardware"); await pending.WaitAsync(timeout.Token);
+            await finalSearchReceived.Task.WaitAsync(timeout.Token);
+            window.ShowPage("hardware");
+            releaseFinalSearch.SetResult();
+            await pending.WaitAsync(timeout.Token);
             if (window._weatherPage is not null || activated) throw new InvalidOperationException("Leaving the weather page retained it or probe activated a window.");
             if (backend.IsFaulted) await backend;
             return new { typedCitySearch = true, explicitSelectionAndSave = true, staleProviderResultsDiscarded = true, writeOnlyPassword = true, blankKeyPreserved = true, explicitClear = true, refreshErrorAndRecovery = true, airQualityWarning = true, connectionDraftPreserved = true, initialUpdatingStatusPolled = true, globalSaveMutualExclusion = true, pageCancellation = true, qweatherAlertToggleGated = true, qweatherConnectionGated = true, alertReadback = true, realWeatherOrCredentialsTouched = false };
