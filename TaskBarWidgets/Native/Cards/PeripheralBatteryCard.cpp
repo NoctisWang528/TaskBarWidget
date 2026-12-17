@@ -158,6 +158,8 @@ namespace Cards::Paint
                 [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
             const std::wstring label = connection == L"bluetooth" || connection == L"ble" ? L"蓝牙" :
                 connection == L"usb" ? L"USB" : connection == L"usb-2.4g" || connection == L"wireless" ? L"2.4G" : L"未知连接";
+            if (!accessible && device.stale && !device.batteries.empty())
+                return L"上次 · " + ReadingTime(device.updatedAt, false);
             auto result = label + (accessible ? L"，数据读取时间 " : L" · ") + ReadingTime(device.updatedAt, accessible);
             if (accessible && device.state == L"disconnected") result += L"，已断开";
             if (accessible && device.state == L"sleeping") result += L"，休眠";

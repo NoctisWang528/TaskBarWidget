@@ -232,6 +232,73 @@ public sealed class PeripheralBatteryServiceTests
         await Until(() => service.Snapshot.Devices[0].Batteries.Length == 1 && !service.Snapshot.Refreshing);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnDemandRestoresVisibleReadingWhileDiscoveryIsBlocked(bool stillPresent)
+    {
+        var directory = Directory.CreateTempSubdirectory("tbw-pending-battery-");
+        var cache = Path.Combine(directory.FullName, "cache.json");
+        var selected = Device(0) with { Compatibility = "implemented" };
+        var offline = selected with { Id = PeripheralIdentity.FromKey("known-offline"), State = "disconnected" };
+        var hidden = selected with { Id = PeripheralIdentity.FromKey("hidden") };
+        var settings = new PeripheralBatterySettings { HideDisconnected = true, Mode = "detailed",
+            CardVisibility = new() { [selected.Id] = true, [hidden.Id] = false } };
+        try
+        {
+            var devices = new[] { selected, offline, hidden }.Select(device => new { device }).ToArray();
+            await File.WriteAllTextAsync(cache, JsonSerializer.Serialize(new { version = 2, devices }));
+            var provider = new FakeProvider { Present = stillPresent, DiscoveryResult = selected,
+                Result = Device(74) with { Compatibility = "implemented" },
+                FinishDiscovery = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+            await using var service = new PeripheralBatteryService([provider], cache);
+            service.Configure(settings, true, false, false);
+            service.Start();
+            await Until(() => service.Snapshot.Devices.Length == 3);
+            Assert.Equal(0, provider.DiscoveryCalls);
+            var first = service.Snapshot;
+            var cached = Assert.Single(first.Devices.Where(d => d.ShowInCard && d.State != "disconnected"));
+            Assert.Equal(selected.Id, cached.Id);
+            Assert.Equal("unavailable", cached.State);
+            Assert.False(cached.CanRead);
+            Assert.True(cached.Stale);
+            Assert.Equal(0, Assert.Single(cached.Batteries).Percentage);
+            Assert.Equal(selected.UpdatedAt, cached.UpdatedAt);
+            Assert.True(first.HideDisconnected);
+            Assert.False(first.Devices.Single(d => d.Id == hidden.Id).ShowInCard);
+            service.Configure(settings, true, true, false);
+            await provider.DiscoveryEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("unavailable", service.Snapshot.Devices.Single(d => d.Id == Id).State);
+            provider.FinishDiscovery.SetResult();
+            await Until(() => !service.Snapshot.Refreshing);
+            var resolved = service.Snapshot.Devices.Single(d => d.Id == Id);
+            Assert.Equal(stillPresent ? "online" : "disconnected", resolved.State);
+            Assert.Equal(stillPresent ? 74 : 0, Assert.Single(resolved.Batteries).Percentage);
+            Assert.Equal(!stillPresent, resolved.Stale);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
+    public async Task SupportedOnlinePeripheralReservesItsPlaceWhileFirstReadingIsPending()
+    {
+        var provider = new FakeProvider { DiscoveryResult = Device() with { Compatibility = "verified" },
+            Result = Device(43) with { Compatibility = "verified" },
+            FinishRead = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        await using var service = new PeripheralBatteryService([provider], null);
+        service.Configure(new(), true, true, false);
+        service.Start();
+        await provider.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var pending = Assert.Single(service.Snapshot.Devices);
+        Assert.True(pending.ShowInCard);
+        Assert.Empty(pending.Batteries);
+        provider.FinishRead.SetResult();
+        await Until(() => !service.Snapshot.Refreshing);
+        var fresh = Assert.Single(service.Snapshot.Devices);
+        Assert.True(fresh.ShowInCard);
+        Assert.Equal(43, Assert.Single(fresh.Batteries).Percentage);
+    }
+
     [Fact]
     public async Task CacheRestoresDisconnectedIdentityBeforeLateDiscovery()
     {

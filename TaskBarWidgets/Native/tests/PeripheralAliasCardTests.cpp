@@ -31,6 +31,30 @@ void TestPeripheralAliasesAndLayout(Cards::Graphics& graphics)
         "aliases":{},"devices":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]})"), "canonical device conflicts");
     RequireAliasCard(!Protocol::ApplyPeripheralBatteryReply(state, LR"({"version":3,"revision":3,"devices":[]})"), "unknown version");
 
+    Snapshot opening;
+    auto& battery = opening.peripheralBattery;
+    opening.config.enabled[L"peripheralBattery"] = true;
+    RequireAliasCard(Protocol::ApplyPeripheralBatteryReply(battery, LR"({"version":2,"revision":1,
+        "aliases":{},"mode":"detailed","hideDisconnected":true,"devices":[
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Cached","showInCard":true,"canRead":false,
+         "compatibility":"implemented","state":"unavailable","stale":true,"batteries":[{"percentage":0}]},
+        {"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Offline","showInCard":true,"state":"disconnected",
+         "batteries":[{"percentage":71}]},
+        {"id":"cccccccccccccccccccccccccccccccc","name":"Opt out","showInCard":false,"canRead":true}]})") &&
+        opening.CanDisplay(Kind::PeripheralBattery) && battery.Selected().size() == 1 &&
+        battery.Selected().front()->batteries.front().percentage == 0, "first layout keeps cached zero, excludes offline and opt-out");
+    RequireAliasCard(Protocol::ApplyPeripheralBatteryReply(battery, LR"({"version":2,"revision":2,
+        "aliases":{},"mode":"detailed","hideDisconnected":true,"devices":[
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Cached","showInCard":true,"state":"disconnected",
+         "stale":true,"batteries":[{"percentage":0}]}]})") && !opening.CanDisplay(Kind::PeripheralBattery),
+        "confirmed disconnect retires the card when the last selected device leaves");
+    RequireAliasCard(Protocol::ApplyPeripheralBatteryReply(battery, LR"({"version":2,"revision":3,
+        "aliases":{},"devices":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Cached",
+        "showInCard":true,"canRead":true,"state":"online","batteries":[]}]})") &&
+        opening.CanDisplay(Kind::PeripheralBattery), "first live read may still be pending");
+    opening.config.enabled[L"peripheralBattery"] = false;
+    RequireAliasCard(!opening.CanDisplay(Kind::PeripheralBattery), "pending readings cannot override card opt-out");
+
     Snapshot snapshot;
     for (int i = 0; i < 5; ++i)
     {

@@ -393,6 +393,9 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
     internal static bool HasReading(PeripheralDeviceSnapshot item) => item.Batteries.Any(b =>
         b.Percentage is >= 0 and <= 100 || !string.IsNullOrWhiteSpace(b.LevelText));
 
+    private static bool SupportsBattery(PeripheralDeviceSnapshot device) =>
+        device.Compatibility is "verified" or "implemented" or "extension";
+
     private static bool ValidDevice(PeripheralDeviceSnapshot item) => item is not null &&
         PeripheralIdentity.IsValid(item.Id) && !string.IsNullOrWhiteSpace(item.Name) && item.Name.Length <= 512 &&
         item.Source is not null && item.Kind is not null && item.Brand is not null && item.Connection is not null &&
@@ -642,7 +645,8 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
             _taskbar.Contains(d.Id) || _settings.CardVisibility.GetValueOrDefault(d.Id)).Select(d => d with
         {
             Brand = d.Brand.Length > 0 ? d.Brand : PeripheralIdentity.Brand(d.Name, source: d.Source),
-            ShowInCard = _settings.CardVisibility.TryGetValue(d.Id, out var visible) ? visible : HasReading(d)
+            ShowInCard = _settings.CardVisibility.TryGetValue(d.Id, out var visible) ? visible :
+                HasReading(d) || (d is { CanRead: true, State: "online" } && SupportsBattery(d))
         }).OrderBy(d => rank.GetValueOrDefault(d.Id, int.MaxValue)).ThenBy(d => d.Kind, StringComparer.Ordinal)
             .ThenBy(d => d.Name, StringComparer.Ordinal).ThenBy(d => d.Id, StringComparer.Ordinal).ToArray();
         var next = new PeripheralBatterySnapshot { Mode = _settings.Mode, HideDisconnected = _settings.HideDisconnected,
@@ -698,7 +702,12 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                 foreach (var entry in (cache.Devices ?? []).Where(e => e is not null && ValidDevice(e.Device)).Take(256))
                 {
                     var id = _resolver.ResolveId(entry.Device.Id);
-                    _devices[id] = entry.Device with { Id = id, State = "disconnected", Stale = true, CanRead = false,
+                    // The on-demand card opens before discovery starts. A previously online
+                    // reading is unconfirmed until discovery, not evidence of a disconnect.
+                    var pending = !entry.Historical && entry.Device.State is "online" or "sleeping" &&
+                        SupportsBattery(entry.Device) && HasReading(entry.Device);
+                    _devices[id] = entry.Device with { Id = id, State = pending ? "unavailable" : "disconnected",
+                        Stale = true, CanRead = false,
                         NameQuality = entry.NameQuality, KindQuality = entry.KindQuality };
                     if (entry.Historical) _historical.Add(id);
                     _identities[id] = (entry.Evidence ?? []).Where(ValidEvidence).Take(16).ToArray();
