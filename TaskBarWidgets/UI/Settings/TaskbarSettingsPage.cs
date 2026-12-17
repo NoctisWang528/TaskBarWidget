@@ -51,10 +51,14 @@ public sealed partial class SettingsWindow
         }
         var lanes = new StackPanel { Spacing = 10 };
         combinations.Children.Add(lanes);
+        _native.TaskbarPeripheralId = _media.PeripheralId;
+        _native.ModuleEditsRestored = () => QueueSettingsSync();
         var pool = Section("可用模块", "拖入上方组合即可显示。拖回这里会保留标签和颜色。");
         var available = new GridView { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = false, HorizontalAlignment = HorizontalAlignment.Stretch };
-        var allAdded = Copy("所有模块均已加入组合。");
-        pool.Children.Add(allAdded);
+        var peripheralHint = Copy("");
+        pool.Children.Add(peripheralHint);
+        var peripheral = ModuleChip(null, "外设电量");
+        available.Items.Add(peripheral);
         var poolSurface = UiThemeStyles.Apply(new Border { Child = available, MinHeight = 52, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9) }, "SettingsStroke");
         pool.Children.Add(poolSurface);
         void RefreshLayout()
@@ -88,22 +92,33 @@ public sealed partial class SettingsWindow
             }
 
             var modules = _layout?.Ordered().ToLookup(module => _layout.Enabled(module.Id) ? _layout.Row(module.Id) : -1);
+            var choices = PeripheralChoices();
+            var titles = choices.ToDictionary(choice => choice.Id, choice => choice.Title, StringComparer.Ordinal);
             var existing = _moduleDropTargets.SelectMany(target => target.Items)
                 .ToDictionary(button => ((string)button.Tag, button.DragLabel));
             for (var row = 0; row < rowCount; row++)
             {
-                var buttons = modules![row].Select(module => existing.GetValueOrDefault((module.Id, module.Name)) ?? ModuleChip(module));
+                var buttons = modules![row].Select(module => {
+                    var title = titles.GetValueOrDefault(module.Id, module.Name);
+                    return existing.GetValueOrDefault((module.Id, title)) ?? ModuleChip(module.Id, title);
+                });
                 UpdateModuleLane(_moduleDropTargets[row], buttons.ToArray());
             }
-            var unused = modules?[-1] ?? [];
-            if (!available.Items.OfType<PointerDragButton>().Select(button => ((string)button.Tag, button.DragLabel))
-                .SequenceEqual(unused.Select(module => (module.Id, module.Name))))
+            var unused = modules?[-1].Where(module => !module.IsPeripheral).ToList() ?? [];
+            if (available.Items.Count != unused.Count + 1 ||
+                !available.Items.OfType<PointerDragButton>().Skip(1).Select(button => ((string)button.Tag, button.DragLabel))
+                    .SequenceEqual(unused.Select(module => (module.Id, module.Name))))
             {
-                available.Items.Clear();
-                foreach (var module in unused) available.Items.Add(ModuleChip(module));
+                while (available.Items.Count > 1) available.Items.RemoveAt(available.Items.Count - 1);
+                foreach (var module in unused) available.Items.Add(ModuleChip(module.Id, module.Name));
             }
-            allAdded.Visibility = available.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (restoreFocus && focused!.FocusState == FocusState.Unfocused && focused.Tag is string id) FocusModule(id);
+            peripheral.IsEnabled = choices.Any(choice => choice.Available);
+            peripheralHint.Text = _native.HasMissingModuleEdits ? "部分外设已离线，重新检测到设备后将继续保存更改。" :
+                peripheral.IsEnabled ? "可重复添加「外设电量」，点按已添加的模块选择设备和文字。" :
+                choices.Any(choice => choice.Detected) ? "已添加所有检测到的外设。移除后可重新添加。" :
+                CurrentPeripheralInventory is null ? "等待外设列表…" :
+                "未检测到可用外设。接入设备后即可添加外设电量。";
+            if (restoreFocus && focused!.FocusState == FocusState.Unfocused) FocusModule(focused.Tag as string);
         }
         RefreshLayout();
         RegisterReadback(lanes, TaskbarLayoutSignature, RefreshLayout);
@@ -133,12 +148,18 @@ public sealed partial class SettingsWindow
     }
     private string TaskbarLayoutSignature() => System.Text.Json.JsonSerializer.Serialize(new {
         SingleRow = _layout?.SingleRow,
+        InventoryReady = CurrentPeripheralInventory is not null,
+        Peripherals = PeripheralChoices(),
+        _native.HasMissingModuleEdits,
         Modules = _layout?.Ordered().Select(module => new { module.Id, module.Name, Enabled = _layout.Enabled(module.Id), Row = _layout.Row(module.Id) }).ToArray()
     });
-    private bool StartModulePointerDrag(PointerDragButton source, string id, PointerRoutedEventArgs args)
+    private long? _moduleDragSchema;
+    private bool StartModulePointerDrag(PointerDragButton source, string? id, PointerRoutedEventArgs args)
     {
-        if (_busy) return false;
-        return _pointerReorder?.Begin(source, args, () => OpenModule(id), point => MoveModulePointerDrag(source, point), point => FinishModulePointerDrag(id, point)) == true;
+        if (_busy || _pointerReorder?.Begin(source, args, () => ActivateModule(id),
+            point => MoveModulePointerDrag(source, point), point => FinishModulePointerDrag(id, point)) != true) return false;
+        _moduleDragSchema = _nativeSchemaVersion;
+        return true;
     }
     private static FrameworkElement[] LaneItems(ModuleDropTarget? target) =>
         target?.Items ?? [];
@@ -210,9 +231,19 @@ public sealed partial class SettingsWindow
         if (_split.IsPaneOpen && _split.Pane is FrameworkElement pane && ContainsPoint(pane, point)) return null;
         return _moduleDropTargets.FirstOrDefault(target => ContainsPoint(target.Surface, point));
     }
-    private void FinishModulePointerDrag(string id, Windows.Foundation.Point point)
+    private void FinishModulePointerDrag(string? id, Windows.Foundation.Point point)
     {
         if (_busy || _layout is null || FindModuleDropTarget(point) is not { } target) { _pointerReorder?.Record("module-drop-rejected", "busy-or-no-target"); return; }
+        if (id is null)
+        {
+            if (target.Row is int row)
+            {
+                var (gap, _) = ModuleGap(target, LaneItems(target), point.X);
+                AddPeripheralModule(row, gap);
+            }
+            return;
+        }
+        if (!_layout.Modules.Any(module => module.Id == id)) return;
         if (target.Row is null)
         {
             if (!_layout.Enabled(id)) return;
@@ -265,6 +296,9 @@ public sealed partial class SettingsWindow
         }
         // Reset runs before a drop callback. Let the callback rebase its gap
         // first. A canceled gesture also needs to release deferred inventory.
+        if (_moduleDragSchema is long schema && schema != _nativeSchemaVersion)
+            DispatcherQueue.TryEnqueue(RefreshSettingControls);
+        _moduleDragSchema = null;
         if (_peripheralPage is { RowsPending: true } pending)
             DispatcherQueue.TryEnqueue(() =>
             {
@@ -273,28 +307,31 @@ public sealed partial class SettingsWindow
         UpdateSaveStatus();
     }
     private static Color AccentColor() => Application.Current.Resources.TryGetValue("SystemAccentColor", out var accent) && accent is Color color ? color : Color.FromArgb(255, 0, 120, 212);
-    private PointerDragButton ModuleChip(Settings.DisplayModule module)
+    private PointerDragButton ModuleChip(string? id, string title)
     {
-        var button = new PointerDragButton { Content = module.Name, DragLabel = module.Name, CornerRadius = new CornerRadius(8), Height = 32, MinHeight = 32, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(2), Tag = module.Id };
-        AutomationProperties.SetName(button, module.Name + "，单击编辑属性；Alt 加方向键移动，Delete 移除，Enter 打开属性");
-        ToolTipService.SetToolTip(button, "拖动加入组合或排序；单击编辑属性");
-        button.Click += (_, _) => OpenModule(module.Id);
+        var button = new PointerDragButton { Content = title, DragLabel = title, CornerRadius = new CornerRadius(8), Height = 32, MinHeight = 32, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(2), Tag = id };
+        AutomationProperties.SetName(button, id is null ? "外设电量，点按或拖入添加设备，Alt 加上下键选择组合行" :
+            title + "，单击编辑属性；Alt 加方向键移动，Delete 移除，Enter 打开属性");
+        ToolTipService.SetToolTip(button, id is null ? "点按或拖入添加一台外设" : title + " · 拖动排序，单击编辑属性");
+        button.Click += (_, _) => ActivateModule(id);
         // Elevated WinUI processes cannot safely use OLE/DataPackage drag/drop. Keep the gesture inside this HWND.
-        button.StartPointerDrag = (source, args) => StartModulePointerDrag(source, module.Id, args);
+        button.StartPointerDrag = (source, args) => StartModulePointerDrag(source, id, args);
         button.KeyDown += (_, args) => {
             var alt = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
-            if (HandleModuleKey(module.Id, args.Key, alt)) args.Handled = true;
+            if (HandleModuleKey(id, args.Key, alt)) args.Handled = true;
         };
         return button;
     }
-    private bool HandleModuleKey(string id, VirtualKey key, bool alt)
+    private bool HandleModuleKey(string? id, VirtualKey key, bool alt)
     {
         if (_layout is null) return false;
-        var remove = key == VirtualKey.Delete && _layout.Enabled(id);
+        var remove = key == VirtualKey.Delete && id is not null && _layout.Enabled(id);
         if (!remove && (!alt || key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down))) return false;
 
         // Release capture before changing the draft so readback runs and a late release cannot commit again.
         CancelReorder();
+        if (id is null)
+            return AddPeripheralModule(key == VirtualKey.Down && !_layout.SingleRow ? 1 : 0, key == VirtualKey.Left ? 0 : int.MaxValue);
         if (!_layout.Modules.Any(module => module.Id == id)) return false;
         if (remove) _layout.Remove(id);
         else
@@ -314,8 +351,8 @@ public sealed partial class SettingsWindow
         FocusModule(id);
         Changed(layoutChanged: true);
     }
-    private (int Page, string Id)? _pendingModuleFocus;
-    private void FocusModule(string id)
+    private (int Page, string? Id)? _pendingModuleFocus;
+    private void FocusModule(string? id)
     {
         var queued = _pendingModuleFocus.HasValue;
         _pendingModuleFocus = (PageRenderCount, id);
@@ -325,7 +362,15 @@ public sealed partial class SettingsWindow
             var request = _pendingModuleFocus;
             _pendingModuleFocus = null;
             if (_closed || request is not { } target || target.Page != PageRenderCount || _pointerReorder?.IsActive == true) return;
-            var button = _moduleDropTargets.SelectMany(lane => lane.Buttons).FirstOrDefault(chip => Equals(chip.Tag, target.Id));
+            var focusId = target.Id;
+            if (focusId?.StartsWith(DisplayModule.PeripheralPrefix, StringComparison.Ordinal) == true && _layout?.Enabled(focusId) != true)
+            {
+                var canonical = DisplayModule.PeripheralPrefix + _media.PeripheralId(focusId[DisplayModule.PeripheralPrefix.Length..]);
+                focusId = _layout?.Enabled(canonical) == true ? canonical : null;
+            }
+            var button = _moduleDropTargets.SelectMany(lane => lane.Buttons).FirstOrDefault(chip => Equals(chip.Tag, focusId));
+            if (button is { IsEnabled: false } && focusId is null)
+                button = _moduleDropTargets.SelectMany(lane => lane.Buttons).FirstOrDefault(chip => chip.IsEnabled);
             if (button is not null && button.FocusState != FocusState.Keyboard) button.Focus(FocusState.Keyboard);
         })) _pendingModuleFocus = null;
     }
@@ -339,7 +384,8 @@ public sealed partial class SettingsWindow
         close.Click += (_, _) => { _split.IsPaneOpen = false; FocusModule(id); }; _properties.Children.Add(close);
         var title = new TextBlock { Text = module.Name, FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         _properties.Children.Add(title);
-        _properties.Children.Add(Copy("修改只作用于这个模块，更改后自动保存。"));
+        _properties.Children.Add(Copy(module.IsPeripheral ? "每台设备单独保存标签和颜色。选择已添加的设备可交换位置。" : "修改只作用于这个模块，更改后自动保存。"));
+        var device = module.IsPeripheral ? PeripheralSelector() : null;
         var rowChoice = new ComboBox { Header = "组合行", HorizontalAlignment = HorizontalAlignment.Stretch };
         _properties.Children.Add(rowChoice);
         var add = new Button { HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -355,22 +401,59 @@ public sealed partial class SettingsWindow
             actions.Children.Add(move);
         }
         _properties.Children.Add(actions);
+        var fields = new StackPanel { Spacing = _properties.Spacing };
+        _properties.Children.Add(fields);
+        string? boundId = null;
         void RefreshDrawerLayout()
         {
+            var choices = device is null ? null : PeripheralChoices();
+            if (choices is not null)
+            {
+                var canonical = DisplayModule.PeripheralPrefix + _media.PeripheralId(id[DisplayModule.PeripheralPrefix.Length..]);
+                if (choices.Any(item => item.Id == canonical)) id = canonical;
+            }
             var current = _layout?.Modules.FirstOrDefault(item => item.Id == id);
-            if (current is not null) title.Text = current.Name;
-            rowChoice.IsEnabled = add.IsEnabled = current is not null;
+            var choice = choices?.FirstOrDefault(item => item.Id == id);
+            title.Text = device is null ? (current?.Name ?? module.Name) : (choice?.Title ?? "外设电量 · 设备暂不可用");
+            var enabled = current is not null && _layout!.Enabled(id);
+            if (device is not null) UpdatePeripheralSelector(device, choices!, id, enabled);
+            rowChoice.IsEnabled = add.IsEnabled = current is not null && (device is null || enabled || choice?.Available == true);
             var count = _layout?.SingleRow == true ? 1 : 2;
             if (rowChoice.Items.Count != count) {
-                rowChoice.Items.Clear(); rowChoice.Items.Add("上行"); if (count == 2) rowChoice.Items.Add("下行");
+                rowChoice.Items.Clear(); rowChoice.Items.Add(count == 1 ? "单行" : "上行"); if (count == 2) rowChoice.Items.Add("下行");
             }
             rowChoice.SelectedIndex = Math.Clamp(_layout?.Row(id) ?? 0, 0, count - 1);
-            var enabled = current is not null && _layout!.Enabled(id);
             add.Content = enabled ? "移回模块池" : "添加到组合";
             actions.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+
+            // Keep the live label editor (including selection and IME) through inventory and save readbacks.
+            if (boundId == current?.Id) return;
+            fields.Children.Clear();
+            boundId = current?.Id;
+            if (current is null) return;
+            foreach (var field in NativeFields().Where(field => Text(field["key"]).StartsWith($"items.{id}.", StringComparison.Ordinal))) {
+                var label = Text(field["key"]).Split('.').Last() switch {
+                    "label" => "标签文本", "labelColor" => "标签颜色", "valueColor" => "数值颜色", _ => null
+                };
+                if (label is null) continue;
+                var descriptor = (JsonObject)field.DeepClone();
+                descriptor["label"] = label;
+                fields.Children.Add(FieldEditor(descriptor, _native));
+            }
         }
-        RefreshDrawerLayout();
         RegisterReadback(rowChoice, TaskbarLayoutSignature, RefreshDrawerLayout);
+        RefreshDrawerLayout();
+        if (device is not null) device.SelectionChanged += (_, _) => {
+            if (_refreshingControls || _layout is null || device.SelectedItem is not ComboBoxItem { Tag: string next } || next == id) return;
+            var replacement = PeripheralChoices().FirstOrDefault(choice => choice.Id == next);
+            if (replacement is null || !_layout.ReplacePeripheral(id, replacement))
+            {
+                device.SelectedItem = device.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, id));
+                return;
+            }
+            id = next;
+            Changed(layoutChanged: true);
+        };
         rowChoice.SelectionChanged += (_, _) => {
             if (_refreshingControls || _layout is null || rowChoice.SelectedIndex < 0 || !_layout.Enabled(id)) return;
             _layout.Move(id, rowChoice.SelectedIndex, _layout.InRow(rowChoice.SelectedIndex).Count); Changed(layoutChanged: true);
@@ -378,14 +461,14 @@ public sealed partial class SettingsWindow
         add.Click += (_, _) => {
             if (_layout is null || !_layout.Modules.Any(item => item.Id == id)) return;
             if (_layout.Enabled(id)) _layout.Remove(id);
-            else _layout.Move(id, Math.Max(0, rowChoice.SelectedIndex), _layout.InRow(Math.Max(0, rowChoice.SelectedIndex)).Count);
+            else
+            {
+                if (device is not null && !PeripheralChoices().Any(choice => choice.Id == id && choice.Available)) return;
+                var row = Math.Max(0, rowChoice.SelectedIndex);
+                _layout.Move(id, row, _layout.InRow(row).Count);
+            }
             Changed(layoutChanged: true);
         };
-        foreach (var field in NativeFields().Where(field => Text(field["key"]).StartsWith($"items.{id}.") && new[] { "label", "labelColor", "valueColor" }.Contains(Text(field["key"]).Split('.').Last()))) {
-            var descriptor = (JsonObject)field.DeepClone();
-            descriptor["label"] = Text(field["key"]).Split('.').Last() switch { "label" => "标签文本", "labelColor" => "标签颜色", _ => "数值颜色" };
-            _properties.Children.Add(FieldEditor(descriptor, _native));
-        }
         _split.IsPaneOpen = true;
     }
     private void RenderPreview()

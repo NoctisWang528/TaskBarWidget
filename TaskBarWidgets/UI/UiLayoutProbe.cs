@@ -134,6 +134,7 @@ internal static class UiLayoutProbe
             var rowStyle = AssertUnifiedReorderRows(cells, sourceMetrics);
             checks.Add(new { kind = "settingsQuickCardsGrid", requestedPhysicalWidth = width, cells = cells.Count, columns = cardColumns.Length, cellHeight = cells[0].ActualHeight, rowStyle });
         }
+        checks.Add(await window.ProbePeripheralModulesAsync());
         return checks;
     }
 

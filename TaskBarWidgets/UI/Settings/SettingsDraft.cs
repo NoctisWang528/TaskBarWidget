@@ -46,7 +46,7 @@ internal sealed class SettingsDraft
         }
     }
 
-    private static bool ValidPeripheralId(string id) => id.Length == 32 && id.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    internal static bool ValidPeripheralId(string id) => id.Length == 32 && id.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     private JsonNode? NormalizePeripheral(JsonNode? node, bool includeEdits = false)
     {
@@ -89,25 +89,71 @@ internal sealed class SettingsDraft
         if (JsonNode.DeepEquals(_base.GetValueOrDefault(key), value)) Pending.Remove(key);
         else Pending[key] = value?.DeepClone();
     }
-    public SaveSnapshot Capture() => new(_revision, Pending.ToDictionary(pair => pair.Key, pair => pair.Value?.DeepClone(), StringComparer.Ordinal));
+    // A native schema can temporarily omit an unplugged device. Keep its edits
+    // pending for close confirmation and reconnection, outside the native patch.
+    internal Func<string, string>? TaskbarPeripheralId { get; set; }
+    private bool MissingModuleKey(string key) => key.StartsWith("items." + DisplayModule.PeripheralPrefix, StringComparison.Ordinal) && !_base.ContainsKey(key);
+    internal bool HasMissingModuleEdits => Pending.Keys.Any(MissingModuleKey);
+    internal bool HasSavableEdits => Pending.Keys.Any(key => !MissingModuleKey(key));
+    internal Action? ModuleEditsRestored { get; set; }
+    public SaveSnapshot Capture() => new(_revision, Pending.Where(pair => !MissingModuleKey(pair.Key))
+        .ToDictionary(pair => pair.Key, pair => pair.Value?.DeepClone(), StringComparer.Ordinal));
+
+    private void RebindModuleEdits(Dictionary<string, JsonNode?> edits)
+    {
+        if (TaskbarPeripheralId is null) return;
+        const string prefix = "items." + DisplayModule.PeripheralPrefix;
+        foreach (var key in edits.Keys.Where(MissingModuleKey).ToArray())
+        {
+            var end = key.IndexOf('.', prefix.Length);
+            if (end < 0 || !ValidPeripheralId(key[prefix.Length..end])) continue;
+            var retained = prefix + TaskbarPeripheralId(key[prefix.Length..end]) + key[end..];
+            if (!_base.ContainsKey(retained)) continue;
+            // Match native alias merging. In particular an explicit empty label is significant.
+            var value = edits[key];
+            edits.Remove(key);
+            if (edits.TryAdd(retained, value)) continue;
+            if (key.EndsWith(".show", StringComparison.Ordinal) && value?.GetValue<bool>() == true)
+                edits[retained] = value;
+            if (key.EndsWith(".order", StringComparison.Ordinal) && (int)value! < (int)edits[retained]!)
+                edits[retained] = value;
+        }
+    }
     public void Readback(IEnumerable<KeyValuePair<string, JsonNode?>> values, SaveSnapshot? saved = null, bool preservePending = false)
     {
         var newer = saved is null ? new Dictionary<string, JsonNode?>() : _revisions
             .Where(pair => pair.Value > saved.Revision).ToDictionary(pair => pair.Key, pair => Get(pair.Key), StringComparer.Ordinal);
-        if (preservePending) foreach (var pair in Pending) newer.TryAdd(pair.Key, pair.Value?.DeepClone());
+        foreach (var pair in Pending)
+            if (preservePending || (saved is not null && MissingModuleKey(pair.Key) && !saved.Values.ContainsKey(pair.Key)))
+                newer.TryAdd(pair.Key, pair.Value?.DeepClone());
         foreach (var id in _peripheralVisibilityEdits.Keys.ToArray())
             if (!(saved is not null && _peripheralVisibilityEdits[id].Revision > saved.Revision) &&
                 !(preservePending && Pending.ContainsKey("peripheralBattery")))
                 _peripheralVisibilityEdits.Remove(id);
+        var hadMissingEdits = HasMissingModuleEdits;
         _base.Clear();
         foreach (var pair in values) _base[pair.Key] = pair.Key == "peripheralBattery" ? NormalizePeripheral(pair.Value) : pair.Value?.DeepClone();
+        RebindModuleEdits(newer);
         Pending.Clear();
         foreach (var pair in newer) SetNode(pair.Key, pair.Value);
+        if (hadMissingEdits && HasSavableEdits) ModuleEditsRestored?.Invoke();
     }
     internal sealed record SaveSnapshot(long Revision, Dictionary<string, JsonNode?> Values);
 }
 
-internal sealed record DisplayModule(string Id, string Name, string Sample, bool DoubleLineExclusive = false);
+internal sealed record DisplayModule(string Id, string Name, string Sample, bool DoubleLineExclusive = false)
+{
+    internal const string PeripheralPrefix = "builtin_peripheral_";
+    internal bool IsPeripheral => Id.StartsWith(PeripheralPrefix, StringComparison.Ordinal);
+    internal string? DeviceId => IsPeripheral && SettingsDraft.ValidPeripheralId(Id[PeripheralPrefix.Length..])
+        ? Id[PeripheralPrefix.Length..] : null;
+}
+
+internal sealed record PeripheralModuleChoice(string Id, string Name, bool Detected, bool InUse)
+{
+    public bool Available => Detected && !InUse;
+    public string Title => "外设电量 · " + Name + (Detected ? "" : "（未检测到）");
+}
 
 // All peripheral edits use the existing revisioned, global Apply draft.
 internal sealed class PeripheralSettingsDraft(SettingsDraft draft)
@@ -188,6 +234,49 @@ internal sealed class ModuleLayout(SettingsDraft draft, IReadOnlyList<DisplayMod
     public int Row(string id) => SingleRow ? 0 : (int)draft.Number(Key(id, "row"));
     public List<DisplayModule> Ordered() => modules.OrderBy(item => draft.Number(Key(item.Id, "order"))).ToList();
     public List<DisplayModule> InRow(int row) => Ordered().Where(item => Enabled(item.Id) && Row(item.Id) == row).ToList();
+    // The pool is an action, never an item in Modules or a key in the native layout.
+    public List<PeripheralModuleChoice> PeripheralChoices(IReadOnlySet<string>? inventory, Func<string, string> canonical)
+    {
+        var devices = Ordered().Where(item => item.DeviceId is not null).ToList();
+        var used = devices.Where(item => Enabled(item.Id)).Select(item => canonical(item.DeviceId!)).ToHashSet(StringComparer.Ordinal);
+        var choices = devices.GroupBy(item => canonical(item.DeviceId!), StringComparer.Ordinal)
+            .Select(group => group.FirstOrDefault(item => item.DeviceId == group.Key) ?? group.First()).ToList();
+        var names = choices.GroupBy(item => item.Name, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Select(item => item.Id).Order(StringComparer.Ordinal).ToList());
+        return choices.Select(item => {
+            var device = canonical(item.DeviceId!);
+            var matches = names[item.Name];
+            var name = string.IsNullOrWhiteSpace(item.Name) ? "未命名设备" : item.Name;
+            if (matches.Count > 1) name += $" ({matches.IndexOf(item.Id) + 1})";
+            return new PeripheralModuleChoice(item.Id, name, inventory?.Contains(device) == true, used.Contains(device));
+        }).ToList();
+    }
+
+    public bool ReplacePeripheral(string id, PeripheralModuleChoice replacement)
+    {
+        if (!replacement.Detected || replacement.Id == id || !Enabled(id) ||
+            Enabled(replacement.Id) != replacement.InUse ||
+            !modules.Any(item => item.Id == id && item.DeviceId is not null) ||
+            !modules.Any(item => item.Id == replacement.Id && item.DeviceId is not null)) return false;
+
+        // Exchange positions only. Keep the saved two-row assignment even in single-row mode.
+        var next = replacement.Id;
+        var order = Ordered();
+        var source = order.FindIndex(item => item.Id == id);
+        var target = order.FindIndex(item => item.Id == next);
+        (order[source], order[target]) = (order[target], order[source]);
+        var row = (int)draft.Number(Key(id, "row"));
+        if (replacement.InUse) draft.Set(Key(id, "row"), (int)draft.Number(Key(next, "row")));
+        else
+        {
+            Remove(id);
+            draft.Set(Key(next, "show"), true);
+        }
+        draft.Set(Key(next, "row"), row);
+        SetOrder(order);
+        return true;
+    }
+
     public IReadOnlyList<DisplayColumn> Columns()
     {
         if (SingleRow) return InRow(0).Select(item => new DisplayColumn(item, null)).ToList();
@@ -211,19 +300,25 @@ internal sealed class ModuleLayout(SettingsDraft draft, IReadOnlyList<DisplayMod
         foreach (var list in rows) list.RemoveAll(module => module.Id == id);
         rows[row].Insert(Math.Clamp(insertionIndex, 0, rows[row].Count), item);
         draft.Set(Key(id, "show"), true);
-        draft.Set(Key(id, "row"), row);
+        if (!SingleRow || !item.IsPeripheral) draft.Set(Key(id, "row"), row);
         var active = rows.SelectMany(list => list).ToList();
         var full = active.Concat(Ordered().Where(module => active.All(shown => shown.Id != module.Id))).ToList();
+        SetOrder(full);
+    }
+    private void SetOrder(List<DisplayModule> full)
+    {
         for (var index = 0; index < full.Count; index++) draft.Set(Key(full[index].Id, "order"), index + 1);
     }
     public void IncludeWholeLayout(Dictionary<string, JsonNode?> patch)
     {
-        for (var index = 0; index < modules.Count; index++)
+        // Close gaps left by retired IDs or hot-unplugged devices before validation.
+        var ordered = Ordered();
+        for (var index = 0; index < ordered.Count; index++)
         {
-            var item = modules[index];
-            foreach (var property in new[] { "show", "row", "order" })
-                patch[Key(item.Id, property)] = property == "show" ? JsonValue.Create(Enabled(item.Id)) :
-                    JsonValue.Create((int)draft.Number(Key(item.Id, property), property == "order" ? index + 1 : 0));
+            var id = ordered[index].Id;
+            patch[Key(id, "show")] = JsonValue.Create(Enabled(id));
+            patch[Key(id, "row")] = JsonValue.Create((int)draft.Number(Key(id, "row")));
+            patch[Key(id, "order")] = JsonValue.Create(index + 1);
         }
     }
 }

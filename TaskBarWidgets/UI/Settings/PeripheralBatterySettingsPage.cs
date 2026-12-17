@@ -255,6 +255,7 @@ public sealed partial class SettingsWindow
         _peripheralPage = null;
         if (_peripheralSession is not { } page) return;
         _peripheralSession = null;
+        _peripheralInventory = null;
         page.Generation++;
         page.Timer.Stop();
         if (page.Subscribed && (_connection.IsConnected || ProbeRequestHandler is not null))
@@ -287,7 +288,11 @@ public sealed partial class SettingsWindow
             _peripheralInventory = null;
             _ = ReadPeripheralBatteriesAsync(page, subscribe: true);
         }
-        else if (_peripheralPage is { } view) view.Status.Text = "连接已断开，保留最近读数与未保存的更改。";
+        else
+        {
+            if (_peripheralPage is { } view) view.Status.Text = "连接已断开，保留最近读数与未保存的更改。";
+            else RefreshSettingControls();
+        }
     }
 
     private async Task<bool> RefreshPeripheralModuleSchemaAsync()

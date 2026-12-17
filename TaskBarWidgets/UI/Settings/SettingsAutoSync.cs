@@ -68,7 +68,7 @@ public sealed partial class SettingsWindow
                 _readSettingsRequested = false;
                 await ReloadAsync();
             }
-            if (_readSettingsRequested || _native.Pending.Count + _media.Pending.Count > 0 ||
+            if (_readSettingsRequested || _native.HasSavableEdits || _media.Pending.Count > 0 ||
                 _weatherPage is { } weather && !WeatherCredentialsPending(weather) &&
                 (weather.SelectedCity is not null || CanSwitchWeatherProvider(weather))) QueueSettingsSync();
         }
