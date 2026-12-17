@@ -2,11 +2,11 @@
 #include "TrafficMonitor.h"
 #include <limits>
 
-double BuiltinHardwarePower(bool gpu, bool enable, bool smart)
+double BuiltinHardwarePower(bool gpu, bool smart)
 {
 #ifndef WITHOUT_TEMPERATURE
     CSingleLock lock(&theApp.m_minitor_lib_critical, TRUE);
-    if (enable && theApp.m_pMonitor)
+    if (theApp.m_pMonitor)
     {
         return OpenHardwareMonitorApi::ReadPower(gpu, smart);
     }

@@ -20,7 +20,7 @@
 class PowerMon : public ITMPlugin
 {
 private:
-	PowerMon();
+    PowerMon() = default;
 
 public:
 	static PowerMon& Instance();
@@ -49,10 +49,11 @@ private:
     BatteryPowerMonItem b_time_m_item{ Metric::Time, L"BatteryTimeMon", IDS_PLUGIN_BATTERY_TIME_ITEM_NAME,
         IDS_BATTERY_TIME_LABEL, _vusf, _bih };
 #if WINRT_USE_FLAG
-	InterOpLibreHWMon::HardwareSensorDataProvider _hwpdp;
-	SmartPowerMeterMonItem sm_m_item;
-	CPUPowerMonItem cpu_m_item;
-	GPUPowerMonItem gpu_m_item;
+    SharedHardwarePower sensors;
+    using Meter = SharedHardwarePower::Meter;
+    HardwarePowerItem sm_m_item{ Meter::Smart, L"SmartPowerMeterMon", IDS_PLUGIN_SMART_POWER_METER_ITEM_NAME, _vusf, sensors, _bih };
+    HardwarePowerItem cpu_m_item{ Meter::Cpu, L"CPUPowerMon", IDS_PLUGIN_CPU_POWER_METER_ITEM_NAME, _vusf, sensors, _bih };
+    HardwarePowerItem gpu_m_item{ Meter::Gpu, L"GPUPowerMon", IDS_PLUGIN_GPU_POWER_METER_ITEM_NAME, _vusf, sensors, _bih };
 #endif
 
 };

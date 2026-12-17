@@ -96,6 +96,13 @@ void TestDisplayItemPolicy()
 
     for (unsigned int hardware = 0; hardware < 16; ++hardware)
     {
+        for (unsigned int power = 0; power < 4; ++power)
+        {
+            const auto mask = HardwareMonitorMask(hardware, (power & 1) != 0, (power & 2) != 0);
+            assert(mask == (hardware | power));
+            assert((mask == 0) == (!hardware && !power));
+            assert(HardwareMonitorMask(hardware | 0x100, (power & 1) != 0, (power & 2) != 0) == mask);
+        }
         DisplayItemSet items;
         items.FromInt(-1);
         items.RemoveUnavailable(hardware);

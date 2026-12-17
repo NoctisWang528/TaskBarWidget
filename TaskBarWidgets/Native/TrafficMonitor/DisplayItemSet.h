@@ -10,6 +10,14 @@ enum HardwareItem
     HI_MBD = 1 << 3         //主板
 };
 
+// Temperature and power share one monitor, but only the user's sensor bits
+// decide which temperature items belong on the taskbar.
+constexpr unsigned int HardwareMonitorMask(unsigned int sensors, bool cpuPower, bool gpuPower)
+{
+    return (sensors & (HI_CPU | HI_GPU | HI_HDD | HI_MBD)) |
+        (cpuPower ? HI_CPU : 0u) | (gpuPower ? HI_GPU : 0u);
+}
+
 // 这些值同时是 tbar_display_item 的位号和 native_<id> 的编号，不随显示顺序变化。
 enum DisplayItem
 {

@@ -16,6 +16,7 @@
 #include <map>
 #include "OpenHardwareMonitor/OpenHardwareMonitorApi.h"
 #include "PluginManager.h"
+#include "MonitorWorker.h"
 #include "Nullable.hpp"
 #include "TaskBarDlgDrawCommon.h"
 #include "DllFunctions.h"
@@ -98,12 +99,21 @@ public:
     CMenu m_taskbar_menu_plugin;    //右击任务栏窗口插件区域的右键菜单
     CMenu m_taskbar_menu_plugin_sub_menu;
 
+    CCriticalSection m_minitor_lib_critical;        //用于访问OpenHardwareMonitor进行线程同步的临界区对象
 #ifndef WITHOUT_TEMPERATURE
     //OpenHardwareMonitor 接口的指针
     std::shared_ptr<OpenHardwareMonitorApi::IOpenHardwareMonitor> m_pMonitor{};
+    std::wstring m_hardwareError;
+private:
+    // Protected by m_minitor_lib_critical. A slow first load consumes the latest
+    // committed request, even if the settings changed while the CLR was starting.
+    unsigned int m_requestedHardware{};
+    bool m_monitorStarting{};
+    MonitorWorker m_hardwareStartup;
+    void InitializeHardwareMonitor();
+public:
 #endif // !WITHOUT_TEMPERATURE
 
-    CCriticalSection m_minitor_lib_critical;        //用于访问OpenHardwareMonitor进行线程同步的临界区对象
     //CCriticalSection m_lftable_critical;            //用于访问LfTable2进行线程同步的临界区对象
     CLazyConstructable<class CTaskBarDlgDrawCommonSupport> m_d2d_taskbar_draw_common_support{}; // 当使用D2D渲染时自动初始化的全局依赖
 
@@ -127,7 +137,6 @@ public:
     void CheckUpdateInThread(bool message); //在后台线程中检查更新
     //启动时检查更新线程函数
     static UINT CheckUpdateThreadFunc(LPVOID lpParam);
-    static UINT InitOpenHardwareMonitorLibThreadFunc(LPVOID lpParam);
 
     bool SetAutoRun(bool auto_run, bool task_scheduler);
     bool GetAutoRun(wstring* auto_run_path, bool task_scheduler);        //判断是否开机自动进行，如果是，将开机自动运行的路径写入auto_run_path
@@ -148,7 +157,6 @@ public:
 
     bool IsCheckingForUpdate() const { return m_checking_update; }      //是否正在检查更新
 
-    void InitOpenHardwareLibInThread();     //开启一个后台线程初始化OpenHardwareMonitor
     void UpdateOpenHardwareMonitorEnableState();    //更新硬件监控的启用/禁用状态
 
     //void UpdateTaskbarWndMenu();      //更新任务栏窗口右键菜单

@@ -1,122 +1,28 @@
-#include "BatteryPowerMonItem.h"
-#include "SharedHardwarePower.h"
 #pragma once
+#include "BatteryInfoHandler.h"
+#include "SharedHardwarePower.h"
+#include "ValueUnitStringFormatter.h"
 
-
-#if WINRT_USE_FLAG
-class HardwareSensorMonBase :public IPluginItem {
-
-
-protected:
-	ValueUnitStringFormatter* _lpFormatHandler = nullptr;
-	InterOpLibreHWMon::HardwareSensorDataProvider* _lpHWSensorDP = nullptr;
+class HardwarePowerItem final : public IPluginItem
+{
 public:
+    using Meter = SharedHardwarePower::Meter;
+    HardwarePowerItem(Meter meter, const wchar_t* id, UINT name, const ValueUnitStringFormatter& format,
+        const SharedHardwarePower& sensors, const BatteryInfoHandler& battery)
+        : meter(meter), id(id), name(name), format(format), sensors(sensors), battery(battery) {}
 
-	bool ReadyToPrint() const {
-		return  _lpHWSensorDP;
-	}
+    const wchar_t* GetItemName() const override { return g_data.StringRes(name); }
+    const wchar_t* GetItemId() const override { return id; }
+    const wchar_t* GetItemLableText() const override { return g_data.StringRes(IDS_POWER_DISPLAY_LABEL); }
+    const wchar_t* GetItemValueText() const override;
+    const wchar_t* GetItemValueSampleText() const override;
 
-	bool SetDataSource(
-		ValueUnitStringFormatter* lpFormatHandler,
-		InterOpLibreHWMon::HardwareSensorDataProvider* lpHWSensorDP
-
-	) {
-
-		if (lpFormatHandler && lpHWSensorDP) {
-			_lpFormatHandler = lpFormatHandler;
-			_lpHWSensorDP = lpHWSensorDP;
-
-		}
-		return ReadyToPrint();
-	}
-
-
-
-	virtual const wchar_t* GetItemValueSampleText() const override {
-		return GetItemValueText();
-	};
+private:
+    const wchar_t* Format(double watts) const;
+    Meter meter;
+    const wchar_t* id;
+    UINT name;
+    const ValueUnitStringFormatter& format;
+    const SharedHardwarePower& sensors;
+    const BatteryInfoHandler& battery;
 };
-
-class CPUPowerMonItem :public HardwareSensorMonBase {
-
-
-public:
-
-	virtual const wchar_t* GetItemName() const override {
-		return g_data.StringRes(IDS_PLUGIN_CPU_POWER_METER_ITEM_NAME);
-	};
-	virtual const wchar_t* GetItemId() const override {
-		return L"CPUPowerMon";
-	};
-	virtual const wchar_t* GetItemLableText() const override {
-		return  g_data.StringRes(IDS_POWER_DISPLAY_LABEL);
-	};
-	virtual const wchar_t* GetItemValueText() const override;
-
-
-	const wchar_t* DetailFormatItemValueText(
-		const wchar_t* zero_value_alternative = nullptr,
-		bool force_sign = false,
-		int maximal_adaptive_decimal_places = -1,
-		int fixed_decimal_places = -1,
-		int value_unit_space = -1
-	) const;
-};
-
-
-class GPUPowerMonItem :public HardwareSensorMonBase {
-
-
-public:
-
-	virtual const wchar_t* GetItemName() const override {
-		return g_data.StringRes(IDS_PLUGIN_GPU_POWER_METER_ITEM_NAME);
-	};
-	virtual const wchar_t* GetItemId() const override {
-		return L"GPUPowerMon";
-	};
-	virtual const wchar_t* GetItemLableText() const override {
-		return  g_data.StringRes(IDS_POWER_DISPLAY_LABEL);
-	};
-	virtual const wchar_t* GetItemValueText() const override;
-	const wchar_t* DetailFormatItemValueText(
-		const wchar_t* zero_value_alternative = nullptr,
-		bool force_sign = false,
-		int maximal_adaptive_decimal_places = -1,
-		int fixed_decimal_places = -1,
-		int value_unit_space = -1
-	) const;
-};
-
-
-class SmartPowerMeterMonItem : public HardwareSensorMonBase {
-    BatteryInfoHandler* _lpBatteryInfoHandler = nullptr;
-public:
-    bool SetDataSource(ValueUnitStringFormatter* format, BatteryInfoHandler* battery,
-        InterOpLibreHWMon::HardwareSensorDataProvider* sensors)
-    {
-        _lpBatteryInfoHandler = battery;
-        return battery && HardwareSensorMonBase::SetDataSource(format, sensors);
-    }
-
-	virtual const wchar_t* GetItemName() const override {
-		return g_data.StringRes(IDS_PLUGIN_SMART_POWER_METER_ITEM_NAME);
-	};
-	virtual const wchar_t* GetItemId() const override {
-		return L"SmartPowerMeterMon";
-	};
-	virtual const wchar_t* GetItemLableText() const override {
-		return  g_data.StringRes(IDS_POWER_DISPLAY_LABEL);
-	};
-	virtual const wchar_t* GetItemValueText() const override;
-	const wchar_t* DetailFormatItemValueText(
-		const wchar_t* zero_value_alternative = nullptr,
-		bool force_sign = false,
-		int maximal_adaptive_decimal_places = -1,
-		int fixed_decimal_places = -1,
-		int value_unit_space = -1
-	) const;
-
-};
-
-#endif

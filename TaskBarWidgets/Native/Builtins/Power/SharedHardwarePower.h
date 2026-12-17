@@ -1,30 +1,40 @@
 #pragma once
-#include "DataManager.h"
-#include "ValueUnitStringFormatter.h"
-#include <cmath>
 #include "../../include/OpenHardwareMonitor/PowerSensorTotals.h"
+#include <atomic>
+#include <limits>
 
-// Share the product's already-running hardware monitor; never start another CLR host.
-double BuiltinHardwarePower(bool gpu, bool enable, bool smart = false);
-namespace InterOpLibreHWMon
+// The host is the only owner of the hardware monitor. Smart totals can use
+// platform power and exclude integrated GPUs already counted in the CPU.
+double BuiltinHardwarePower(bool gpu, bool smart);
+
+class SharedHardwarePower
 {
-    class HardwareSensorDataProvider
+public:
+    enum class Meter { Cpu, Gpu, Smart };
+    void Refresh(bool cpuEnabled, bool gpuEnabled)
     {
-        bool m_cpu{}, m_gpu{};
-        double m_cpuPower{}, m_gpuPower{};
-        double m_smartPower{};
-    public:
-        int SyncFromSettingData(const PowerSettingData& settings)
-        { m_cpu = settings.enable_cpu_monitor; m_gpu = settings.enable_gpu_monitor; return 0; }
-        int CallUpdateInfo()
+        const double cpu = cpuEnabled ? BuiltinHardwarePower(false, false) : Missing;
+        const double gpu = gpuEnabled ? BuiltinHardwarePower(true, false) : Missing;
+        const double total = PowerSensorTotals::Combine(
+            cpuEnabled ? BuiltinHardwarePower(false, true) : Missing,
+            gpuEnabled ? BuiltinHardwarePower(true, true) : Missing);
+        cpuWatts.store(cpu);
+        gpuWatts.store(gpu);
+        smartWatts.store(total);
+    }
+
+    double Watts(Meter meter) const
+    {
+        switch (meter)
         {
-            m_cpuPower = BuiltinHardwarePower(false, m_cpu); m_gpuPower = BuiltinHardwarePower(true, m_gpu);
-            m_smartPower = PowerSensorTotals::Combine(BuiltinHardwarePower(false, m_cpu, true), BuiltinHardwarePower(true, m_gpu, true));
-            return 0;
+        case Meter::Cpu: return cpuWatts.load();
+        case Meter::Gpu: return gpuWatts.load();
+        case Meter::Smart: return smartWatts.load();
         }
-        double GetCPUTotalPower(bool = false) const { return m_cpuPower; }
-        double GetGPUTotalPower(bool = false) const { return m_gpuPower; }
-        double GetSmartCaculatePowerMeter() const
-        { return m_smartPower; }
-    };
-}
+        return Missing;
+    }
+
+private:
+    static constexpr double Missing = std::numeric_limits<double>::quiet_NaN();
+    std::atomic<double> cpuWatts{ Missing }, gpuWatts{ Missing }, smartWatts{ Missing };
+};

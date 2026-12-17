@@ -25,6 +25,7 @@
 #include "HistoryTrafficFile.h"
 #include "TrafficHistorySnapshot.h"
 #include <mutex>
+#include "MonitorWorker.h"
 
 // CTrafficMonitorDlg 对话框
 class CTrafficMonitorDlg : public CDialog
@@ -142,12 +143,8 @@ protected:
     string m_connection_name_preferd{ theApp.m_cfg_data.m_connection_name };          //保存用户手动选择的网络连接名称
 
     void DoMonitorAcquisition();    //获取一次监控信息
-    static UINT MonitorThreadCallback(LPVOID dwUser);   //获取监控信息的线程函数
-    bool m_monitor_data_required{ false };          //线程中需要获取监控数据标志，当需要获取监控数据时置为true，获取到一次监控数据时置为false
-    bool m_is_thread_exit{ false }; //线程退出标志
-    CEvent m_threadExitEvent;       //用于通知主线程工作线程已退出
-public:
-    void ExitMonitorThread();       //停止监控线程
+    MonitorWorker m_sampler;
+    std::wstring m_shownHardwareError;
 
 protected:
     CString GetMouseTipsInfo();     //获取鼠标提示信息
@@ -203,9 +200,6 @@ protected:
     void CheckClickedItem(CPoint point);
 
     //应用一个皮肤
-
-public:
-    bool IsTemperatureNeeded() const;       //判断是否需要显示温度信息
 
 protected:
     // 生成的消息映射函数

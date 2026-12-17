@@ -4,7 +4,6 @@
 
 #include "stdafx.h"
 #include "TrafficMonitor.h"
-#include "../Builtins/BuiltinFeatures.h"
 #include "TrafficMonitorDlg.h"
 #include "NetworkSelection.h"
 #include "afxdialogex.h"
@@ -40,6 +39,7 @@ CTrafficMonitorDlg::CTrafficMonitorDlg(CWnd* pParent /*=NULL*/)
 
 CTrafficMonitorDlg::~CTrafficMonitorDlg()
 {
+    m_sampler.Stop();
     free(m_pIfTable);
 
     if (m_tBarDlg != nullptr)
@@ -580,7 +580,7 @@ void CTrafficMonitorDlg::UpdateNotifyIconTip()
     strTip += CCommon::StringFormat(_T("\r\n<%1%>: <%2%>/s"), { CCommon::LoadText(IDS_DOWNLOAD), in_speed });
     strTip += CCommon::StringFormat(_T("\r\nCPU: <%1%> %"), { theApp.m_cpu_usage });
     strTip += CCommon::StringFormat(_T("\r\n<%1%>: <%2%> %"), { CCommon::LoadText(IDS_MEMORY), theApp.m_memory_usage });
-    if (IsTemperatureNeeded())
+    if (theApp.m_general_data.hardware_monitor_item != 0)
     {
         if (theApp.m_general_data.IsHardwareEnable(HI_GPU) && theApp.m_gpu_usage >= 0)
             strTip += CCommon::StringFormat(_T("\r\n<%1%>: <%2%> %"), { CCommon::LoadText(IDS_GPU_USAGE), theApp.m_gpu_usage });
@@ -839,24 +839,7 @@ bool CTrafficMonitorDlg::ApplyUnifiedSettings(const TaskBarSettingData& taskbar,
 
 #ifndef WITHOUT_TEMPERATURE
     if (is_hardware_monitor_item_changed)
-    {
-        //如果关闭了硬件监控，则析构硬件监控类
-        if (theApp.m_general_data.hardware_monitor_item == 0)
-        {
-            CSingleLock sync(&theApp.m_minitor_lib_critical, TRUE);
-            theApp.m_pMonitor.reset();
-        }
-        else if (theApp.m_pMonitor != nullptr)
-        {
-            theApp.UpdateOpenHardwareMonitorEnableState();
-        }
-        else if (IsTemperatureNeeded())
-        {
-            theApp.InitOpenHardwareLibInThread();
-        }
-        //更新任务栏窗口右键菜单
-        //theApp.UpdateTaskbarWndMenu();
-    }
+        theApp.UpdateOpenHardwareMonitorEnableState();
 #endif
 
     if (false)
@@ -945,31 +928,6 @@ void CTrafficMonitorDlg::CheckClickedItem(CPoint point)
 
 
 
-bool CTrafficMonitorDlg::IsTemperatureNeeded() const
-{
-    //判断是否需要从OpenHardwareMonitor获取信息。
-    ////只有主窗口和任务栏窗口中CPU温度、显卡利用率、显卡温度、硬盘温度和主板温度中至少有一个要显示，才返回true
-    //bool needed = false;
-    //if (theApp.m_cfg_data.m_show_task_bar_wnd && IsTaskbarWndValid())
-    //{
-    //    needed |= m_tBarDlg->IsShowCpuTemperature();
-    //    needed |= m_tBarDlg->IsShowGpu();
-    //    needed |= m_tBarDlg->IsShowGpuTemperature();
-    //    needed |= m_tBarDlg->IsShowHddTemperature();
-    //    needed |= m_tBarDlg->IsShowMainboardTemperature();
-    //}
-
-    //if (!theApp.m_cfg_data.m_hide_main_window)
-    //{
-    //    needed |= (::IsWindow(m_tool_tips.GetSafeHwnd()) && m_tool_tips.IsWindowVisible());
-    //}
-    //return needed;
-
-    return BuiltinCpuPowerEnabled() || BuiltinGpuPowerEnabled()
-        || theApp.m_general_data.IsHardwareEnable(HI_CPU) || theApp.m_general_data.IsHardwareEnable(HI_GPU)
-        || theApp.m_general_data.IsHardwareEnable(HI_HDD) || theApp.m_general_data.IsHardwareEnable(HI_MBD);
-}
-
 // CTrafficMonitorDlg 消息处理程序
 
 BOOL CTrafficMonitorDlg::OnInitDialog()
@@ -1042,7 +1000,8 @@ BOOL CTrafficMonitorDlg::OnInitDialog()
     SetTimer(MAIN_TIMER, 1000, NULL);
 
     SetTimer(MONITOR_TIMER, theApp.m_general_data.monitor_time_span, NULL);
-    AfxBeginThread(MonitorThreadCallback, (LPVOID)this);
+    if (!m_sampler.Start(MonitorWorker::Mode::OnRequest, [this] { DoMonitorAcquisition(); }))
+        AfxMessageBox(CCommon::LoadText(IDS_HARDWARE_INFO_ACQUIRE_FAILED_ERROR), MB_ICONERROR | MB_OK);
 
     //初始化窗口位置
     SetItemPosition();
@@ -1301,28 +1260,22 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
 
 #ifndef WITHOUT_TEMPERATURE
     //获取温度
-    if (IsTemperatureNeeded() && theApp.m_pMonitor != nullptr)
+    CSingleLock monitorLock(&theApp.m_minitor_lib_critical, TRUE);
+    if (theApp.m_pMonitor)
     {
-        CSingleLock sync(&theApp.m_minitor_lib_critical, TRUE);
-        CString error_info = CCommon::LoadText(IDS_HARDWARE_INFO_ACQUIRE_FAILED_ERROR);
-
-        auto getHardwareInfo = [&]() {
+        const auto read = []() -> bool {
             __try
             {
                 theApp.m_pMonitor->GetHardwareInfo();
+                return true;
             }
             __except (EXCEPTION_EXECUTE_HANDLER)
             {
-                AfxMessageBox(error_info, MB_ICONERROR | MB_OK);
+                return false;
             }
         };
-
-        getHardwareInfo();
-        auto monitor_error_message{ OpenHardwareMonitorApi::GetErrorMessage() };
-        if (!monitor_error_message.empty())
-        {
-            AfxMessageBox(monitor_error_message.c_str(), MB_ICONERROR | MB_OK);
-        }
+        theApp.m_hardwareError = read() ? OpenHardwareMonitorApi::GetErrorMessage() :
+            std::wstring(CCommon::LoadText(IDS_HARDWARE_INFO_ACQUIRE_FAILED_ERROR).GetString());
         //theApp.m_cpu_temperature = theApp.m_pMonitor->CpuTemperature();
         theApp.m_gpu_temperature = theApp.m_pMonitor->GpuTemperature();
         //theApp.m_hdd_temperature = theApp.m_pMonitor->HDDTemperature();
@@ -1388,6 +1341,7 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
             }
         }
     }
+    monitorLock.Unlock();
 #endif
 
     //通知插件获取数据，以及向插件传递监控数据
@@ -1415,48 +1369,8 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
     m_monitor_time_cnt++;
 
     //发送监控信息更新消息
-    SendMessage(WM_MONITOR_INFO_UPDATED);
+    PostMessage(WM_MONITOR_INFO_UPDATED);
 }
-
-UINT CTrafficMonitorDlg::MonitorThreadCallback(LPVOID dwUser)
-{
-    CTrafficMonitorDlg* pThis = (CTrafficMonitorDlg*)dwUser;
-    while (true)
-    {
-        //获取一次监控数据
-        if (pThis->m_monitor_data_required)
-        {
-            pThis->DoMonitorAcquisition();
-            //获取到监控数据后重置flag
-            pThis->m_monitor_data_required = false;
-        }
-        else
-        {
-            Sleep(10);
-        }
-
-        // 检查退出标志
-        if (pThis->m_is_thread_exit)
-        {
-            // 触发事件，通知主线程工作线程已退出
-            pThis->m_threadExitEvent.SetEvent();
-            return 0;
-        }
-    }
-
-    return 0;
-}
-
-
-void CTrafficMonitorDlg::ExitMonitorThread()
-{
-    // 通知线程退出
-    m_is_thread_exit = true;
-
-    // 等待线程退出
-    ::WaitForSingleObject(m_threadExitEvent.m_hObject, 1000);
-}
-
 
 void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
 {
@@ -1465,7 +1379,7 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
     {
         NativeMediaHost::NoteTimer(1);
         //通知线程获取监控数据
-        m_monitor_data_required = true;
+        m_sampler.Request();
     }
 
     if (nIDEvent == MAIN_TIMER)
@@ -2198,14 +2112,14 @@ void CTrafficMonitorDlg::OnShowNotifyIcon()
 
 void CTrafficMonitorDlg::OnDestroy()
 {
+    KillTimer(MONITOR_TIMER);
+    m_sampler.Stop();
     NativeMediaHost::Shutdown();
     CDialog::OnDestroy();
 
     //程序退出时删除通知栏图标
     ::Shell_NotifyIcon(NIM_DELETE, &m_ntIcon);
 
-    // 停止监控线程
-    ExitMonitorThread();
 }
 
 
@@ -2581,6 +2495,15 @@ afx_msg LRESULT CTrafficMonitorDlg::OnTaskbarWndClosed(WPARAM wParam, LPARAM lPa
 
 afx_msg LRESULT CTrafficMonitorDlg::OnMonitorInfoUpdated(WPARAM wParam, LPARAM lParam)
 {
+#ifndef WITHOUT_TEMPERATURE
+    std::wstring warning;
+    {
+        CSingleLock sync(&theApp.m_minitor_lib_critical, TRUE);
+        if (m_shownHardwareError != theApp.m_hardwareError)
+            warning = m_shownHardwareError = theApp.m_hardwareError;
+    }
+    if (!warning.empty()) AfxMessageBox(warning.c_str(), MB_ICONERROR | MB_OK);
+#endif
     Invalidate(FALSE);      //刷新窗口信息
 
     //更新鼠标提示

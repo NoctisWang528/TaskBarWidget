@@ -1,17 +1,7 @@
 ﻿#include "pch.h"
 #include "PowerMon.h"
+#include "../BuiltinFeatures.h"
 #include "DataManager.h"
-
-PowerMon::PowerMon()
-{
-#if WINRT_USE_FLAG
-	sm_m_item.SetDataSource(&_vusf, &_bih, &_hwpdp);
-
-	cpu_m_item.SetDataSource(&_vusf, &_hwpdp);
-	gpu_m_item.SetDataSource(&_vusf, &_hwpdp);
-#endif
-
-}
 
 PowerMon& PowerMon::Instance()
 {
@@ -83,8 +73,7 @@ void PowerMon::DataRequired()
     if (g_data.m_setting_data.is_dbg_mode && BatteryReadings::Present(status) && !details)
         OutputDebugStringW(L"TaskBarWidgets: battery driver details unavailable.\n");
 #if WINRT_USE_FLAG
-    if (g_data.m_setting_data.enable_cpu_monitor || g_data.m_setting_data.enable_gpu_monitor)
-        _hwpdp.CallUpdateInfo();
+    sensors.Refresh(BuiltinCpuPowerEnabled(), BuiltinGpuPowerEnabled());
 #endif
 }
 
@@ -116,9 +105,6 @@ void PowerMon::OnExtenedInfo(ExtendedInfoIndex index, const wchar_t* data)
         if (GetFileAttributesW((std::wstring(data) + L"power.ini").c_str()) == INVALID_FILE_ATTRIBUTES) g_data.SaveConfig();
 
 		_vusf.LoadFromSettings(g_data.m_setting_data);
-#if WINRT_USE_FLAG
-		_hwpdp.SyncFromSettingData(g_data.m_setting_data);
-#endif
 		break;
 	default:
 		break;

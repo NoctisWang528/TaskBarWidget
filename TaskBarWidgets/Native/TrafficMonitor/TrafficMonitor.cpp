@@ -509,20 +509,42 @@ UINT CTrafficMonitorApp::CheckUpdateThreadFunc(LPVOID lpParam)
     return 0;
 }
 
-UINT CTrafficMonitorApp::InitOpenHardwareMonitorLibThreadFunc(LPVOID lpParam)
-{
 #ifndef WITHOUT_TEMPERATURE
-    CSingleLock sync(&theApp.m_minitor_lib_critical, TRUE);
-    theApp.m_pMonitor = OpenHardwareMonitorApi::CreateInstance();
-    if (theApp.m_pMonitor == nullptr)
-    {
-        AfxMessageBox(OpenHardwareMonitorApi::GetErrorMessage().c_str(), MB_ICONERROR | MB_OK);
-    }
-    //设置硬件监控的启用状态
-    theApp.UpdateOpenHardwareMonitorEnableState();
-#endif
-    return 0;
+static void ApplyMonitorMask(OpenHardwareMonitorApi::IOpenHardwareMonitor& monitor, unsigned int mask)
+{
+    monitor.SetCpuEnable((mask & HI_CPU) != 0);
+    monitor.SetGpuEnable((mask & HI_GPU) != 0);
+    monitor.SetHddEnable((mask & HI_HDD) != 0);
+    monitor.SetMainboardEnable((mask & HI_MBD) != 0);
 }
+
+void CTrafficMonitorApp::InitializeHardwareMonitor()
+{
+    {
+        CSingleLock sync(&m_minitor_lib_critical, TRUE);
+        if (!m_requestedHardware)
+        {
+            m_monitorStarting = false;
+            return;
+        }
+    }
+    auto monitor = OpenHardwareMonitorApi::CreateInstance();
+    CSingleLock sync(&m_minitor_lib_critical, TRUE);
+    m_monitorStarting = false;
+    if (!m_requestedHardware)
+    {
+        monitor.reset();
+        return;
+    }
+    if (!monitor)
+    {
+        m_hardwareError = OpenHardwareMonitorApi::GetErrorMessage();
+        return;
+    }
+    ApplyMonitorMask(*monitor, m_requestedHardware);
+    m_pMonitor = std::move(monitor);
+}
+#endif
 
 bool CTrafficMonitorApp::SetAutoRun(bool auto_run, bool /*task_scheduler*/)
 {
@@ -946,13 +968,7 @@ BOOL CTrafficMonitorApp::InitInstance()
     }
     else
     {
-        //如果没有开启任何一项的硬件监控，则不初始化OpenHardwareMonitor
-        if (theApp.m_general_data.IsHardwareEnable(HI_CPU) || theApp.m_general_data.IsHardwareEnable(HI_GPU)
-            || theApp.m_general_data.IsHardwareEnable(HI_HDD) || theApp.m_general_data.IsHardwareEnable(HI_MBD))
-        {
-            //启动初始化OpenHardwareMonitor的线程。由于OpenHardwareMonitor初始化需要一定的时间，为了防止启动时程序卡顿，将其放到后台线程中处理
-            InitOpenHardwareLibInThread();
-        }
+        UpdateOpenHardwareMonitorEnableState();
     }
 #endif
 
@@ -1002,24 +1018,22 @@ BOOL CTrafficMonitorApp::InitInstance()
     return FALSE;
 }
 
-void CTrafficMonitorApp::InitOpenHardwareLibInThread()
-{
-#ifndef WITHOUT_TEMPERATURE
-    AfxBeginThread(InitOpenHardwareMonitorLibThreadFunc, NULL);
-#endif
-}
-
-
 void CTrafficMonitorApp::UpdateOpenHardwareMonitorEnableState()
 {
 #ifndef WITHOUT_TEMPERATURE
-    if (m_pMonitor != nullptr)
+    CSingleLock sync(&m_minitor_lib_critical, TRUE);
+    m_requestedHardware = HardwareMonitorMask(m_general_data.hardware_monitor_item,
+        BuiltinCpuPowerEnabled(), BuiltinGpuPowerEnabled());
+    m_hardwareError.clear();
+    if (!m_requestedHardware)
+        m_pMonitor.reset();
+    else if (m_pMonitor)
+        ApplyMonitorMask(*m_pMonitor, m_requestedHardware);
+    else if (!m_monitorStarting)
     {
-        CSingleLock sync(&theApp.m_minitor_lib_critical, TRUE);
-        m_pMonitor->SetCpuEnable(m_general_data.IsHardwareEnable(HI_CPU) || BuiltinCpuPowerEnabled());
-        m_pMonitor->SetGpuEnable(m_general_data.IsHardwareEnable(HI_GPU) || BuiltinGpuPowerEnabled());
-        m_pMonitor->SetHddEnable(m_general_data.IsHardwareEnable(HI_HDD));
-        m_pMonitor->SetMainboardEnable(m_general_data.IsHardwareEnable(HI_MBD));
+        m_monitorStarting = m_hardwareStartup.Start(MonitorWorker::Mode::Once, [this] { InitializeHardwareMonitor(); });
+        if (!m_monitorStarting)
+            m_hardwareError = CCommon::LoadText(IDS_HARDWARE_INFO_ACQUIRE_FAILED_ERROR).GetString();
     }
 #endif
 }
@@ -1238,6 +1252,14 @@ void CTrafficMonitorApp::OnUpdateLog()
 
 int CTrafficMonitorApp::ExitInstance()
 {
+#ifndef WITHOUT_TEMPERATURE
+    {
+        CSingleLock sync(&m_minitor_lib_critical, TRUE);
+        m_requestedHardware = 0;
+    }
+    m_hardwareStartup.Stop();
+    m_pMonitor.reset();
+#endif
     // Stop/join the card STA before removing its Windows App SDK dependencies.
     // OnDestroy normally does this first; Shutdown is also safe after early exit.
     NativeMediaHost::Shutdown();

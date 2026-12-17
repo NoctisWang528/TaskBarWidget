@@ -10,7 +10,6 @@
 // Link the production provider objects into a console process. No taskbar,
 // settings files, network requests, audio changes or hardware monitor starts.
 CWinApp testApplication;
-double BuiltinHardwarePower(bool, bool, bool) { return NAN; }
 
 void CheckBuiltinBatteryFormatting();
 
