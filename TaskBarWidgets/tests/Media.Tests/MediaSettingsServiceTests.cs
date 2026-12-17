@@ -53,6 +53,37 @@ internal static class MediaSettingsServiceTestFactory
 [Collection("MediaSettingsServiceSerial")]
 public sealed class MediaSettingsServiceTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ColorModeAndCoverSizeDoNotDependOnJsonPropertyOrder(bool reversed)
+    {
+        AppSettings? saved = null, previewed = null;
+        using var service = MediaSettingsServiceTestFactory.Create(
+            saveSettings: settings => { saved = settings; return true; },
+            previewSettings: settings => previewed = settings,
+            isSystemUiUsingLightTheme: () => false,
+            getDisplays: () => [], getPrimaryDpiScale: () => 1, getWorkAreaWidth: () => 1920);
+        var initial = new AppSettings { CoverSize = 16, ForegroundColorMode = ForegroundColorMode.System };
+        var patch = reversed
+            ? JsonSerializer.SerializeToElement(new { foregroundColorMode = "Dark", foregroundColor = "#FF667788", coverCornerRadius = 30, coverSize = 80 })
+            : JsonSerializer.SerializeToElement(new { coverSize = 80, coverCornerRadius = 30, foregroundColor = "#FF667788", foregroundColorMode = "Dark" });
+        service.PreviewServiceSettings(initial, patch);
+        service.ApplyServiceSettings(initial, patch);
+        foreach (var actual in new[] { saved, previewed })
+        {
+            Assert.NotNull(actual);
+            Assert.Equal(ForegroundColorMode.Dark, actual.ForegroundColorMode);
+            Assert.Equal(AppSettings.DarkForegroundColor, actual.ForegroundColor);
+            Assert.Equal(30, actual.CoverCornerRadius);
+        }
+        service.ApplyServiceSettings(initial, JsonSerializer.SerializeToElement(new { foregroundColor = "#FF667788" }));
+        Assert.Equal(ForegroundColorMode.Custom, saved!.ForegroundColorMode);
+        Assert.Equal("#FF667788", saved.ForegroundColor);
+        service.ApplyServiceSettings(initial, JsonSerializer.SerializeToElement(new { coverSize = 16, coverCornerRadius = 30 }));
+        Assert.Equal(8, saved!.CoverCornerRadius);
+    }
+
     [Fact]
     public async Task SourceReorderSpectrumAuthorizationAndTuningUseStructuredEvents()
     {

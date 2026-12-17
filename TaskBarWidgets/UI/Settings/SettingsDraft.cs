@@ -96,8 +96,16 @@ internal sealed class SettingsDraft
     internal bool HasMissingModuleEdits => Pending.Keys.Any(MissingModuleKey);
     internal bool HasSavableEdits => Pending.Keys.Any(key => !MissingModuleKey(key));
     internal Action? ModuleEditsRestored { get; set; }
-    public SaveSnapshot Capture() => new(_revision, Pending.Where(pair => !MissingModuleKey(pair.Key))
-        .ToDictionary(pair => pair.Key, pair => pair.Value?.DeepClone(), StringComparer.Ordinal));
+    public SaveSnapshot Capture()
+    {
+        var patch = Pending.Where(pair => !MissingModuleKey(pair.Key))
+            .ToDictionary(pair => pair.Key, pair => pair.Value?.DeepClone(), StringComparer.Ordinal);
+        // Selecting the original mode removes it from Pending. Send it with a pending
+        // color anyway so that a quick switch back to System is not read as Custom.
+        if (patch.ContainsKey("foregroundColor") && Get("foregroundColorMode") is { } mode)
+            patch["foregroundColorMode"] = mode;
+        return new(_revision, patch);
+    }
 
     private void RebindModuleEdits(Dictionary<string, JsonNode?> edits)
     {

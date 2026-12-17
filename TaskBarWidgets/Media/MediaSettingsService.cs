@@ -137,8 +137,13 @@ public sealed class MediaSettingsService : IDisposable
         lock (_stateGate)
         {
             _settings = CreateEditingSnapshot(current);
+            // JSON field order is not part of the contract. A color alone still selects
+            // Custom, but an explicit mode wins. Clamp the radius against the final size.
             foreach (var field in patch.EnumerateObject())
-                ApplySetting(field.Name, field.Value);
+                if (!field.NameEquals("foregroundColorMode") && !field.NameEquals("coverCornerRadius"))
+                    ApplySetting(field.Name, field.Value);
+            if (patch.TryGetProperty("foregroundColorMode", out var mode)) ApplySetting("foregroundColorMode", mode);
+            if (patch.TryGetProperty("coverCornerRadius", out var radius)) ApplySetting("coverCornerRadius", radius);
 
             if (preview)
                 _previewSettings?.Invoke(_settings.Clone());

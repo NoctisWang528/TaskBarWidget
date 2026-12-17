@@ -244,6 +244,12 @@ internal static class UiLayoutProbe
         Expect("foregroundColor", false);
         Field<ComboBox>("foregroundColorMode").SelectedIndex = 2;
         Expect("foregroundColor", true);
+        var custom = Field<Grid>("foregroundColor");
+        VisualTree.Walk(custom).OfType<TextBox>().Single().Text = "#FF667788";
+        Field<ComboBox>("foregroundColorMode").SelectedIndex = 3;
+        Expect("foregroundColor", false);
+        await SettleAsync(content); // WinUI queues TextChanged even when the edit immediately loses visibility.
+        window.CheckColorDraft("System", "#FF667788");
         window.LoadValidationData(fixture["native"]!.AsObject(), fixture["media"]!.AsObject());
         return new { kind = "conditionalSettings", draftPreserved = true, graphSources = 2, inPlace = true };
     }

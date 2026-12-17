@@ -7,6 +7,13 @@ namespace TaskBarWidgets.UI;
 
 public sealed partial class SettingsWindow
 {
+    internal void CheckColorDraft(string mode, string color)
+    {
+        var patch = _media.Capture().Values;
+        if (Text(patch.GetValueOrDefault("foregroundColorMode")) != mode || Text(patch.GetValueOrDefault("foregroundColor")) != color)
+            throw new InvalidOperationException($"Unexpected color patch, mode={Text(patch.GetValueOrDefault("foregroundColorMode"))}, color={Text(patch.GetValueOrDefault("foregroundColor"))}.");
+    }
+
     internal static async Task<object> ProbeSettingsAutoSyncAsync()
     {
         using var connection = new UiConnection("TaskBarWidgets.UI.autosync-probe.disconnected");
