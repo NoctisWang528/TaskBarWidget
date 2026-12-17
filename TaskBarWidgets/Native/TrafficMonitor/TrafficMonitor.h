@@ -154,7 +154,6 @@ public:
     //void UpdateTaskbarWndMenu();      //更新任务栏窗口右键菜单
     bool IsForceShowNotifyIcon();       //是否需要强制显示通知区图标
 
-    std::wstring GetPlauginTooltipInfo() const;
     bool IsTaksbarItemDisplayed(CommonDisplayItem item) const;
 
     void SendSettingsToPlugin();    //向所有插件发送当前的选项设置

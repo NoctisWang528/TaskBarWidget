@@ -957,7 +957,6 @@ bool CTrafficMonitorDlg::IsTemperatureNeeded() const
     //    needed |= m_tBarDlg->IsShowGpuTemperature();
     //    needed |= m_tBarDlg->IsShowHddTemperature();
     //    needed |= m_tBarDlg->IsShowMainboardTemperature();
-    //    needed |= (::IsWindow(m_tBarDlg->m_tool_tips.GetSafeHwnd()) && m_tBarDlg->m_tool_tips.IsWindowVisible());
     //}
 
     //if (!theApp.m_cfg_data.m_hide_main_window)
@@ -1918,8 +1917,6 @@ void CTrafficMonitorDlg::OnNetworkInfo()
     aDlg.m_start_time = m_start_time;
     aDlg.DoModal();
     //SetAlwaysOnTop(); //由于在“连接详情”对话框内设置了取消窗口置顶，所有在对话框关闭后，重新设置窗口置顶
-    if (m_tBarDlg != nullptr)
-        m_tBarDlg->m_tool_tips.SetWindowPos(&wndTopMost, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE);  //重新设置任务栏窗口的提示信息置顶
 }
 
 
@@ -2593,9 +2590,6 @@ afx_msg LRESULT CTrafficMonitorDlg::OnMonitorInfoUpdated(WPARAM wParam, LPARAM l
         tip_info = GetMouseTipsInfo();
         m_tool_tips.UpdateTipText(tip_info, this);
     }
-    //更新任务栏窗口鼠标提示
-    if (IsTaskbarWndValid())
-        m_tBarDlg->UpdateToolTips();
     return 0;
 }
 

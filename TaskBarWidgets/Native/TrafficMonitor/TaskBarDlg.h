@@ -26,7 +26,6 @@ public:
     CTaskBarDlg(CWnd* pParent = NULL);   // 标准构造函数
     virtual ~CTaskBarDlg();
 
-    CToolTipCtrl m_tool_tips;
     bool m_mouse_inside{};
     afx_msg void OnMouseLeave();
     std::unique_ptr<NativeMediaHost> m_media_host;
@@ -160,7 +159,6 @@ protected:
     bool m_connot_insert_to_task_bar{ false };	//如果窗口无法嵌入任务栏，则为true
     bool m_taskbar_on_top_or_bottom{ true };		//如果任务栏在屏幕顶部或底部，则为ture
     int m_error_code{};
-    bool m_menu_popuped{ false };               //指示当前是否有菜单处于弹出状态
     bool m_is_secondary_display{ false };       //是否显示在副显示器中
     bool m_is_width_changed{ false };
 
@@ -173,7 +171,6 @@ protected:
     //查找任务栏的句柄
     //is_scendary_display：找到的是否为副显示器的任务栏
     HWND FindTaskbarHandle(bool& is_scendary_display);
-    CString GetMouseTipsInfo();		//获取鼠标提示
 
     void AddHisToList(CommonDisplayItem item_type, int current_usage_percent);		//将当前利用率数值添加进链表
 
@@ -206,16 +203,11 @@ public:
     void ApplySettings();
     void CalculateWindowSize();		//计算窗口每部分的大小，及各个部分的宽度。窗口大小保存到m_window_width和m_window_height中，各部分宽度保存到m_item_widths中，各部分的矩形区域保存到m_item_rects中
 
-    void SetToolTipsTopMost();			//设置鼠标提示置顶
-    void UpdateToolTips();
 
     bool GetCannotInsertToTaskBar() const { return m_connot_insert_to_task_bar; }
     int GetErrorCode() const { return m_error_code; }
     bool IsTasksbarOnTopOrBottom() const { return m_taskbar_on_top_or_bottom; }
 
-    static bool IsItemShow(DisplayItem item);
-    static bool IsShowCpuMemory();
-    static bool IsShowNetSpeed();
 
     CommonDisplayItem GetClickedItem() const { return m_clicked_item; }
 
@@ -243,7 +235,6 @@ public:
     afx_msg void OnClose();
     afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
 protected:
-    afx_msg LRESULT OnExitmenuloop(WPARAM wParam, LPARAM lParam);
     afx_msg LRESULT OnTabletQuerysystemgesturestatus(WPARAM wParam, LPARAM lParam);
 public:
     afx_msg BOOL OnMouseWheel(UINT nFlags, short zDelta, CPoint pt);

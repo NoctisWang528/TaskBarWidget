@@ -53,7 +53,6 @@ BEGIN_MESSAGE_MAP(CTaskBarDlg, CDialogEx)
     ON_WM_PAINT()
     ON_WM_CLOSE()
     ON_WM_LBUTTONUP()
-    ON_MESSAGE(WM_EXITMENULOOP, &CTaskBarDlg::OnExitmenuloop)
     ON_MESSAGE(WM_TABLET_QUERYSYSTEMGESTURESTATUS, &CTaskBarDlg::OnTabletQuerysystemgesturestatus)
     ON_WM_MOUSEWHEEL()
 END_MESSAGE_MAP()
@@ -720,103 +719,6 @@ HWND CTaskBarDlg::FindTaskbarHandle(bool& is_scendary_display)
     return hTaskbar;
 }
 
-CString CTaskBarDlg::GetMouseTipsInfo()
-{
-    CString tip_info;
-    CString temp;
-    temp.Format(_T("%s: %s\r\n (%s: %s/%s: %s)"), CCommon::LoadText(IDS_TRAFFIC_USED_TODAY),
-        CCommon::KBytesToString((theApp.m_today_up_traffic + theApp.m_today_down_traffic) / 1024u),
-        CCommon::LoadText(IDS_UPLOAD), CCommon::KBytesToString(theApp.m_today_up_traffic / 1024u),
-        CCommon::LoadText(IDS_DOWNLOAD), CCommon::KBytesToString(theApp.m_today_down_traffic / 1024u)
-    );
-    tip_info += temp;
-    if (!IsItemShow(TDI_UP))
-    {
-        temp.Format(_T("\r\n%s: %s/s"), CCommon::LoadText(IDS_UPLOAD),
-            CCommon::DataSizeToString(theApp.m_out_speed, theApp.m_taskbar_data));
-        tip_info += temp;
-    }
-    if (!IsItemShow(TDI_DOWN))
-    {
-        temp.Format(_T("\r\n%s: %s/s"), CCommon::LoadText(IDS_DOWNLOAD),
-            CCommon::DataSizeToString(theApp.m_in_speed, theApp.m_taskbar_data));
-        tip_info += temp;
-    }
-    if (!IsItemShow(TDI_CPU))
-    {
-        temp.Format(_T("\r\n%s: %d %%"), CCommon::LoadText(IDS_CPU_USAGE), theApp.m_cpu_usage);
-        tip_info += temp;
-    }
-    if (!IsShowCpuMemory())
-    {
-        temp.Format(_T("\r\n%s: %s/%s"),
-            CCommon::LoadText(IDS_MEMORY_USAGE),
-            CCommon::KBytesToString(theApp.m_used_memory), CCommon::KBytesToString(theApp.m_total_memory));
-    }
-    if (!IsItemShow(TDI_MEMORY))
-    {
-        temp.Format(_T("\r\n%s: %s/%s (%d %%)"), CCommon::LoadText(IDS_MEMORY_USAGE),
-            CCommon::KBytesToString(theApp.m_used_memory),
-            CCommon::KBytesToString(theApp.m_total_memory), theApp.m_memory_usage);
-        tip_info += temp;
-    }
-    else
-    {
-        temp.Format(_T("\r\n%s: %s/%s"), CCommon::LoadText(IDS_MEMORY_USAGE),
-            CCommon::KBytesToString(theApp.m_used_memory),
-            CCommon::KBytesToString(theApp.m_total_memory));
-        tip_info += temp;
-    }
-    if (!IsItemShow(TDI_CPU_FREQ) && theApp.m_cpu_freq > 0)
-    {
-        temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_CPU_FREQ), CCommon::FreqToString(theApp.m_cpu_freq, theApp.m_taskbar_data));
-        tip_info += temp;
-    }
-
-    if (!IsItemShow(TDI_GPU_USAGE) && theApp.m_gpu_usage >= 0)
-    {
-        temp.Format(_T("\r\n%s: %d %%"), CCommon::LoadText(IDS_GPU_USAGE), theApp.m_gpu_usage);
-        tip_info += temp;
-    }
-
-#ifndef WITHOUT_TEMPERATURE
-    CTrafficMonitorDlg* pMainWnd = dynamic_cast<CTrafficMonitorDlg*>(theApp.m_pMainWnd);
-    if (pMainWnd->IsTemperatureNeeded())
-    {
-        if (!IsItemShow(TDI_CPU_TEMP) && theApp.m_cpu_temperature > 0)
-        {
-            temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_CPU_TEMPERATURE), CCommon::TemperatureToString(theApp.m_cpu_temperature, theApp.m_taskbar_data));
-            tip_info += temp;
-        }
-        if (!IsItemShow(TDI_GPU_TEMP) && theApp.m_gpu_temperature > 0)
-        {
-            temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_GPU_TEMPERATURE), CCommon::TemperatureToString(theApp.m_gpu_temperature, theApp.m_taskbar_data));
-            tip_info += temp;
-        }
-        if (!IsItemShow(TDI_HDD_TEMP) && theApp.m_hdd_temperature > 0)
-        {
-            temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_HDD_TEMPERATURE), CCommon::TemperatureToString(theApp.m_hdd_temperature, theApp.m_taskbar_data));
-            tip_info += temp;
-        }
-        if (!IsItemShow(TDI_MAIN_BOARD_TEMP) && theApp.m_main_board_temperature > 0)
-        {
-            temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_MAINBOARD_TEMPERATURE), CCommon::TemperatureToString(theApp.m_main_board_temperature, theApp.m_taskbar_data));
-            tip_info += temp;
-        }
-    }
-#endif
-    if (!IsItemShow(TDI_HDD_USAGE) && theApp.m_hdd_usage >= 0)
-    {
-        temp.Format(_T("\r\n%s: %d %%"), CCommon::LoadText(IDS_HDD_USAGE), theApp.m_hdd_usage);
-        tip_info += temp;
-    }
-
-    //添加插件项目的鼠标提示
-    tip_info += theApp.GetPlauginTooltipInfo().c_str();
-
-    return tip_info;
-}
-
 void CTaskBarDlg::SetTextFont()
 {
     //如果m_font已经关联了一个字体资源对象，则释放它
@@ -1088,31 +990,6 @@ void CTaskBarDlg::CalculateWindowSize()
 
 }
 
-void CTaskBarDlg::SetToolTipsTopMost()
-{
-    m_tool_tips.SetWindowPos(&wndTopMost, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW);
-}
-
-void CTaskBarDlg::UpdateToolTips()
-{
-    // Hover details are intentionally disabled for the integrated taskbar.
-}
-
-bool CTaskBarDlg::IsItemShow(DisplayItem item)
-{
-    return (theApp.m_taskbar_data.display_item.Contains(item));
-}
-
-bool CTaskBarDlg::IsShowCpuMemory()
-{
-    return (theApp.m_taskbar_data.display_item.Contains(TDI_CPU) || theApp.m_taskbar_data.display_item.Contains(TDI_MEMORY));
-}
-
-bool CTaskBarDlg::IsShowNetSpeed()
-{
-    return (theApp.m_taskbar_data.display_item.Contains(TDI_UP) || theApp.m_taskbar_data.display_item.Contains(TDI_DOWN));
-}
-
 bool CTaskBarDlg::IsTaskbarCloseToIconEnable(bool taskbar_wnd_on_left)
 {
     //在Windows11中，当任务栏窗口显示在右侧时，如果勾选“任务栏窗口靠近图标而不是靠近任务栏窗口”会导致和图标重叠
@@ -1215,8 +1092,6 @@ void CTaskBarDlg::OnRButtonUp(UINT nFlags, CPoint point)
     }
 
     // TODO: 在此添加消息处理程序代码和/或调用默认值
-    m_menu_popuped = true;
-    if (IsWindow(m_tool_tips.GetSafeHwnd())) m_tool_tips.Pop();
     ITMPlugin* plugin{};
     bool is_plugin_item_clicked = (CheckClickedItem(point) && m_clicked_item.IsPlugin() && m_clicked_item.PluginItem() != nullptr);
     if (is_plugin_item_clicked)
@@ -1344,13 +1219,6 @@ BOOL CTaskBarDlg::PreTranslateMessage(MSG* pMsg)
     }
     if (pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_RETURN) return TRUE;
 
-    if (theApp.m_taskbar_data.show_tool_tip && !m_menu_popuped && IsWindow(m_tool_tips.GetSafeHwnd()) && (pMsg->message == WM_LBUTTONDOWN ||
-        pMsg->message == WM_LBUTTONUP ||
-        pMsg->message == WM_MOUSEMOVE))
-    {
-        m_tool_tips.RelayEvent(pMsg);
-    }
-
     if (pMsg->message == WM_KEYDOWN)
     {
         bool ctrl = (GetKeyState(VK_CONTROL) & 0x80);
@@ -1391,11 +1259,6 @@ void CTaskBarDlg::OnTimer(UINT_PTR nIDEvent)
     // TODO: 在此添加消息处理程序代码和/或调用默认值
     if (nIDEvent == TASKBAR_TIMER)
     {
-        if (m_menu_popuped)     //显示了右键菜单时，不显示鼠标提示
-        {
-            if (IsWindow(m_tool_tips.GetSafeHwnd())) m_tool_tips.Pop();
-        }
-        
         //每秒钟重新计算窗口的宽度
         CalculateWindowSize();
     }
@@ -1590,13 +1453,6 @@ void CTaskBarDlg::OnLButtonUp(UINT nFlags, CPoint point)
 {
     // The native gesture owner handles release in WindowProc.
 }
-
-afx_msg LRESULT CTaskBarDlg::OnExitmenuloop(WPARAM wParam, LPARAM lParam)
-{
-    m_menu_popuped = false;
-    return 0;
-}
-
 
 afx_msg LRESULT CTaskBarDlg::OnTabletQuerysystemgesturestatus(WPARAM wParam, LPARAM lParam)
 {

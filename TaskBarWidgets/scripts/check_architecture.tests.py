@@ -26,6 +26,14 @@ class ArchitectureTests(unittest.TestCase):
         check_cycles(edges, errors)
         return edges, "\n".join(errors)
 
+    def test_retired_settings_do_not_return_as_editors(self):
+        self.write("Native/TrafficMonitor/NativeSettingsBridge.h", 'Color(L"taskbar.transparent_color");')
+        self.write("Native/TrafficMonitor/PluginSettingsBridge.h", 'Boolean("show_battery_in_tooltip");')
+        self.write("Native/Builtins/Battery/Config.cpp", 'Read("show_battery_in_tooltip");')
+        _, error = self.inspect()
+        self.assertIn("obsolete settings control taskbar.transparent_color", error)
+        self.assertEqual(error.count("obsolete settings control show_battery_in_tooltip"), 1)
+
     def test_card_host_cannot_form_a_cycle_through_a_bare_include(self):
         self.write("Native/TrafficMonitor/Host.h", '#include "../Cards/CardHost.h"')
         self.write("Native/Cards/CardHost.h", '# include "HOST.h"')

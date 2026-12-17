@@ -69,6 +69,11 @@ def check_native(root, edges, errors):
                 r"(?m)^\s*(?:class\s+(?:COptionsDlg|CPluginManagerDlg|CPluginUpdateHelper)\b"
                 r"|#\s*define\s+WM_SETTINGS_APPLIED\b)", code):
             errors.append(f"Native/{path}: retired settings path, route commands through NativeMediaHost.OpenSettings")
+        if owner == "trafficmonitor" and path.endswith("settingsbridge.h"):
+            # A derived color and the retired hover window have no editable state.
+            for retired in ("taskbar.transparent_color", "show_battery_in_tooltip"):
+                if f'"{retired}"' in code:
+                    errors.append(f"Native/{path}: obsolete settings control {retired}")
         for match in INCLUDE.finditer(code):
             name = normalized(match[1])
             if owner in {"cards", "ipc"} and re.fullmatch(r"afx\w*\.h", name):

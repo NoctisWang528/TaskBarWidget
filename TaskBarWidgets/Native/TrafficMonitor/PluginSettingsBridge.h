@@ -178,7 +178,6 @@ public:
                     if (id == L"battery.dll")
                     {
                         ensure("config", "battery_type", "2");
-                        ensure("config", "show_battery_in_tooltip", "1");
                         ensure("config", "show_percent", "1");
                         ensure("config", "show_charging_animation", "0");
                     }
@@ -212,7 +211,6 @@ public:
                     if (id == L"battery.dll")
                     {
                         Number(optionFields, file, id, "config", "battery_type", L"电池样式：0 数字 / 1 图标 / 2 图标与数字", 0, 2);
-                        Boolean(optionFields, file, id, "config", "show_battery_in_tooltip", L"悬停提示显示电池信息");
                         Boolean(optionFields, file, id, "config", "show_percent", L"显示电量百分比");
                         Boolean(optionFields, file, id, "config", "show_charging_animation", L"显示充电动画");
                     }

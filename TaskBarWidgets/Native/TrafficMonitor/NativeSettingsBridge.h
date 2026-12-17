@@ -146,7 +146,7 @@ public:
         Number(L"taskbar.fontSize",L"字号",L"appearance",taskbar.font.size,5,72);
         Boolean(L"taskbar.fontBold",L"粗体",L"appearance",taskbar.font.bold); Boolean(L"taskbar.fontItalic",L"斜体",L"appearance",taskbar.font.italic);
         Boolean(L"taskbar.fontUnderline",L"下划线",L"appearance",taskbar.font.underline); Boolean(L"taskbar.fontStrikeOut",L"删除线",L"appearance",taskbar.font.strike_out);
-        Color(L"taskbar.back_color",L"背景颜色",L"appearance",taskbar.back_color); Color(L"taskbar.transparent_color",L"透明颜色",L"monitorAppearance",taskbar.transparent_color); Color(L"taskbar.status_bar_color",L"图表颜色",L"monitorAppearance",taskbar.status_bar_color);
+        Color(L"taskbar.back_color",L"背景颜色",L"appearance",taskbar.back_color); Color(L"taskbar.status_bar_color",L"图表颜色",L"monitorAppearance",taskbar.status_bar_color);
         Boolean(L"taskbar.transparent",L"任务栏背景透明",L"appearance",transparent);
         B(specify_each_item_color,L"每项使用独立颜色",L"monitorAppearance"); B(auto_adapt_light_theme,L"自动适应深浅主题",L"monitorAppearance"); B(auto_set_background_color,L"使用任务栏背景色",L"monitorAppearance");
         N(dark_default_style,L"深色主题预设序号",L"monitorAppearance",-1,TASKBAR_DEFAULT_STYLE_NUM-1); N(light_default_style,L"浅色主题预设序号",L"monitorAppearance",-1,TASKBAR_DEFAULT_STYLE_NUM-1);
@@ -247,8 +247,8 @@ public:
         for(auto& field:fields)
         {
             std::wstring key=field.descriptor.GetNamedString(L"key").c_str();
-            if(key==L"taskbar.disable_d2d" || key==L"taskbar.enable_colorful_emoji" || key==L"taskbar.dark_default_style" || key==L"taskbar.light_default_style"
-                || key==L"taskbar.transparent_color" || key==L"taskbar.auto_save_taskbar_color_settings_to_preset" || key==L"general.cpu_usage_acquire_method")
+            if(key==L"taskbar.enable_colorful_emoji" || key==L"taskbar.dark_default_style" || key==L"taskbar.light_default_style"
+                || key==L"taskbar.auto_save_taskbar_color_settings_to_preset" || key==L"general.cpu_usage_acquire_method")
                 field.descriptor.SetNamedValue(L"advanced",JsonValue::CreateBooleanValue(true));
             if(key.rfind(L"items.",0)==0)
             {
