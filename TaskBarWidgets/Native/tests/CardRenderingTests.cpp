@@ -1293,16 +1293,37 @@ void TestCardRenderingStability(Cards::Graphics& graphics)
                 Compare(reflected, Render(graphics, kind, snapshot, dark, scale, {17, 29}, glass), scale,
                     kindLabel + " glass atlas translation", {}, 1);
             }
-            for (const auto offset : {D2D1::Point2F(17, 29), D2D1::Point2F(111, 7)})
+            const auto checkAtlas = [&](const Frame& reference, const Snapshot& input, const std::string& variant)
             {
-                const auto translated = Render(graphics, kind, snapshot, dark, scale, offset);
-                Compare(translated, Render(graphics, kind, snapshot, dark, scale, offset), scale,
-                    Label(kind, scale, dark, offset) + " same-offset repeat");
-                // Integer translation can change a vector edge's final UNORM8
-                // rounding by one level. Repeated frames remain byte-exact;
-                // this narrow allowance applies only across atlas origins.
-                Compare(baseline, translated, scale,
-                    Label(kind, scale, dark, offset) + " atlas translation (same-offset repeat byte-exact)", {}, 1);
+                for (const auto offset : {D2D1::Point2F(17, 29), D2D1::Point2F(111, 7)})
+                {
+                    const auto translated = Render(graphics, kind, input, dark, scale, offset);
+                    Compare(translated, Render(graphics, kind, input, dark, scale, offset), scale,
+                        Label(kind, scale, dark, offset) + variant + " same-offset repeat");
+                    // Integer translation can change a vector edge's final UNORM8
+                    // rounding by one level. Repeated frames remain byte-exact;
+                    // this narrow allowance applies only across atlas origins.
+                    Compare(reference, translated, scale,
+                        Label(kind, scale, dark, offset) + variant + " atlas translation (same-offset repeat byte-exact)", {}, 1);
+                }
+            };
+            checkAtlas(baseline, snapshot, "");
+            if (kind == Kind::Traffic)
+            {
+                // A client can still receive the pre-scroll 12-week contract.
+                // Its different centering needs the same subpixel stability checks.
+                auto legacy = snapshot;
+                auto& calendar = legacy.traffic;
+                const int skip = calendar.weeks - 12;
+                Require(skip > 0, "scrollable fixture must be wider than the legacy contract");
+                calendar.days.erase(calendar.days.begin(), calendar.days.begin() + skip * 7);
+                for (auto& day : calendar.days) day.week -= skip;
+                calendar.weeks = 12;
+                calendar.weeksBack = calendar.maxWeeksBack = 0;
+                calendar.FollowToday();
+                const auto old = Render(graphics, kind, legacy, dark, scale, origin);
+                Require(old.regions.All().size() == 84, "legacy calendar must not add paging buttons");
+                checkAtlas(old, legacy, " legacy12");
             }
 
             const std::vector<int> ids = kind == Kind::Device ? std::vector<int>{200, 201, 202} :

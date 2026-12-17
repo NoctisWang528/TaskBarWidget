@@ -177,15 +177,16 @@ namespace Cards
     {
         ComPtr<ID3D11Device> device;
         ComPtr<ID3D11DeviceContext> deviceContext;
-        const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-        D3D_FEATURE_LEVEL level{};
-        HRESULT result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-            nullptr, 0, D3D11_SDK_VERSION, device.GetAddressOf(), &level, deviceContext.GetAddressOf());
-        if (FAILED(result))
+        const auto create = [&](D3D_DRIVER_TYPE driver, UINT options = 0)
         {
-            result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags,
-                nullptr, 0, D3D11_SDK_VERSION, device.GetAddressOf(), &level, deviceContext.GetAddressOf());
-        }
+            return D3D11CreateDevice(nullptr, driver, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT | options,
+                nullptr, 0, D3D11_SDK_VERSION, device.ReleaseAndGetAddressOf(), nullptr, deviceContext.ReleaseAndGetAddressOf());
+        };
+        // Small card surfaces share one rendering thread. Avoid reserving an extra
+        // driver worker pool. Preserve the original hardware path on unsupported drivers.
+        HRESULT result = create(D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS);
+        if (FAILED(result)) result = create(D3D_DRIVER_TYPE_HARDWARE);
+        if (FAILED(result)) result = create(D3D_DRIVER_TYPE_WARP);
         if (FAILED(result)) { diagnostic = L"D3D11CreateDevice failed"; return false; }
         if (FAILED(device.As(&dxgiDevice))) { diagnostic = L"DXGI device unavailable"; return false; }
         if (FAILED(factory->CreateDevice(dxgiDevice.Get(), d2dDevice.GetAddressOf())))
