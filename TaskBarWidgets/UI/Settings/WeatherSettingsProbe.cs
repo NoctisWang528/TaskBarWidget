@@ -134,6 +134,26 @@ public sealed partial class SettingsWindow
             window.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(-30000, -30000, 900, 1000)); window.AppWindow.Show(false);
             while (window._weatherPage?.HasStatus != true || window._weatherPage.LoadingStatus || statusReads < 2 || window._weatherPage.Status.Text.Contains("正在更新")) await Task.Delay(10, timeout.Token);
             var page = window._weatherPage ?? throw new InvalidOperationException("Weather settings were not created.");
+            // Await the actual WinUI edit notification. A timer can run first
+            // when layout and input are queued together on the dispatcher.
+            async Task EditPassword(string value)
+            {
+                if (page.ApiKey.Password == value) return;
+                var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                void Edited(object sender, RoutedEventArgs args) => changed.TrySetResult();
+                page.ApiKey.PasswordChanged += Edited;
+                try { page.ApiKey.Password = value; await changed.Task.WaitAsync(timeout.Token); }
+                finally { page.ApiKey.PasswordChanged -= Edited; }
+            }
+            async Task EditText(TextBox box, string value)
+            {
+                if (box.Text == value) return;
+                var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                void Edited(object sender, TextChangedEventArgs args) => changed.TrySetResult();
+                box.TextChanged += Edited;
+                try { box.Text = value; await changed.Task.WaitAsync(timeout.Token); }
+                finally { box.TextChanged -= Edited; }
+            }
             var alertsToggle = WeatherAlertToggle("weather-show-alerts");
             var hefengAlertsToggle = WeatherAlertToggle("weather-hefeng-alerts");
             const string AlertsKey = "builtins.weatherpro.dll.config.show_weather_alerts";
@@ -205,8 +225,7 @@ public sealed partial class SettingsWindow
             await window.SaveWeatherCredentialsAsync(page, false);
             if (configureCount != 0) throw new InvalidOperationException("Weather wrote credentials during global settings save.");
             window._busy = false; window.UpdateSaveStatus();
-            page.Query.Text = "南京";
-            await Task.Delay(20, timeout.Token);
+            await EditText(page.Query, "南京");
             var staleSearch = window.SearchWeatherCityAsync(page);
             while (!searchStarted) await Task.Delay(10, timeout.Token);
             page.Provider.SelectedIndex = 1;
@@ -249,17 +268,13 @@ public sealed partial class SettingsWindow
             if (page.Message.Severity != InfoBarSeverity.Warning || !page.Message.Message.Contains(alertsError) ||
                 !page.Message.Message.Contains(airError) || !page.Status.Text.Contains(airError) || page.Message.Message.Contains("可能过时") || !page.Message.Message.Contains("南京"))
                 throw new InvalidOperationException("City save hid alert failure or actual city.");
-            page.ApiKey.Password = "synthetic-probe-key";
-            await Task.Delay(20, timeout.Token);
+            await EditPassword("synthetic-probe-key");
             if (page.Refresh.IsEnabled) throw new InvalidOperationException("Key editing did not immediately disable refresh.");
-            page.ApiKey.Password = "";
-            await Task.Delay(20, timeout.Token);
+            await EditPassword("");
             if (!page.Refresh.IsEnabled) throw new InvalidOperationException("Discarding the key draft did not restore refresh.");
-            page.ApiHost.Text = "probe.qweatherapi.com";
-            await Task.Delay(20, timeout.Token);
+            await EditText(page.ApiHost, "probe.qweatherapi.com");
             if (page.Refresh.IsEnabled) throw new InvalidOperationException("Host editing did not immediately disable refresh.");
-            page.ApiKey.Password = "synthetic-probe-key";
-            await Task.Delay(20, timeout.Token);
+            await EditPassword("synthetic-probe-key");
             if (page.Refresh.IsEnabled || page.SwitchProvider.IsEnabled) throw new InvalidOperationException("Unsaved credentials allowed refresh/switch.");
             page.Provider.SelectedIndex = 0;
             if (!page.SwitchProvider.IsEnabled || !page.Draft.Text.Contains("已保存城市"))
@@ -285,18 +300,15 @@ public sealed partial class SettingsWindow
             if (!hasKey || page.ApiKey.Password.Length != 0 || !page.KeyStatus.Text.Contains("已保存")) throw new InvalidOperationException("Key was not write-only or persisted status is missing.");
             if (!page.Message.Message.Contains("已验证") || !page.Message.Message.Contains("未改变") || page.Message.Message.Contains("尚未切换") || provider != 1 || Text(savedCity["id"]) != "101190101")
                 throw new InvalidOperationException("Credential success implied a weather refresh or source switch.");
-            page.ApiHost.Text = "";
-            await Task.Delay(20, timeout.Token);
+            await EditText(page.ApiHost, "");
             await window.SaveWeatherCredentialsAsync(page, false).WaitAsync(timeout.Token);
             if (!hasKey || apiHost != "probe.qweatherapi.com") throw new InvalidOperationException("Blank credentials replaced stored values.");
             failCredentials = true;
-            page.ApiHost.Text = "unsaved.qweatherapi.com";
-            await Task.Delay(20, timeout.Token);
+            await EditText(page.ApiHost, "unsaved.qweatherapi.com");
             await window.SaveWeatherCredentialsAsync(page, true).WaitAsync(timeout.Token);
             if (!cleared || hasKey || apiHost != "probe.qweatherapi.com" || page.ApiHost.Text != "unsaved.qweatherapi.com")
                 throw new InvalidOperationException("Explicit key clear failed or committed/discarded the host draft.");
-            page.ApiHost.Text = apiHost;
-            await Task.Delay(20, timeout.Token);
+            await EditText(page.ApiHost, apiHost);
             await window.RefreshWeatherAsync(page).WaitAsync(timeout.Token);
             if (page.Message.Severity != InfoBarSeverity.Error || !page.Message.Message.Contains("模拟天气连接错误")) throw new InvalidOperationException("Refresh failure was silently hidden.");
             await window.RefreshWeatherAsync(page).WaitAsync(timeout.Token);
