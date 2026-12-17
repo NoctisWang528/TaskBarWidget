@@ -177,6 +177,10 @@ static void CheckStartupPreloadData(bool trafficOnly = false)
             incoming.erase(0, end + 1);
             const auto body = message.GetNamedObject(L"payload");
             const std::wstring action = body.GetNamedString(L"action").c_str();
+            if (action == L"cardSnapshot" || action == L"getState")
+                Require(body.GetNamedObject(L"payload").GetNamedBoolean(L"sectionDelta") &&
+                    body.GetNamedObject(L"payload").GetNamedBoolean(L"artworkDelta"),
+                    "initial and reconnect reads negotiate both optional deltas");
             if (action == L"getTrafficHistory")
             {
                 const auto range = body.GetNamedObject(L"payload");
@@ -272,6 +276,9 @@ static void CheckStartupPreloadData(bool trafficOnly = false)
     Require(VisibleProbeCards() == 0, "discovery must not invent a placeholder device");
     reading(21, true);
     WaitForCards(host, 1);
+    send(JsonObject::Parse(LR"({"version":1,"type":"command","action":"cardSnapshot","payload":{"quickCards":null,"peripheralBattery":null,"traffic":null,"weather":null,"aiUsage":null}})"));
+    PumpFor(120);
+    Require(host.Visible() && VisibleProbeCards() == 1, "a partial push cleared an unchanged peripheral section");
     drain();
     Require(openRequests.size() == 2 && openRequests[L"getState"] == 1 && openRequests[L"subscribeCardLyrics"] == 1,
         "peripheral-only open must only request the merged state and the visibility subscription");
@@ -1533,6 +1540,10 @@ int wmain(int argc, wchar_t** argv)
             Require(Cards::Protocol::ApplySnapshot(duplicate, weather, initial) && initial.weather, "first weather frame");
             Require(Cards::Protocol::ApplySnapshot(duplicate, weather, repeated) && !repeated.Any(),
                 "unchanged weather must not invalidate the whole group");
+            Cards::Protocol::Changes retained;
+            Require(Cards::Protocol::ApplySnapshot(duplicate,
+                LR"({"weather":null,"traffic":null,"quickCards":null,"aiUsage":null,"peripheralBattery":null})", retained) &&
+                !retained.Any() && duplicate.weather.revision == 7, "section deltas preserve the prior snapshot");
             duplicate.weather.forecastView = true;
             duplicate.weather.forecastOffset = 5;
             Cards::Protocol::Changes enhanced;

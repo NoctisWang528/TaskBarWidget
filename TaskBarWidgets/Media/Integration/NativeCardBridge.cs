@@ -26,7 +26,7 @@ internal sealed class NativeCardBridge : IAsyncDisposable
     private long _generation, _lyricsSession;
     private bool _lyricsVisible;
     private int _snapshotPending, _disposed;
-    private volatile bool _connected, _artworkDelta;
+    private volatile bool _connected, _artworkDelta, _sectionDelta;
     private Task? _run;
     private readonly record struct Outbound(object Payload, long Generation);
     internal event Action? VisibilityChanged;
@@ -107,7 +107,7 @@ internal sealed class NativeCardBridge : IAsyncDisposable
                     generation = Interlocked.Increment(ref _generation);
                     _connectionToken = connection.Token;
                     _lyricsSession = 0; _lyricsVisible = false;
-                    _artworkDelta = false; _connected = true;
+                    _artworkDelta = _sectionDelta = false; _connected = true;
                 }
                 try
                 {
@@ -146,6 +146,7 @@ internal sealed class NativeCardBridge : IAsyncDisposable
             JsonPipeFrame.Encode(value, "Card frame exceeds protocol limit.").WriteAsync(pipe, token);
 
         var artwork = new ArtworkDeltaState();
+        var sections = new CardSectionDelta();
         await WriteFrameAsync(new { version = 1, type = "command", action = "cardReady", renderVersion = 2 }).ConfigureAwait(false);
         while (!token.IsCancellationRequested)
         {
@@ -154,6 +155,9 @@ internal sealed class NativeCardBridge : IAsyncDisposable
             if (Interlocked.Exchange(ref _snapshotPending, 0) != 0)
             {
                 var snapshot = await _snapshot(token).ConfigureAwait(false);
+                // Only unsolicited pushes advance this connection's section cache.
+                // Direct replies always include a full state, including after idle release.
+                if (_sectionDelta && snapshot is CardStatePayload state) snapshot = sections.Filter(state);
                 await WriteFrameAsync(FilterArtwork(new Message("cardSnapshot", snapshot),
                     artwork, generation, _artworkDelta)).ConfigureAwait(false);
             }
@@ -206,6 +210,7 @@ internal sealed class NativeCardBridge : IAsyncDisposable
             var admitted = JsonSerializer.SerializeToElement(request);
             var arguments = body.TryGetProperty("payload", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : body;
             if (arguments.TryGetProperty("artworkDelta", out var flag) && flag.ValueKind == JsonValueKind.True) _artworkDelta = true;
+            if (arguments.TryGetProperty("sectionDelta", out var sections) && sections.ValueKind == JsonValueKind.True) _sectionDelta = true;
             if (!_requests.TryPost(admitted, generation, CompleteAsync))
                 await QueueAsync(generation, new { version = 1, type = "command", action = "cardReply", requestId,
                     success = false, error = "请求队列已满，请稍后重试。" }, token).ConfigureAwait(false);

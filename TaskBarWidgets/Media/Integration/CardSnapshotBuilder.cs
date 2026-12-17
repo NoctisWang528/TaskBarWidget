@@ -7,9 +7,34 @@ using TaskBarWidgets.Media.Peripherals;
 namespace TaskBarWidgets.Media.Integration;
 
 internal sealed record CardStatePayload(
-    string statusText, bool connected, int toolWindowTheme, object quickCards, MediaControlPayload media,
+    string statusText, bool connected, int toolWindowTheme, object? quickCards, MediaControlPayload media,
     object lyrics, object audio, object? traffic, object? weather, object update,
-    PeripheralBatterySnapshot peripheralBattery, object? aiUsage);
+    PeripheralBatterySnapshot? peripheralBattery, object? aiUsage);
+
+// A writer owns one instance per pipe connection. These immutable sections are
+// replaced as a unit by their owners. Null in a negotiated push means retain
+// the previous section. A real reset is represented by a new, empty section.
+internal sealed class CardSectionDelta
+{
+    private object? _configuration, _traffic, _weather, _aiUsage;
+    private PeripheralBatterySnapshot? _peripherals;
+
+    internal CardStatePayload Filter(CardStatePayload state) => state with
+    {
+        quickCards = Changed(ref _configuration, state.quickCards),
+        traffic = Changed(ref _traffic, state.traffic),
+        weather = Changed(ref _weather, state.weather),
+        peripheralBattery = Changed(ref _peripherals, state.peripheralBattery),
+        aiUsage = Changed(ref _aiUsage, state.aiUsage)
+    };
+
+    private static T? Changed<T>(ref T? previous, T? next) where T : class
+    {
+        if (ReferenceEquals(previous, next)) return null;
+        previous = next;
+        return next;
+    }
+}
 
 // Builds the complete card snapshot. Each part carries its own revision so the
 // native front-end can ignore an older part without dropping a newer one: a new
@@ -27,6 +52,8 @@ internal sealed class CardSnapshotBuilder(AppSettings initial)
     private long _weatherSourceRevision = -1;
     private object? _lastTraffic;
     private object? _lastWeather;
+    private AiUsageSnapshot? _usageSource;
+    private object? _lastUsage;
 
     internal long TrafficRevision => Interlocked.Read(ref _trafficRevision);
     internal long WeatherRevision => Interlocked.Read(ref _weatherRevision);
@@ -74,7 +101,17 @@ internal sealed class CardSnapshotBuilder(AppSettings initial)
             weather: _lastWeather,
             update: DescribeUpdate(update),
             peripheralBattery: peripherals ?? new PeripheralBatterySnapshot(),
-            aiUsage: aiUsage is null ? null : DescribeAiUsage(aiUsage));
+            aiUsage: CachedAiUsage(aiUsage));
+
+    private object? CachedAiUsage(AiUsageSnapshot? snapshot)
+    {
+        if (!ReferenceEquals(snapshot, _usageSource))
+        {
+            _lastUsage = snapshot is null ? null : DescribeAiUsage(snapshot);
+            _usageSource = snapshot;
+        }
+        return _lastUsage;
+    }
 
     internal static object DescribeAiUsage(AiUsageSnapshot snapshot) => new
     {

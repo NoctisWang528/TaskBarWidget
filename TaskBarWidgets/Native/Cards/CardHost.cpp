@@ -69,6 +69,7 @@ namespace Cards
         constexpr UINT BackdropIdleMilliseconds = 30 * 1000;
         constexpr UINT IdleMilliseconds = 10 * 60 * 1000;
         constexpr UINT WarmupMilliseconds = 250;
+        constexpr char SnapshotCapabilities[] = R"({"artworkDelta":true,"sectionDelta":true})";
 
         constexpr UINT COMMAND_SHOW = 1;
         constexpr UINT COMMAND_HIDE = 2;
@@ -420,7 +421,6 @@ namespace Cards
         void ApplyConfig(const Config& value);
         void ConfigurationChanged();
         void Status(const wchar_t* message);
-        void SendSnapshotRequest();
         void DetectEnvironment();
         void OpenMenu(const std::wstring& menu, const std::vector<Layout::Region>& items, RECT anchor);
         void ShowDeviceMenu(const std::wstring& flow);
@@ -440,13 +440,6 @@ namespace Cards
     void CardHost::Impl::Status(const wchar_t* message)
     {
         snapshot.statusText = message ? message : L"";
-    }
-
-    void CardHost::Impl::SendSnapshotRequest()
-    {
-        // cardSnapshot arrives unsolicited on connect. The explicit request keeps
-        // a reconnect deterministic even when the first push is coalesced away.
-        client.Request(L"cardSnapshot", "{\"artworkDelta\":true}", L"state");
     }
 
     std::wstring CardHost::Impl::RequestTraffic(bool browse)
@@ -490,7 +483,7 @@ namespace Cards
             RequestTraffic();
         // getState includes the update and peripheral snapshots. The group visibility
         // subscription starts discovery and refreshes enabled audio/weather lanes.
-        client.Request(L"getState", "{\"artworkDelta\":true}", L"state");
+        client.Request(L"getState", SnapshotCapabilities, L"state");
         if (config.IsEnabled(Kind::AiUsage)) client.Request(L"getAiUsage", {}, L"aiUsage");
         client.Request(L"subscribeCardLyrics", "{\"visible\":true,\"session\":1}", L"lyrics");
     }
@@ -1683,10 +1676,13 @@ namespace Cards
                 trafficRequest.clear();
                 pendingSliders.clear();
                 if (visible) RequestInitialState();
-                // History belongs to the native host and needs no player or
-                // device discovery. Warm its cache once per connection so the
-                // first click can use it instead of starting from an empty grid.
-                else if (!config.OnDemand() && !startupWarmup && config.IsEnabled(Kind::Traffic)) RequestTraffic();
+                else
+                {
+                    // Negotiate on every connection, even while hidden. The explicit
+                    // full read also recovers a coalesced initial push.
+                    client.Request(L"cardSnapshot", SnapshotCapabilities, L"state");
+                    if (!config.OnDemand() && !startupWarmup && config.IsEnabled(Kind::Traffic)) RequestTraffic();
+                }
             }
             else if (message.kind == Protocol::Kind::Event && message.action == L"shutdown")
             {
@@ -2409,11 +2405,7 @@ namespace Cards
         // window. Device creation stays on this STA, off the taskbar's path.
         ready.set_value(true);
 
-        if (UsesPipe())
-        {
-            client.Start(window);
-            SendSnapshotRequest();
-        }
+        if (UsesPipe()) client.Start(window);
         DetectEnvironment();
         // Initial setup overlaps the backend handshake, including on an early
         // toggle. Commands posted meanwhile keep their original order.
