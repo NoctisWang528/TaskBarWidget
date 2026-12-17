@@ -7,7 +7,7 @@
 #include "IniHelper.h"
 #include "CommonData.h"
 #include "TaskbarItemOrderHelper.h"
-#include "TaskbarStatusRing.h"
+#include "TaskbarRingStrip.h"
 #include "SupportedRenderEnums.h"
 #include <list>
 #include "NativeMediaHost.h"
@@ -39,6 +39,8 @@ public:
     bool AdjustWindowPos(bool force_adjust = false);	//设置窗口在任务栏中的位置（如果force_adjust为true，则会强制调整一次任务栏窗口的位置）
     void ApplyWindowTransparentColor();
     bool SetMediaPresentation(bool visible);
+    int RingAt(POINT client) const;
+    int RingAction(int index, bool right) const;
     void MediaGeometryChanged();
 
     //bool IsTaskbarChanged();
@@ -114,8 +116,10 @@ protected:
                                       { return {theApp.m_d2d_taskbar_draw_common_support.Get()}; }};
 
     TaskbarStatusRing::Placement m_ring_position;
-    TaskbarStatusRing::Image m_ring_image;
-    bool m_ring_high_contrast{};
+    TaskbarStatusRing::Strip m_ring_strip;
+    std::vector<TaskbarStatusRing::Image> m_ring_images;
+    std::vector<std::uint32_t> m_ring_pixels;
+    bool m_ring_high_contrast{}, m_ring_motion{}, m_ring_timer{};
     void RefreshRingContrast();
     void DrawStatusRing(IDrawCommon& drawer);
 

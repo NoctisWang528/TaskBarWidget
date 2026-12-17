@@ -129,6 +129,7 @@ namespace PeripheralTaskbar
             return result;
         }
         const AliasMap& Aliases() const { return m_aliases; }
+        const auto& OrderedItems() const { return m_order; }
         void RestoreAliases(const AliasMap& aliases) { m_aliases = MergeAliases(m_aliases, aliases); }
         bool Retired(IPluginItem* item) const
         { return item && m_aliases.contains(DeviceId(item->GetItemId())); }

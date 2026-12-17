@@ -24,6 +24,7 @@ private:
 
 public:
 	static PowerMon& Instance();
+    BatteryReadings::Sample BatterySnapshot() const { return _bih.Snapshot(); }
 
 	virtual IPluginItem* GetItem(int index) override;
 	virtual const wchar_t* GetTooltipInfo() override;

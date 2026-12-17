@@ -67,3 +67,5 @@ namespace BatteryReadings
         }
     };
 }
+
+namespace BatteryReadings { Sample Latest(); }

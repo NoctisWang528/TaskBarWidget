@@ -1,6 +1,8 @@
 #pragma once
 
 #include "NetworkSelection.h"
+#include "TaskbarRingSources.h"
+#include "TaskbarRingSignals.h"
 #include <algorithm>
 #include <cstdint>
 #include <mutex>
@@ -16,7 +18,8 @@ struct MonitorReadings
     int cpuUsage{ -1 }, memoryUsage{ -1 }, gpuUsage{ -1 }, diskUsage{ -1 };
     int usedMemoryKiB{}, totalMemoryKiB{};
     float cpuTemperature{ -1 }, gpuTemperature{ -1 }, diskTemperature{ -1 }, boardTemperature{ -1 };
-    float cpuFrequency{ -1 };
+    float cpuFrequency{ -1 }, fanRpm{ -1 }, batteryTemperature{ -1 };
+    TaskbarStatusRing::Signals ringSignals;
 };
 
 struct MonitorInputs
@@ -25,6 +28,7 @@ struct MonitorInputs
     bool cpuTime{}, gpuSensor{}, diskSensor{};
     std::wstring core, disk;
     std::shared_ptr<const NetworkSelection::Plan> network;
+    TaskbarStatusRing::Demand ring;
 
     unsigned int Ticks(int seconds) const
     {

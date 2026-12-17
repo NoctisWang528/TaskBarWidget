@@ -822,7 +822,10 @@ bool CTrafficMonitorDlg::ApplyUnifiedSettings(const TaskBarSettingData& taskbar,
     }
 
 #ifndef WITHOUT_TEMPERATURE
-    if (is_hardware_monitor_item_changed)
+    const auto ringHardware = [](const TaskBarSettingData& data) {
+        return data.status_ring ? TaskbarStatusRing::RequiredSources(data.ring_settings.Layout()).hardware : 0u;
+    };
+    if (is_hardware_monitor_item_changed || ringHardware(previous_taskbar) != ringHardware(applied_taskbar))
         theApp.UpdateOpenHardwareMonitorEnableState();
 #endif
 
@@ -1133,6 +1136,8 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
         values.gpuTemperature = theApp.m_pMonitor->GpuTemperature();
         //values.diskTemperature = theApp.m_pMonitor->HDDTemperature();
         values.boardTemperature = theApp.m_pMonitor->MainboardTemperature();
+        if (inputs.ring.fan) values.fanRpm = theApp.m_pMonitor->GetFanRpm();
+        if (inputs.ring.batteryTemperature) values.batteryTemperature = theApp.m_pMonitor->GetBatteryTemperature();
         if (!gpu_usage_acquired)
             values.gpuUsage = theApp.m_pMonitor->GpuUsage();
         if (!cpu_freq_acquired)
@@ -1197,6 +1202,21 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
     monitorLock.Unlock();
 #endif
 
+    // Keep potentially blocking system queries off WM_PAINT. Short CPU polling
+    // intervals and multiple rings must not multiply Core Audio / network queries.
+    const auto& demand = inputs.ring;
+    if (demand.network || demand.audio || demand.power || demand.input)
+    {
+        const auto now = GetTickCount64();
+        if (m_lastRingDemand != demand || now >= m_nextRingSample)
+        {
+            m_ringSignals = TaskbarStatusRing::ReadSignals(demand.network, demand.audio, demand.power, demand.input);
+            m_nextRingSample = now + 1000;
+        }
+        values.ringSignals = m_ringSignals;
+    }
+    m_lastRingDemand = demand;
+
     // Publish a complete host sample before calling out to providers. A
     // provider failure cannot suppress the traffic checkpoint or freeze the ring.
     ITMPlugin::MonitorInfo monitor_info;
@@ -1236,7 +1256,9 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
         m_samples.Request({ settings.monitor_time_span,
             settings.cpu_usage_acquire_method == GeneralSettingData::CA_CPU_TIME,
             settings.IsHardwareEnable(HI_GPU), settings.IsHardwareEnable(HI_HDD),
-            settings.cpu_core_name, settings.hard_disk_name, m_networkSelection });
+            settings.cpu_core_name, settings.hard_disk_name, m_networkSelection,
+            theApp.m_taskbar_data.status_ring ? TaskbarStatusRing::RequiredSources(theApp.m_taskbar_data.ring_settings.Layout())
+                : TaskbarStatusRing::Demand{} });
         m_sampler.Request();
     }
 

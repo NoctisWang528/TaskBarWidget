@@ -914,7 +914,17 @@
     <ClCompile Include="TaskbarDefaultStyle.cpp" />
     <ClCompile Include="TaskBarDlg.cpp" />
     <ClCompile Include="TaskbarStatusRing.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="TaskbarRingConfig.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="TaskbarRingScene.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="TaskbarRingSignals.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClInclude Include="TaskbarStatusRing.h" />
+    <ClInclude Include="TaskbarRingSettings.h" />
+    <ClInclude Include="TaskbarRingDesign.h" />
+    <ClInclude Include="TaskbarRingSignals.h" />
+    <ClInclude Include="TaskbarRingSources.h" />
+    <ClInclude Include="TaskbarRingFrame.h" />
+    <ClInclude Include="TaskbarRingStrip.h" />
+    <None Include="TaskbarRingFields.inc" />
     <ClCompile Include="TaskBarDlgDrawCommon.cpp" />
     <ClCompile Include="TaskbarHelper.cpp" />
     <ClCompile Include="TaskbarItemOrderHelper.cpp" />

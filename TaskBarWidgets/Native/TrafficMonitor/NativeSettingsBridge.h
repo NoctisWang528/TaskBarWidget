@@ -133,6 +133,14 @@ public:
         display.descriptor.SetNamedValue(L"options",display_options);
         B(tbar_wnd_on_left,L"靠任务栏左侧",L"placement"); B(tbar_wnd_snap,L"贴靠居中应用图标",L"placement"); B(horizontal_arrange,L"水平单行排列",L"placement");
         B(status_ring,L"状态环",L"placement");
+        Add(L"taskbar.status_ring_design", L"状态环配置", L"statusRing", L"text", Text(taskbar.ring_settings.Json()),
+            [this](const IJsonValue& input)
+        {
+            if (input.ValueType() != JsonValueType::String) Invalid();
+            const auto json = input.GetString();
+            if (json.empty() || json.size() > TaskbarStatusRing::MaxConfigChars ||
+                !taskbar.ring_settings.Assign(std::wstring(json.data(), json.size()))) Invalid();
+        });
         N(item_space,L"项目间距",L"placement",0,32); N(vertical_margin,L"垂直间距",L"placement",-10,10);
         N(window_offset_top,L"垂直偏移",L"placement",-20,20); N(window_offset_left,L"水平偏移",L"placement",-800,800);
         B(avoid_overlap_with_widgets,L"避开 Windows 小组件",L"placement"); N(taskbar_left_space_win11,L"左侧保留宽度",L"placement",0,4096); N(taskbar_right_space_win11,L"右侧保留宽度",L"placement",0,4096);
@@ -269,8 +277,8 @@ public:
                 field.descriptor.SetNamedValue(L"itemName",Text(std::wstring(items[index].GetItemName())));
                 // Only the settings preview uses example readings. Width measurement still uses 100%.
                 const auto& item = items[index];
-                const int percent = !item.IsPlugin() && item.ItemType() == TDI_CPU ? TaskbarStatusRing::Preview.cpu :
-                    !item.IsPlugin() && item.ItemType() == TDI_MEMORY ? TaskbarStatusRing::Preview.memory : 100;
+                const int percent = !item.IsPlugin() && item.ItemType() == TDI_CPU ? TaskbarStatusRing::PreviewCpu :
+                    !item.IsPlugin() && item.ItemType() == TDI_MEMORY ? TaskbarStatusRing::PreviewMemory : 100;
                 field.descriptor.SetNamedValue(L"sampleValue",Text(std::wstring(item.GetItemValueSampleText(false, percent))));
                 field.descriptor.SetNamedValue(L"isPlugin",JsonValue::CreateBooleanValue(items[index].IsPlugin()));
                 field.descriptor.SetNamedValue(L"doubleLineExclusive",JsonValue::CreateBooleanValue(items[index].IsDoubleLineExclusive()));

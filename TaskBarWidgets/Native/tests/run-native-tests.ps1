@@ -34,7 +34,10 @@ if ($resizeBody.IndexOf('DXGI_ERROR_INVALID_CALL') -lt 0 -or $resizeBody.IndexOf
 Write-Host 'Native composition resize detach order and swap-chain rebuild guard passed.'
 
 & $fixture TaskbarRowLayoutTests
-& $fixture TaskbarStatusRingTests -Options /MD -Sources 'TrafficMonitor\TaskbarStatusRing.cpp'
+$ringOutput = Join-Path $output 'RingSamples'
+& $fixture TaskbarRingContractTests -Options /MD,/utf-8 -Sources 'TrafficMonitor\TaskbarRingConfig.cpp','TrafficMonitor\TaskbarRingSignals.cpp' -LinkOptions windowsapp.lib,ole32.lib,advapi32.lib,uuid.lib
+& $fixture TaskbarStatusRingTests -Options /MD,/utf-8 -Sources 'TrafficMonitor\TaskbarStatusRing.cpp','TrafficMonitor\TaskbarRingConfig.cpp','TrafficMonitor\TaskbarRingScene.cpp' -LinkOptions windowsapp.lib,ole32.lib,crypt32.lib,windowscodecs.lib,gdiplus.lib -Arguments $ringOutput
+Write-Host "Native ring sample images: $ringOutput"
 $offscreenOutput = Join-Path $output 'Offscreen'
 $painter = 'TrafficMonitor\NativeMediaPainter.cpp'
 & $fixture NativeMediaOffscreenTests -Options /MD -Sources $painter -Arguments $offscreenOutput

@@ -183,7 +183,8 @@ public partial class App : System.Windows.Application
                 if (command.TryGetProperty("payload", out var demand) && demand.ValueKind == JsonValueKind.Object &&
                     demand.TryGetProperty("deviceIds", out var deviceIds) && deviceIds.ValueKind == JsonValueKind.Array)
                     _peripherals?.SetTaskbarDemand(deviceIds.EnumerateArray().Where(id => id.ValueKind == JsonValueKind.String)
-                        .Select(id => id.GetString()!).ToArray());
+                        .Select(id => id.GetString()!).ToArray(),
+                        demand.TryGetProperty("automaticRing", out var autoRing) && autoRing.ValueKind == JsonValueKind.True);
                 QueuePeripheralSnapshot();
                 break;
             case "nativeSettings": _nativeSettings?.Receive(command); break;

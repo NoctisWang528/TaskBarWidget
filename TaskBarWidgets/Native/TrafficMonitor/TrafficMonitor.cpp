@@ -197,6 +197,7 @@ void CTrafficMonitorApp::LoadConfig()
     m_taskbar_data.value_right_align = ini.GetBool(_T("task_bar"), _T("value_right_align"), true);
     m_taskbar_data.horizontal_arrange = ini.GetBool(_T("task_bar"), _T("horizontal_arrange"), false);
     m_taskbar_data.status_ring = ini.GetBool(L"task_bar", L"status_ring", false);
+    m_taskbar_data.ring_settings.Assign(ini.GetString(L"task_bar", L"status_ring_design", L""));
     m_taskbar_data.show_status_bar = ini.GetBool(_T("task_bar"), _T("show_status_bar"), true);
     m_taskbar_data.separate_value_unit_with_space = ini.GetBool(_T("task_bar"), _T("separate_value_unit_with_space"), true);
     m_taskbar_data.show_tool_tip = false; // Taskbar hover details are disabled in the integrated product.
@@ -382,6 +383,8 @@ bool CTrafficMonitorApp::SaveConfig()
     ini.WriteBool(L"task_bar", L"value_right_align", m_taskbar_data.value_right_align);
     ini.WriteBool(L"task_bar", L"horizontal_arrange", m_taskbar_data.horizontal_arrange);
     ini.WriteBool(L"task_bar", L"status_ring", m_taskbar_data.status_ring);
+    if (!m_taskbar_data.ring_settings.Json().empty())
+        ini.WriteString(L"task_bar", L"status_ring_design", m_taskbar_data.ring_settings.IniValue());
     ini.WriteBool(L"task_bar", L"show_status_bar", m_taskbar_data.show_status_bar);
     ini.WriteBool(L"task_bar", L"separate_value_unit_with_space", m_taskbar_data.separate_value_unit_with_space);
     ini.WriteBool(L"task_bar", L"show_tool_tip", m_taskbar_data.show_tool_tip);
@@ -516,6 +519,7 @@ static void ApplyMonitorMask(OpenHardwareMonitorApi::IOpenHardwareMonitor& monit
     monitor.SetGpuEnable((mask & HI_GPU) != 0);
     monitor.SetHddEnable((mask & HI_HDD) != 0);
     monitor.SetMainboardEnable((mask & HI_MBD) != 0);
+    monitor.SetBatteryEnable((mask & TaskbarStatusRing::BatteryHardware) != 0);
 }
 
 void CTrafficMonitorApp::InitializeHardwareMonitor()
@@ -1024,6 +1028,8 @@ void CTrafficMonitorApp::UpdateOpenHardwareMonitorEnableState()
     CSingleLock sync(&m_minitor_lib_critical, TRUE);
     m_requestedHardware = HardwareMonitorMask(m_general_data.hardware_monitor_item,
         BuiltinCpuPowerEnabled(), BuiltinGpuPowerEnabled());
+    if (m_taskbar_data.status_ring)
+        m_requestedHardware |= TaskbarStatusRing::RequiredSources(m_taskbar_data.ring_settings.Layout()).hardware;
     m_hardwareError.clear();
     if (!m_requestedHardware)
         m_pMonitor.reset();

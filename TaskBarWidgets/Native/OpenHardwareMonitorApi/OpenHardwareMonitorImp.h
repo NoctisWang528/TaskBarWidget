@@ -33,12 +33,17 @@ namespace OpenHardwareMonitorApi {
         virtual void SetGpuEnable(bool enable) override;
         virtual void SetHddEnable(bool enable) override;
         virtual void SetMainboardEnable(bool enable) override;
+        virtual float GetFanRpm() override;
+        virtual float GetBatteryTemperature() override;
+        virtual void SetBatteryEnable(bool enable) override;
 
     private:
         bool GetHardwareTemperature(IHardware^ hardware, float& temperature);
         bool GetCpuTemperature(IHardware^ hardware, float& temperature);
         bool GetGpuUsage(IHardware^ hardware, float& gpu_usage);
         bool GetHddUsage(IHardware^ hardware, float& hdd_usage);
+        float GetFanRpmFromHardware(IHardware^ hardware);
+        float GetBatteryTemperatureFromHardware(IHardware^ hardware);
         bool GetCPUFreq(IHardware^ hardware, float& freq);
         bool GetCpuUsage(IHardware^ hardware, float& cpu_usage);
         void ResetAllValues();

@@ -3,6 +3,7 @@
 #include "stdafx.h"
 #include "TaskbarItemOrderHelper.h"
 #include "TaskbarDoubleClick.h"
+#include "TaskbarRingSettings.h"
 
 struct Date
 {
@@ -143,6 +144,7 @@ public:
     void FromVector(const std::vector<std::wstring>& vec);
     std::vector<std::wstring> ToVector() const;
     std::set<std::wstring>& data();
+    const std::set<std::wstring>& data() const { return string_set; }
 private:
     std::set<std::wstring> string_set;
 };
@@ -278,6 +280,7 @@ struct TaskBarSettingData : public PublicSettingData
     bool value_right_align{ false };    //数值是否右对齐
     int digits_number{ 4 };             //数据位数
     bool horizontal_arrange{ true };    //水平排列
+    TaskbarStatusRing::Settings ring_settings;
     bool status_ring{};                 //监测区首列状态环
     bool show_status_bar{ true };       //显示 CPU/内存的状态条
     bool tbar_wnd_on_left{ false };     //如果为true，则任务栏窗口显示在任务栏的左侧（或上方）

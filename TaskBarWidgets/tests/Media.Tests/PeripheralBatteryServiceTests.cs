@@ -18,6 +18,23 @@ public sealed class PeripheralBatteryServiceTests
     };
 
     [Fact]
+    public async Task AutomaticRingAcquiresWithoutAnyEnabledCardAndReleasesDemand()
+    {
+        var provider = new FakeProvider { DiscoveryResult = Device(), Result = Device(58) };
+        await using var service = new PeripheralBatteryService([provider], null);
+        service.Configure(new(), false, false, false);
+        service.SetTaskbarDemand([], automaticRing: true);
+        service.Start();
+        await Until(() => service.Snapshot.Devices.SingleOrDefault()?.Batteries.FirstOrDefault()?.Percentage == 58
+            && !service.Snapshot.Refreshing && provider.Demand.Contains(Id));
+        service.SetTaskbarDemand([]);
+        await Until(() => provider.Demand.Count == 0);
+        service.SetTaskbarDemand([Id]);
+        await Until(() => provider.Demand.Contains(Id));
+        Assert.Equal(58, Assert.Single(Assert.Single(service.Snapshot.Devices).Batteries).Percentage);
+    }
+
+    [Fact]
     public async Task PoweredOffReceiverDeviceKeepsLastBatteryAndRecoversWithoutRediscovery()
     {
         var clock = new ManualClock();

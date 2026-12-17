@@ -31,7 +31,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
     private Task? _run;
     private PeripheralBatterySettings _settings = new();
     private PeripheralBatterySnapshot _snapshot = new();
-    private bool _cardEnabled, _cardVisible, _resident, _settingsActive;
+    private bool _cardEnabled, _cardVisible, _resident, _settingsActive, _automaticRing;
     private bool _discoverPending = true, _refreshRequested, _disposed;
     private DateTimeOffset _nextDiscovery, _nextCacheWrite;
     private bool _cacheDirty;
@@ -150,13 +150,15 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         Signal();
     }
 
-    internal void SetTaskbarDemand(IEnumerable<string> ids)
+    internal void SetTaskbarDemand(IEnumerable<string> ids, bool automaticRing = false)
     {
         lock (_gate)
         {
             if (_disposed) return;
             var selected = ids.Where(PeripheralIdentity.IsValid).Take(256).Select(_resolver.ResolveId).ToHashSet(StringComparer.Ordinal);
-            if (_taskbar.SetEquals(selected)) return;
+            if (_automaticRing == automaticRing && _taskbar.SetEquals(selected)) return;
+            if (automaticRing && !_automaticRing) { _discoverPending = true; _refreshRequested = true; }
+            _automaticRing = automaticRing;
             _taskbar.Clear(); _taskbar.UnionWith(selected);
             if (!HasDemandLocked) _cycleStop?.Cancel();
             PublishLocked(Snapshot.Refreshing, Snapshot.Error);
@@ -186,14 +188,14 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         catch (SemaphoreFullException) { }
     }
 
-    private bool HasDemandLocked => _settingsActive || _taskbar.Count != 0 || (_cardEnabled && (_cardVisible || _resident));
-    private bool WantedLocked(string id) => _settingsActive || _taskbar.Contains(id) ||
+    private bool HasDemandLocked => _settingsActive || _automaticRing || _taskbar.Count != 0 || (_cardEnabled && (_cardVisible || _resident));
+    private bool WantedLocked(string id) => _settingsActive || _automaticRing || _taskbar.Contains(id) ||
         (_cardEnabled && (_cardVisible || _resident) && _settings.CardVisibility.GetValueOrDefault(id, true));
     // A powered-off wireless peripheral can still be queried through its present
     // USB receiver. Do not reconnect Bluetooth devices just to read battery state.
     private static bool CanPoll(PeripheralDeviceSnapshot item) => item.CanRead &&
         (item.State != "disconnected" || item.Connection == "wireless");
-    private TimeSpan IntervalLocked(string id) => _settingsActive || _taskbar.Contains(id) || _cardVisible
+    private TimeSpan IntervalLocked(string id) => _settingsActive || _automaticRing || _taskbar.Contains(id) || _cardVisible
         ? TimeSpan.FromSeconds(60) : TimeSpan.FromMinutes(5);
 
     private DateTimeOffset NextAttemptLocked(Endpoint endpoint)

@@ -14,6 +14,9 @@
 #include "TaskbarHelper.h"
 #include "TaskbarRowLayout.h"
 #include "../Builtins/BatteryReadings.h"
+#include "TaskbarRingFrame.h"
+
+static constexpr UINT_PTR RingAnimationTimer = 1251;
 
 #ifdef DEBUG
 // DX调试信息捕获
@@ -223,6 +226,24 @@ void CTaskBarDlg::RefreshRingContrast()
     HIGHCONTRASTW contrast{ sizeof(contrast) };
     m_ring_high_contrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
         (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    BOOL motion{};
+    m_ring_motion = !m_ring_high_contrast &&
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &motion, 0) && motion;
+}
+
+int CTaskBarDlg::RingAt(POINT client) const
+{
+    if (m_media_presented || m_ring_position.side <= 0) return -1;
+    return m_ring_strip.Hit(client.x - m_ring_position.x, client.y - m_ring_position.y);
+}
+
+int CTaskBarDlg::RingAction(int index, bool right) const
+{
+    const auto& settings = theApp.m_taskbar_data;
+    if (index < 0 || m_media_presented || !settings.status_ring) return 0;
+    const auto& items = settings.ring_settings.Layout().items;
+    if (static_cast<size_t>(index) >= items.size() || !items[index].enabled) return 0;
+    return right ? items[index].rightClick : items[index].click;
 }
 
 void CTaskBarDlg::DrawStatusRing(IDrawCommon& drawer)
@@ -239,11 +260,35 @@ void CTaskBarDlg::DrawStatusRing(IDrawCommon& drawer)
         const auto argb = 0xff000000u | (GetRValue(ink) << 16) | (GetGValue(ink) << 8) | GetBValue(ink);
         palette = {argb, argb, argb, true};
     }
-    const auto sample = TaskbarStatusRing::Sample(theApp.m_readings.cpuUsage, theApp.m_readings.memoryUsage,
-        theApp.m_readings.downBytesPerSecond, theApp.m_readings.upBytesPerSecond);
-    const auto& pos = m_ring_position;
-    if (m_ring_image.Update(pos.side, sample, palette))
-        drawer.DrawPixels(CPoint(pos.x, pos.y), CSize(pos.side, pos.side), m_ring_image.Pixels());
+    const auto& layout = settings.ring_settings.Layout();
+    const auto& strip = m_ring_strip;
+    if (strip.slots.empty()) return;
+    auto frame = TaskbarStatusRing::SampleFrame(theApp.m_readings, TaskbarStatusRing::RequiredSources(layout));
+    bool animate{};
+    if (frame.charging && m_ring_motion) frame.phase = 1 + static_cast<int>(GetTickCount64() % 2000 / 20);
+
+    // Upload the whole strip once. The D2D backend intentionally owns a single
+    // upload surface; drawing mixed sizes separately would recreate it per icon.
+    m_ring_pixels.assign(static_cast<size_t>(strip.width) * strip.height, 0u);
+    for (size_t i = 0; i < strip.slots.size(); ++i)
+    {
+        const auto& slot = strip.slots[i];
+        if (static_cast<size_t>(slot.index) >= layout.items.size()) continue;
+        const auto& design = layout.items[slot.index];
+        auto& image = m_ring_images[i];
+        const auto scene = TaskbarStatusRing::ResolveLive(design, frame, palette);
+        if (!image.Update(slot.side, design, scene, palette)) continue;
+        animate |= scene.animating;
+        for (int y = 0; y < slot.side; ++y)
+            std::copy_n(image.Pixels() + y * slot.side, slot.side,
+                m_ring_pixels.data() + (slot.y + y) * strip.width + slot.x);
+    }
+    if (animate != m_ring_timer)
+    {
+        if (animate) m_ring_timer = SetTimer(RingAnimationTimer, 33, nullptr) != 0;
+        else { KillTimer(RingAnimationTimer); m_ring_timer = false; }
+    }
+    drawer.DrawPixels(CPoint(m_ring_position.x, m_ring_position.y), CSize(strip.width, strip.height), m_ring_pixels.data());
 }
 
 void CTaskBarDlg::DrawDisplayItem(IDrawCommon& drawer, DisplayItem type, CRect rect, int label_width, bool vertical)
@@ -897,8 +942,7 @@ void CTaskBarDlg::CalculateWindowSize()
         }
     }
 
-    // Reserve one leading square without renumbering modules or disturbing
-    // upper/lower pairing. A vertical taskbar puts the indicator at the top.
+    // Reserve the leading strip without renumbering modules or disturbing row pairing.
     const bool horizontal = IsTasksbarOnTopOrBottom();
     const int side = horizontal ? m_window_height : TASKBAR_WND_HEIGHT;
     const int available = horizontal ? m_window_width : (std::min)(static_cast<int>(m_rcTaskbar.Width()) - DPI(2),
@@ -909,6 +953,11 @@ void CTaskBarDlg::CalculateWindowSize()
     m_ring_position = TaskbarStatusRing::Place(theApp.m_taskbar_data.status_ring, horizontal, side, gap, available);
     if (m_ring_position.side > 0)
     {
+        const auto& layout = theApp.m_taskbar_data.ring_settings.Layout();
+        m_ring_strip.Arrange(layout, horizontal, m_ring_position.side, DPI(layout.spacing));
+        m_ring_images.resize(m_ring_strip.slots.size());
+        if (horizontal) m_ring_position.offsetX = m_ring_strip.width + gap;
+        else m_ring_position.offsetY = m_ring_strip.height + gap;
         for (auto& entry : m_item_rects)
             entry.second.OffsetRect(m_ring_position.offsetX, m_ring_position.offsetY);
         if (!horizontal) m_window_width = (std::max)(m_window_width, m_ring_position.side);
@@ -916,7 +965,13 @@ void CTaskBarDlg::CalculateWindowSize()
         m_window_width += m_ring_position.offsetX;
         m_window_height += m_ring_position.offsetY;
     }
-    else m_ring_image.Clear();
+    else if (!m_ring_images.empty())
+    {
+        m_ring_images.clear();
+        m_ring_strip = {};
+        std::vector<std::uint32_t>().swap(m_ring_pixels);
+        if (m_ring_timer) { KillTimer(RingAnimationTimer); m_ring_timer = false; }
+    }
 
     // 如果窗口尺寸发生变化，则重新调整任务栏窗口位置
     if (last_window_width != m_window_width || last_window_height != m_window_height) {
@@ -1193,6 +1248,16 @@ void CTaskBarDlg::OnLButtonDblClk(UINT nFlags, CPoint point)
 
 void CTaskBarDlg::OnTimer(UINT_PTR nIDEvent)
 {
+    if (nIDEvent == RingAnimationTimer)
+    {
+        if (m_media_presented || !m_ring_motion || !theApp.m_taskbar_data.status_ring || !IsWindowVisible())
+        {
+            KillTimer(RingAnimationTimer);
+            m_ring_timer = false;
+        }
+        else Invalidate(FALSE);
+        return;
+    }
     if (nIDEvent == MEDIA_ANIMATION_TIMER && m_media_host) m_media_host->Tick();
 
     // TODO: 在此添加消息处理程序代码和/或调用默认值

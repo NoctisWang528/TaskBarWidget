@@ -25,6 +25,9 @@ namespace OpenHardwareMonitorApi
         virtual void SetGpuEnable(bool enable) = 0;
         virtual void SetHddEnable(bool enable) = 0;
         virtual void SetMainboardEnable(bool enable) = 0;
+        virtual float GetFanRpm() = 0;                  //返回获取到的风扇转速（最快可用风扇）
+        virtual float GetBatteryTemperature() = 0;      //返回获取到的电池温度
+        virtual void SetBatteryEnable(bool enable) = 0; //可选启用电池读取
     };
 
     OPENHARDWAREMONITOR_API std::shared_ptr<IOpenHardwareMonitor> CreateInstance();

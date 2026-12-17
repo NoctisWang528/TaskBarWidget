@@ -5,6 +5,7 @@
 #include "OpenHardwareMonitorImp.h"
 #include <vector>
 #include <limits>
+#include <cmath>
 #include "OpenHardwareMonitor/PowerSensorTotals.h"
 
 namespace OpenHardwareMonitorApi
@@ -163,6 +164,41 @@ namespace OpenHardwareMonitorApi
         MonitorGlobal::Instance()->computer->IsMotherboardEnabled = enable;
     }
 
+    float COpenHardwareMonitor::GetFanRpm()
+    {
+        // Only a ring requesting this source pays for the sensor traversal.
+        float fastest = -1;
+        try
+        {
+            for each (IHardware^ hardware in MonitorGlobal::Instance()->computer->Hardware)
+            {
+                const auto rpm = GetFanRpmFromHardware(hardware);
+                if (rpm > fastest) fastest = rpm;
+            }
+        }
+        catch (System::Exception^) { return -1; }
+        return fastest;
+    }
+
+    float COpenHardwareMonitor::GetBatteryTemperature()
+    {
+        try
+        {
+            for each (IHardware^ hardware in MonitorGlobal::Instance()->computer->Hardware)
+            {
+                const auto temperature = GetBatteryTemperatureFromHardware(hardware);
+                if (temperature >= 0) return temperature;
+            }
+        }
+        catch (System::Exception^) { return -1; }
+        return -1;
+    }
+
+    void COpenHardwareMonitor::SetBatteryEnable(bool enable)
+    {
+        MonitorGlobal::Instance()->computer->IsBatteryEnabled = enable;
+    }
+
     bool COpenHardwareMonitor::GetCPUFreq(IHardware^ hardware, float& freq) {
         for (int i = 0; i < hardware->Sensors->Length; i++)
         {
@@ -312,6 +348,43 @@ namespace OpenHardwareMonitorApi
             }
         }
         return false;
+    }
+
+    float COpenHardwareMonitor::GetFanRpmFromHardware(IHardware^ hardware)
+    {
+        float max_rpm = -1;
+        for each (ISensor^ sensor in hardware->Sensors)
+        {
+            if (sensor->SensorType == SensorType::Fan && sensor->Value.HasValue)
+            {
+                float rpm = sensor->Value.Value;
+                if (std::isfinite(rpm) && rpm >= 0 && rpm > max_rpm)
+                    max_rpm = rpm;
+            }
+        }
+        for each (IHardware^ sub_hardware in hardware->SubHardware)
+        {
+            float sub_rpm = GetFanRpmFromHardware(sub_hardware);
+            if (sub_rpm > max_rpm)
+                max_rpm = sub_rpm;
+        }
+        return max_rpm;
+    }
+
+    float COpenHardwareMonitor::GetBatteryTemperatureFromHardware(IHardware^ hardware)
+    {
+        if (hardware->HardwareType != HardwareType::Battery)
+            return -1;
+        for each (ISensor^ sensor in hardware->Sensors)
+        {
+            if (sensor->SensorType == SensorType::Temperature && sensor->Value.HasValue)
+            {
+                float temperature = sensor->Value.Value;
+                if (std::isfinite(temperature))
+                    return temperature;
+            }
+        }
+        return -1;
     }
 
     COpenHardwareMonitor::COpenHardwareMonitor()

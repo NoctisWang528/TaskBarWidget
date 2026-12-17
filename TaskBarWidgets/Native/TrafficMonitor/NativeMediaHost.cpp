@@ -11,6 +11,7 @@
 #include "UpdateHealth.h"
 #include "TrafficMonitor.h"
 #include "NativeSettingsBridge.h"
+#include "TaskbarRingFrame.h"
 #include "NativeWeatherBridge.h"
 #include "../Builtins/Peripherals/PeripheralTaskbarJson.h"
 #include <winrt/Windows.Data.Json.h>
@@ -155,6 +156,7 @@ struct NativeMediaHost::Impl
     DWORD pointerTime{};
     DoubleClickAction pointerSpecialAction{ DoubleClickAction::NONE };
     bool pointerDoubleClick{};
+    int pointerRing{-1}, pointerRingAction{}, rightRing{-1};
     std::wstring pointerSource;
     struct PendingClick
     {
@@ -164,6 +166,7 @@ struct NativeMediaHost::Impl
         POINT origin{};
         DWORD time{};
         DoubleClickAction specialAction{ DoubleClickAction::NONE };
+        int ringAction{};
     };
     std::optional<PendingClick> pendingClick;
     unsigned long long gestureSerial{};
@@ -380,19 +383,42 @@ struct NativeMediaHost::Impl
     bool peripheralDemandReady{}, peripheralDemandPending = true;
     std::wstring lastPeripheralDemand;
 
+    static std::set<std::wstring> PeripheralDemand(bool& automatic)
+    {
+        const auto& settings = theApp.m_taskbar_data;
+        std::set<std::wstring> selected;
+        for (const auto& item : settings.plugin_display_item.data())
+        {
+            const auto id = PeripheralTaskbar::DeviceId(item);
+            if (!id.empty()) selected.insert(id);
+        }
+        if (settings.status_ring)
+        {
+            const auto add = [&](const std::wstring& key) {
+                if (key.empty()) automatic = true;
+                else if (auto id = TaskbarStatusRing::SourceId(key); !id.empty()) selected.insert(id);
+            };
+            for (const auto& design : settings.ring_settings.Layout().items)
+            {
+                TaskbarStatusRing::Demand demand;
+                demand.Include(design);
+                if (!demand.devices) continue;
+                add(design.device);
+                if (design.outer == 2 && design.deviceLayout) add(design.deviceRight);
+            }
+        }
+        return selected;
+    }
+
     void PublishPeripheralDemand()
     {
         if (!peripheralDemandReady) return;
         JsonArray ids;
-        // Demand follows saved selection, including disconnected/late items;
-        // showInCard and hideDisconnected do not remove acquisition demand.
-        for (const auto& item : theApp.m_taskbar_data.plugin_display_item.data())
-        {
-            const auto id = PeripheralTaskbar::DeviceId(item);
-            if (!id.empty()) ids.Append(JsonValue::CreateStringValue(id));
-        }
+        bool automatic{};
+        for (const auto& id : PeripheralDemand(automatic)) ids.Append(JsonValue::CreateStringValue(id));
         JsonObject payload;
         payload.SetNamedValue(L"deviceIds", ids);
+        payload.SetNamedValue(L"automaticRing", JsonValue::CreateBooleanValue(automatic));
         const std::wstring serialized = payload.Stringify().c_str();
         if (!peripheralDemandPending && serialized == lastPeripheralDemand) return;
         auto message = Command(L"peripheralBatteryDemand");
@@ -414,13 +440,8 @@ struct NativeMediaHost::Impl
         for (int index = 0; auto* item = provider.GetItem(index); ++index)
             if (theApp.m_taskbar_data.disp_str.GetConst(item) == item->GetItemLableText())
                 defaultLabels.push_back(item);
-        std::set<std::wstring> selected;
-        for (const auto& item : theApp.m_taskbar_data.plugin_display_item.data())
-        {
-            const auto id = PeripheralTaskbar::DeviceId(item);
-            if (!id.empty()) selected.insert(id);
-        }
-        if (!provider.Apply(snapshot, selected)) return;
+        bool automatic{};
+        if (!provider.Apply(snapshot, PeripheralDemand(automatic))) return;
         theApp.m_plugins.SyncPeripheralItems();
         for (auto* item : defaultLabels)
             theApp.m_taskbar_data.disp_str.Get(item) = item->GetItemLableText();
@@ -1525,7 +1546,8 @@ struct NativeMediaHost::Impl
 
     void DispatchSingleClick(const PendingClick& click)
     {
-        if (click.action == NativeMedia::HitAction::Panel) Panel(click.gesture);
+        if (click.ringAction) RunRingAction(click.ringAction, click.gesture);
+        else if (click.action == NativeMedia::HitAction::Panel) Panel(click.gesture);
         else if (mediaPresented && click.source == state.source)
         {
             if (click.action == NativeMedia::HitAction::Previous) Send(Command(L"previous"));
@@ -1622,6 +1644,24 @@ struct NativeMediaHost::Impl
         }
     }
 
+    void RunRingAction(int action, unsigned long long gesture = 0)
+    {
+        switch (action)
+        {
+        case 1: Panel(gesture); break;
+        case 2: NativeMediaHost::OpenSettings(L"statusRing"); break;
+        case 3: ExecuteDoubleClick(DoubleClickAction::TASK_MANAGER); break;
+        case 4: case 5: case 6: case 8: case 9:
+        {
+            constexpr const wchar_t* pages[]{ L"ms-settings:sound", L"ms-settings:network-status",
+                L"ms-settings:bluetooth", nullptr, L"ms-settings:network-wifi", L"ms-settings:powersleep" };
+            ShellExecuteW(owner, L"open", pages[action - 4], nullptr, nullptr, SW_SHOWNORMAL);
+            break;
+        }
+        default: break; // Explicit "do nothing" consumes only the matching ring.
+        }
+    }
+
     bool MouseInput(UINT message, WPARAM keys, LPARAM position)
     {
         if (message == WM_TIMER && keys == TaskbarClickTimer)
@@ -1632,8 +1672,20 @@ struct NativeMediaHost::Impl
         if (message == WM_RBUTTONDOWN || message == WM_MOUSEWHEEL || message == WM_DESTROY)
             CancelPendingClick();
         POINT point{ static_cast<short>(LOWORD(position)), static_cast<short>(HIWORD(position)) };
+        auto* taskbar = (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK ||
+            message == WM_LBUTTONUP || message == WM_RBUTTONDOWN || message == WM_RBUTTONUP)
+            ? dynamic_cast<CTaskBarDlg*>(CWnd::FromHandlePermanent(owner)) : nullptr;
+        const int ring = taskbar ? taskbar->RingAt(point) : -1;
+        if (message == WM_RBUTTONDOWN) rightRing = ring;
+        if (message == WM_RBUTTONUP)
+        {
+            const int action = taskbar && rightRing == ring ? taskbar->RingAction(ring, true) : 0;
+            rightRing = -1;
+            if (action && !(keys & MK_CONTROL)) { RunRingAction(action); return true; }
+        }
         if (message == WM_CANCELMODE || message == WM_CAPTURECHANGED)
         {
+            rightRing = -1;
             if (pointerDown && clickLogs++ < 192)
                 Log(L"Panel gesture=" + std::to_wstring(gestureSerial) +
                     (message == WM_CANCELMODE ? L" cancelled" : L" capture-lost"));
@@ -1646,11 +1698,14 @@ struct NativeMediaHost::Impl
         }
         if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK)
         {
+            pointerRing = ring;
+            pointerRingAction = taskbar ? taskbar->RingAction(ring, false) : 0;
             pointerOrigin = point;
             ClientToScreen(owner, &pointerOrigin);
             pointerTime = static_cast<DWORD>(GetMessageTime());
             pointerSpecialAction = TaskbarDoubleClick::EffectiveAction(theApp.m_taskbar_data.double_click_action);
-            pointerDoubleClick = pendingClick && pendingClick->specialAction == pointerSpecialAction &&
+            pointerDoubleClick = pendingClick && pendingClick->ringAction == pointerRingAction &&
+                pendingClick->specialAction == pointerSpecialAction &&
                 TaskbarDoubleClick::Matches(pendingClick->time, pendingClick->origin,
                     pointerTime, pointerOrigin, TaskbarDoubleClick::Interval(GetDoubleClickTime()),
                     GetSystemMetrics(SM_CXDOUBLECLK), GetSystemMetrics(SM_CYDOUBLECLK));
@@ -1675,7 +1730,9 @@ struct NativeMediaHost::Impl
             RECT bounds{}; GetClientRect(owner, &bounds);
             POINT screenPoint = point;
             ClientToScreen(owner, &screenPoint);
-            activate = activate && PtInRect(&bounds, point) &&
+            activate = activate && pointerRing == ring &&
+                (!pointerRingAction || (taskbar && taskbar->RingAction(ring, false) == pointerRingAction)) &&
+                PtInRect(&bounds, point) &&
                 std::abs(screenPoint.x - pointerOrigin.x) <= GetSystemMetrics(SM_CXDRAG) &&
                 std::abs(screenPoint.y - pointerOrigin.y) <= GetSystemMetrics(SM_CYDRAG);
             if (!activate && clickLogs++ < 192)
@@ -1700,7 +1757,7 @@ struct NativeMediaHost::Impl
                 // recognition, but it still has no single-click command.
                 if (!hit) action = NativeMedia::HitAction::Panel;
                 PendingClick click{ action, pointerSource, gestureSerial,
-                    pointerOrigin, pointerTime, pointerSpecialAction };
+                    pointerOrigin, pointerTime, pointerSpecialAction, pointerRingAction };
                 if (pointerSpecialAction == DoubleClickAction::NONE)
                     DispatchSingleClick(click);
                 else

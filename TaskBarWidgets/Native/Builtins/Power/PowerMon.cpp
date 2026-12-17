@@ -3,6 +3,11 @@
 #include "../BuiltinFeatures.h"
 #include "DataManager.h"
 
+BatteryReadings::Sample BatteryReadings::Latest()
+{
+    return PowerMon::Instance().BatterySnapshot();
+}
+
 PowerMon& PowerMon::Instance()
 {
 	// Construct only after the MFC application has initialized.

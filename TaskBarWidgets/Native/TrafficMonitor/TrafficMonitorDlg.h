@@ -81,6 +81,10 @@ protected:
     CPdhDiskUsage m_disk_usage_helper;
 
     MonitorExchange m_samples;
+    // These three fields belong only to the existing sampling worker.
+    TaskbarStatusRing::Demand m_lastRingDemand;
+    TaskbarStatusRing::Signals m_ringSignals;
+    ULONGLONG m_nextRingSample{};
 
     bool m_first_start{ true };     //初始时为true，在定时器第一次启动后置为flase
 
