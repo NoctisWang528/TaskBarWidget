@@ -40,7 +40,6 @@ CTrafficMonitorDlg::CTrafficMonitorDlg(CWnd* pParent /*=NULL*/)
 CTrafficMonitorDlg::~CTrafficMonitorDlg()
 {
     m_sampler.Stop();
-    free(m_pIfTable);
 
     if (m_tBarDlg != nullptr)
     {
@@ -271,28 +270,30 @@ void CTrafficMonitorDlg::GetScreenSize()
 }
 
 
-void CTrafficMonitorDlg::AutoSelect()
+void CTrafficMonitorDlg::AutoSelect(const NetworkTable* current)
 {
-    unsigned __int64 max_in_out_bytes{};
-    unsigned __int64 in_out_bytes;
-    //m_connection_selected = m_connections[0].index;
-    m_connection_selected = 0;
-    //自动选择连接时，查找已发送和已接收字节数之和最多的那个连接，并将其设置为当前查看的连接
-    for (size_t i{}; i < m_connections.size(); i++)
+    NetworkTable fresh;
+    if (!current)
     {
-        auto table = GetConnectIfTable(i);
-        if (table.dwOperStatus == IF_OPER_STATUS_OPERATIONAL)     //只选择网络状态为正常的连接
+        if (!fresh.Read(GetIfTable)) return;
+        current = &fresh;
+    }
+    uint64_t mostBytes{};
+    m_connection_selected = 0;
+    for (size_t i = 0; i < m_connections.size(); ++i)
+    {
+        const auto& connection = m_connections[i];
+        const auto* row = current->Find(connection.index, connection.interfaceIndex, connection.description_2);
+        if (!row || row->dwOperStatus != IF_OPER_STATUS_OPERATIONAL) continue;
+        const auto total = static_cast<uint64_t>(row->dwInOctets) + row->dwOutOctets;
+        if (total > mostBytes)
         {
-            in_out_bytes = table.dwInOctets + table.dwOutOctets;
-            if (in_out_bytes > max_in_out_bytes)
-            {
-                max_in_out_bytes = in_out_bytes;
-                m_connection_selected = i;
-            }
+            mostBytes = total;
+            m_connection_selected = static_cast<int>(i);
         }
     }
     theApp.m_cfg_data.m_connection_name = GetConnection(m_connection_selected).description_2;
-    m_connection_change_flag = true;
+    m_networkSelection.reset();
 }
 
 std::vector<std::string> CTrafficMonitorDlg::NetworkSelectionNames() const
@@ -303,18 +304,16 @@ std::vector<std::string> CTrafficMonitorDlg::NetworkSelectionNames() const
 
 void CTrafficMonitorDlg::IniConnection()
 {
-    //为m_pIfTable开辟所需大小的内存
-    free(m_pIfTable);
-    m_dwSize = sizeof(MIB_IFTABLE);
-    m_pIfTable = (MIB_IFTABLE*)malloc(m_dwSize);
-    int rtn;
-    rtn = GetIfTable(m_pIfTable, &m_dwSize, FALSE);
-    if (rtn == ERROR_INSUFFICIENT_BUFFER)	//如果函数返回值为ERROR_INSUFFICIENT_BUFFER，说明m_pIfTable的大小不够
+    NetworkTable table;
+    if (!table.Read(GetIfTable))
     {
-        free(m_pIfTable);
-        m_pIfTable = (MIB_IFTABLE*)malloc(m_dwSize);	//用新的大小重新开辟一块内存
+        // Keep the menu while the network stack is restarting. A successful
+        // sample will request a fresh catalog before using a new adapter.
+        m_interfaceCount = static_cast<size_t>(-1);
+        m_networkSelection.reset();
+        return;
     }
-    GetIfTable(m_pIfTable, &m_dwSize, FALSE);
+    m_interfaceCount = table.Rows().size();
 
     //获取当前所有的连接，并保存到m_connections容器中
     if (!theApp.m_general_data.show_all_interface)
@@ -327,11 +326,11 @@ void CTrafficMonitorDlg::IniConnection()
             if (!theApp.m_general_data.connections_hide.Contains(CCommon::StrToUnicode(item.description.c_str())))
                 m_connections.push_back(item);
         }
-        CAdapterCommon::GetIfTableInfo(m_connections, m_pIfTable);
+        CAdapterCommon::GetIfTableInfo(m_connections, table);
     }
     else
     {
-        CAdapterCommon::GetAllIfTableInfo(m_connections, m_pIfTable);
+        CAdapterCommon::GetAllIfTableInfo(m_connections, table);
     }
 
     //如果在设置了“显示所有网络连接”时设置了“选择全部”，则改为“自动选择”
@@ -355,18 +354,16 @@ void CTrafficMonitorDlg::IniConnection()
             log_str += _T("\n");
         }
         log_str += _T("IfTable:\n");
-        for (size_t i{}; i < m_pIfTable->dwNumEntries; i++)
+        for (size_t i{}; i < table.Rows().size(); i++)
         {
             log_str += CCommon::IntToString(i);
             log_str += _T(" ");
-            log_str += (const char*)m_pIfTable->table[i].bDescr;
+            log_str += (const char*)table.Rows()[i].bDescr;
             log_str += _T("\n");
         }
         CCommon::WriteLog(log_str, (theApp.m_data_dir + L"\\logs\\connections.log").c_str());
     }
 
-    //if (m_connection_selected < 0 || m_connection_selected >= m_connections.size() || m_auto_select)
-    //  AutoSelect();
     //选择网络连接
     if (theApp.m_cfg_data.m_auto_select)    //自动选择
     {
@@ -377,7 +374,7 @@ void CTrafficMonitorDlg::IniConnection()
         }
         else
         {
-            AutoSelect();
+            AutoSelect(&table);
         }
     }
     else        //查找网络名为上次选择的连接
@@ -400,18 +397,7 @@ void CTrafficMonitorDlg::IniConnection()
     IniTaskBarConnectionMenu();     //初始化任务栏窗口中的“选择网络连接”子菜单项
 
     m_restart_cnt++;    //记录初始化次数
-    m_connection_change_flag = true;
-}
-
-MIB_IFROW CTrafficMonitorDlg::GetConnectIfTable(int connection_index)
-{
-    if (connection_index >= 0 && connection_index < static_cast<int>(m_connections.size()))
-    {
-        int index = m_connections[connection_index].index;
-        if (m_pIfTable != nullptr && index >= 0 && index < m_pIfTable->dwNumEntries)
-            return m_pIfTable->table[index];
-    }
-    return MIB_IFROW();
+    m_networkSelection.reset();
 }
 
 NetWorkConection CTrafficMonitorDlg::GetConnection(int connection_index)
@@ -1043,146 +1029,20 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
     auto& values = sample.values;
     const auto& inputs = sample.requested;
 
-    //获取网络连接速度
-    int rtn{};
-    auto getLfTable = [&]() {
-        __try
-        {
-            rtn = GetIfTable(m_pIfTable, &m_dwSize, FALSE);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            free(m_pIfTable);
-            m_dwSize = sizeof(MIB_IFTABLE);
-            m_pIfTable = (MIB_IFTABLE*)malloc(m_dwSize);
-            rtn = GetIfTable(m_pIfTable, &m_dwSize, FALSE);
-            if (rtn == ERROR_INSUFFICIENT_BUFFER)	//如果函数返回值为ERROR_INSUFFICIENT_BUFFER，说明m_pIfTable的大小不够
-            {
-                free(m_pIfTable);
-                m_pIfTable = (MIB_IFTABLE*)malloc(m_dwSize);	//用新的大小重新开辟一块内存
-            }
-            GetIfTable(m_pIfTable, &m_dwSize, FALSE);
-        }
-    };
-
-    getLfTable();
-
-    if (!theApp.m_cfg_data.m_select_all)        //获取当前选中连接的网速
+    // The worker has no live pointers to the UI catalog. An unsuccessful
+    // query contributes no bytes and leaves the last good baseline intact.
+    NetworkCounters::Sample network;
+    if (m_samplingTable.Read(GetIfTable))
     {
-        auto table = GetConnectIfTable(m_connection_selected);
-        m_in_bytes = table.dwInOctets;
-        m_out_bytes = table.dwOutOctets;
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        network = m_networkCounters.Measure(m_samplingTable, inputs.network,
+            std::chrono::duration_cast<std::chrono::milliseconds>(now).count(), inputs.Ticks(30));
     }
-    else        //获取全部连接的网速
-    {
-        m_in_bytes = 0;
-        m_out_bytes = 0;
-        for (size_t i{}; i < m_connections.size(); i++)
-        {
-            auto table = GetConnectIfTable(i);
-            //if (i > 0 && m_pIfTable->table[m_connections[i].index].dwInOctets == m_pIfTable->table[m_connections[i - 1].index].dwInOctets
-            //  && m_pIfTable->table[m_connections[i].index].dwOutOctets == m_pIfTable->table[m_connections[i - 1].index].dwOutOctets)
-            //  continue;       //连接列表中可能会有相同的连接，统计所有连接的网速时，忽略掉已发送和已接收字节数完全相同的连接
-            m_in_bytes += table.dwInOctets;
-            m_out_bytes += table.dwOutOctets;
-        }
-    }
-
-    unsigned __int64 cur_in_speed{}, cur_out_speed{};       //本次监控时间间隔内的上传和下载速度
-
-    //如果发送和接收的字节数为0或上次发送和接收的字节数为0或当前连接已改变时，网速无效
-    if ((m_in_bytes == 0 && m_out_bytes == 0) || (m_last_in_bytes == 0 && m_last_out_bytes == 0) || m_connection_change_flag
-        || m_last_in_bytes > m_in_bytes || m_last_out_bytes > m_out_bytes)
-    {
-        cur_in_speed = 0;
-        cur_out_speed = 0;
-    }
-    else
-    {
-        cur_in_speed = m_in_bytes - m_last_in_bytes;
-        cur_out_speed = m_out_bytes - m_last_out_bytes;
-    }
-    const auto now = std::chrono::steady_clock::now();
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastNetworkSample).count();
-    const auto time_span = m_lastNetworkSample == std::chrono::steady_clock::time_point{} || elapsed <= 0
-        ? (std::max)(1, inputs.intervalMs) : elapsed;
-    m_lastNetworkSample = now;
-
-    //将当前监控时间间隔的流量转换成每秒时间间隔内的流量
-    values.downBytesPerSecond = static_cast<unsigned __int64>(cur_in_speed * 1000 / time_span);
-    values.upBytesPerSecond = static_cast<unsigned __int64>(cur_out_speed * 1000 / time_span);
-
-    m_connection_change_flag = false;    //清除连接发生变化的标志
-
-    m_last_in_bytes = m_in_bytes;
-    m_last_out_bytes = m_out_bytes;
-
-    //处于自动选择状态时，如果连续30秒没有网速，则可能自动选择的网络不对，此时执行一次自动选择
-    if (theApp.m_cfg_data.m_auto_select)
-    {
-        if (cur_in_speed == 0 && cur_out_speed == 0)
-            m_zero_speed_cnt++;
-        else
-            m_zero_speed_cnt = 0;
-        if (m_zero_speed_cnt >= static_cast<int>(inputs.Ticks(30)))
-        {
-            AutoSelect();
-            m_zero_speed_cnt = 0;
-        }
-    }
-
-    RecordTrafficSample(cur_out_speed, cur_in_speed, sample);
-
-    if (rtn == ERROR_INSUFFICIENT_BUFFER)
-    {
-        IniConnection();
-        CString info = CCommon::LoadText(IDS_INSUFFICIENT_BUFFER);
-        info.Replace(_T("<%cnt%>"), CCommon::IntToString(m_restart_cnt));
-        CCommon::WriteLog(info, theApp.m_log_path.c_str());
-    }
-
-    if (m_monitor_time_cnt % inputs.Ticks(3) == inputs.Ticks(3) - 1)
-    {
-        //重新获取当前连接数量
-        static DWORD last_interface_num = -1;
-        DWORD interface_num;
-        GetNumberOfInterfaces(&interface_num);
-        if (last_interface_num != -1 && interface_num != last_interface_num)    //如果连接数发生变化，则重新初始化连接
-        {
-            if (theApp.m_debug_log)
-            {
-                CString info = CCommon::LoadText(IDS_CONNECTION_NUM_CHANGED);
-                info.Replace(_T("<%before%>"), CCommon::IntToString(last_interface_num));
-                info.Replace(_T("<%after%>"), CCommon::IntToString(interface_num));
-                info.Replace(_T("<%cnt%>"), CCommon::IntToString(m_restart_cnt + 1));
-                CCommon::WriteLog(info, theApp.m_log_path.c_str());
-            }
-            IniConnection();
-            last_interface_num = interface_num;
-        }
-
-        string descr;
-        descr = (const char*)GetConnectIfTable(m_connection_selected).bDescr;
-        if (descr != theApp.m_cfg_data.m_connection_name)
-        {
-            //写入额外的调试信息
-            if (theApp.m_debug_log)
-            {
-                CString log_str;
-                log_str = _T("连接名称不匹配：\r\n");
-                log_str += _T("IfTable description: ");
-                log_str += descr.c_str();
-                log_str += _T("\r\nm_connection_name: ");
-                log_str += theApp.m_cfg_data.m_connection_name.c_str();
-                CCommon::WriteLog(log_str, (theApp.m_data_dir + L"\\logs\\connections.log").c_str());
-            }
-
-            IniConnection();
-            CString info = CCommon::LoadText(IDS_CONNECTION_NOT_MATCH);
-            info.Replace(_T("<%cnt%>"), CCommon::IntToString(m_restart_cnt));
-            CCommon::WriteLog(info, theApp.m_log_path.c_str());
-        }
-    }
+    sample.networkAction = network.action;
+    values.downBytesPerSecond = network.downloaded * 1000 / network.elapsedMs;
+    values.upBytesPerSecond = network.uploaded * 1000 / network.elapsedMs;
+    RecordTrafficSample(network.uploaded, network.downloaded, sample);
+    ++m_monitor_time_cnt;
 
     bool lite_version = false;
 #ifdef WITHOUT_TEMPERATURE
@@ -1191,6 +1051,7 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
 
     bool cpu_freq_acquired = false;
     bool gpu_usage_acquired = false;
+    bool diskFromPdh = false;
 
     //获取CPU使用率
     values.cpuUsage = m_cpu_usage_helper.GetCpuUsage(inputs.cpuTime);
@@ -1232,7 +1093,7 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
             }
         }
         if (m_disk_usage_helper.GetDiskUsage(disk_index, values.diskUsage))
-            values.diskFromPdh = true;
+            diskFromPdh = true;
         else
             values.diskUsage = -1;
     }
@@ -1311,7 +1172,7 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
             values.diskTemperature = -1;
         }
         //获取硬盘利用率
-        if (!values.diskFromPdh)
+        if (!diskFromPdh)
         {
             if (!theApp.m_pMonitor->AllHDDUsage().empty())
             {
@@ -1332,30 +1193,27 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
     monitorLock.Unlock();
 #endif
 
-    //通知插件获取数据，以及向插件传递监控数据
+    // Publish a complete host sample before calling out to providers. A
+    // provider failure cannot suppress the traffic checkpoint or freeze the ring.
+    ITMPlugin::MonitorInfo monitor_info;
+    monitor_info.up_speed = values.upBytesPerSecond;
+    monitor_info.down_speed = values.downBytesPerSecond;
+    monitor_info.cpu_usage = values.cpuUsage;
+    monitor_info.memory_usage = values.memoryUsage;
+    monitor_info.gpu_usage = values.gpuUsage;
+    monitor_info.hdd_usage = values.diskUsage;
+    monitor_info.cpu_temperature = static_cast<int>(values.cpuTemperature);
+    monitor_info.gpu_temperature = static_cast<int>(values.gpuTemperature);
+    monitor_info.hdd_temperature = static_cast<int>(values.diskTemperature);
+    monitor_info.cpu_freq = static_cast<int>(values.cpuFrequency);
+    monitor_info.main_board_temperature = static_cast<int>(values.boardTemperature);
+    m_samples.Publish(std::move(sample));
     for (const auto& plugin_info : theApp.m_plugins.GetPlugins())
     {
-        if (plugin_info.plugin != nullptr)
-        {
-            plugin_info.plugin->DataRequired();
-            ITMPlugin::MonitorInfo monitor_info;
-            monitor_info.up_speed = values.upBytesPerSecond;
-            monitor_info.down_speed = values.downBytesPerSecond;
-            monitor_info.cpu_usage = values.cpuUsage;
-            monitor_info.memory_usage = values.memoryUsage;
-            monitor_info.gpu_usage = values.gpuUsage;
-            monitor_info.hdd_usage = values.diskUsage;
-            monitor_info.cpu_temperature = values.cpuTemperature;
-            monitor_info.gpu_temperature = values.gpuTemperature;
-            monitor_info.hdd_temperature = values.diskTemperature;
-            monitor_info.cpu_freq = values.cpuFrequency;
-            monitor_info.main_board_temperature = values.boardTemperature;
-            plugin_info.plugin->OnMonitorInfo(monitor_info);
-        }
+        if (!plugin_info.plugin) continue;
+        plugin_info.plugin->DataRequired();
+        plugin_info.plugin->OnMonitorInfo(monitor_info);
     }
-
-    m_samples.Publish(std::move(sample));
-    m_monitor_time_cnt++;
 
     //发送监控信息更新消息
     PostMessage(WM_MONITOR_INFO_UPDATED);
@@ -1368,10 +1226,13 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
     {
         NativeMediaHost::NoteTimer(1);
         const auto& settings = theApp.m_general_data;
+        if (!m_networkSelection)
+            m_networkSelection = NetworkSelection::Select(m_connections, m_interfaceCount, m_connection_selected,
+                theApp.m_cfg_data.m_select_all, theApp.m_cfg_data.m_auto_select);
         m_samples.Request({ settings.monitor_time_span,
             settings.cpu_usage_acquire_method == GeneralSettingData::CA_CPU_TIME,
             settings.IsHardwareEnable(HI_GPU), settings.IsHardwareEnable(HI_HDD),
-            settings.cpu_core_name, settings.hard_disk_name });
+            settings.cpu_core_name, settings.hard_disk_name, m_networkSelection });
         m_sampler.Request();
     }
 
@@ -1656,7 +1517,7 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
 
     if (nIDEvent == DELAY_TIMER)
     {
-        AutoSelect();
+        if (theApp.m_cfg_data.m_auto_select) AutoSelect();
         KillTimer(DELAY_TIMER);
     }
 
@@ -1817,10 +1678,7 @@ void CTrafficMonitorDlg::OnNetworkInfo()
 {
     // TODO: 在此添加命令处理程序代码
     //弹出“连接详情”对话框
-    CNetworkInfoDlg aDlg(m_connections, m_pIfTable->table, m_connection_selected);
-    ////向CNetworkInfoDlg类传递自启动以来已发送和接收的字节数
-    //aDlg.m_in_bytes = m_pIfTable->table[m_connections[m_connection_selected].index].dwInOctets - m_connections[m_connection_selected].in_bytes;
-    //aDlg.m_out_bytes = m_pIfTable->table[m_connections[m_connection_selected].index].dwOutOctets - m_connections[m_connection_selected].out_bytes;
+    CNetworkInfoDlg aDlg(m_connections, m_connection_selected);
     aDlg.m_start_time = m_start_time;
     aDlg.DoModal();
     //SetAlwaysOnTop(); //由于在“连接详情”对话框内设置了取消窗口置顶，所有在对话框关闭后，重新设置窗口置顶
@@ -1900,7 +1758,7 @@ BOOL CTrafficMonitorDlg::OnCommand(WPARAM wParam, LPARAM lParam)
     {
         theApp.m_cfg_data.m_select_all = true;
         theApp.m_cfg_data.m_auto_select = false;
-        m_connection_change_flag = true;
+        m_networkSelection.reset();
     }
     //选择了“选择网络连接”子菜单中项目时的处理
     if (uMsg == ID_SELETE_CONNECTION)   //选择了“自动选择”菜单项
@@ -1909,7 +1767,7 @@ BOOL CTrafficMonitorDlg::OnCommand(WPARAM wParam, LPARAM lParam)
         theApp.m_cfg_data.m_auto_select = true;
         theApp.m_cfg_data.m_select_all = false;
         theApp.SaveConfig();
-        m_connection_change_flag = true;
+        m_networkSelection.reset();
     }
     if (uMsg > ID_SELECT_ALL_CONNECTION && uMsg <= ID_SELECT_ALL_CONNECTION + m_connections.size()) //选择了一个网络连接
     {
@@ -1919,7 +1777,7 @@ BOOL CTrafficMonitorDlg::OnCommand(WPARAM wParam, LPARAM lParam)
         theApp.m_cfg_data.m_auto_select = false;
         theApp.m_cfg_data.m_select_all = false;
         theApp.SaveConfig();
-        m_connection_change_flag = true;
+        m_networkSelection.reset();
     }
 #ifdef DEBUG
     if (uMsg == ID_CMD_TEST)
@@ -2488,9 +2346,12 @@ afx_msg LRESULT CTrafficMonitorDlg::OnTaskbarWndClosed(WPARAM wParam, LPARAM lPa
 
 afx_msg LRESULT CTrafficMonitorDlg::OnMonitorInfoUpdated(WPARAM wParam, LPARAM lParam)
 {
-    m_samples.Consume(theApp.m_readings, theApp.m_general_data.cpu_core_name, theApp.m_general_data.hard_disk_name);
+    const auto action = m_samples.Consume(theApp.m_readings, theApp.m_general_data.cpu_core_name,
+        theApp.m_general_data.hard_disk_name, m_networkSelection);
+    if (action == NetworkSelection::Action::Reload) IniConnection();
+    else if (action == NetworkSelection::Action::Reselect) AutoSelect();
     std::wstring warning;
-    if (wParam) warning = CCommon::LoadText(IDS_HARDWARE_INFO_ACQUIRE_FAILED_ERROR).GetString();
+    if (wParam) warning = L"一次监测采样失败，将在下个采样周期重试。";
 #ifndef WITHOUT_TEMPERATURE
     else
     {

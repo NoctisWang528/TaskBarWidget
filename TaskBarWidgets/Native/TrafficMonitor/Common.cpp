@@ -1052,57 +1052,6 @@ bool CCommon::StringReplace(wstring& str, const wstring& str_old, const wstring&
     return replaced;
 }
 
-template<class T>
-static double _StringSimilarDegree_LD(const T& srcString, const T& matchString)
-{
-    int n = static_cast<int>(srcString.size());
-    int m = static_cast<int>(matchString.size());
-    //int[, ] d = new int[n + 1, m + 1]; // matrix
-    vector<vector<int>> d(n + 1, vector<int>(m + 1));
-    int cost; // cost
-    // Step 1（如果其中一个字符串长度为0，则相似度为1）？
-    //if (n == 0) return (double)m / max(srcString.size(), matchString.size());
-    //if (m == 0) return (double)n / max(srcString.size(), matchString.size());
-    if (n == 0 || m == 0) return 0.0;   //如果其中一个字符串长度为0，则相似度为0
-    // Step 2
-    for (int i = 0; i <= n; i++)
-    {
-        d[i][0] = i;
-    }
-    for (int j = 0; j <= m; j++)
-    {
-        d[0][j] = j;
-    }
-    // Step 3
-    for (int i = 1; i <= n; i++)
-    {
-        //Step 4
-        for (int j = 1; j <= m; j++)
-        {
-            // Step 5
-            cost = (matchString.substr(j - 1, 1) == srcString.substr(i - 1, 1) ? 0 : 1);
-            // Step 6
-            d[i][j] = min(min(d[i - 1][j] + 1, d[i][j - 1] + 1), d[i - 1][j - 1] + cost);
-        }
-    }
-
-    // Step 7
-    double ds = 1 - (double)d[n][m] / max(srcString.size(), matchString.size());
-
-    return ds;
-}
-
-
-double CCommon::StringSimilarDegree_LD(const std::string& srcString, const std::string& matchString)
-{
-    return _StringSimilarDegree_LD(srcString, matchString);
-}
-
-double CCommon::StringSimilarDegree_LD(const std::wstring& srcString, const std::wstring& matchString)
-{
-    return _StringSimilarDegree_LD(srcString, matchString);
-}
-
 void CCommon::SetThreadLanguage(WORD language)
 {
     if (language != 0)

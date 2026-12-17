@@ -4,6 +4,7 @@
 #include "stdafx.h"
 #include "TrafficMonitor.h"
 #include "NetworkInfoDlg.h"
+#include "NetworkCounters.h"
 #include "afxdialogex.h"
 
 
@@ -11,8 +12,8 @@
 
 IMPLEMENT_DYNAMIC(CNetworkInfoDlg, CBaseDialog)
 
-CNetworkInfoDlg::CNetworkInfoDlg(vector<NetWorkConection>& adapters, MIB_IFROW* pIfRow, int connection_selected, CWnd* pParent /*=NULL*/)
-    : CBaseDialog(IDD_NETWORK_INFO_DIALOG, pParent), m_connections(adapters), m_pIfRow(pIfRow), m_connection_selected(connection_selected)
+CNetworkInfoDlg::CNetworkInfoDlg(const vector<NetWorkConection>& adapters, int connection_selected, CWnd* pParent /*=NULL*/)
+    : CBaseDialog(IDD_NETWORK_INFO_DIALOG, pParent), m_connections(adapters), m_connection_selected(connection_selected)
 {
     m_current_connection = connection_selected;
 }
@@ -25,7 +26,13 @@ CNetworkInfoDlg::~CNetworkInfoDlg()
 void CNetworkInfoDlg::ShowInfo()
 {
     CString temp;
-    MIB_IFROW& network_info = GetConnectIfTable(m_connection_selected);
+    // Resolve the selected identity for this page. A catalog rebuild in the
+    // owning window cannot invalidate either this row or the copied adapters.
+    const auto connection = GetConnection(m_connection_selected);
+    NetworkTable table;
+    const auto* current = table.Read(GetIfTable)
+        ? table.Find(connection.index, connection.interfaceIndex, connection.description_2) : nullptr;
+    const auto network_info = current ? *current : MIB_IFROW{};
     //接口名
     m_info_list.SetItemText(0, 1, network_info.wszName);
     //接口描述
@@ -64,11 +71,11 @@ void CNetworkInfoDlg::ShowInfo()
     }
     m_info_list.SetItemText(4, 1, temp);
     //IP地址
-    m_info_list.SetItemText(5, 1, GetConnection(m_connection_selected).ip_address.c_str());
+    m_info_list.SetItemText(5, 1, connection.ip_address.c_str());
     //子网掩码
-    m_info_list.SetItemText(6, 1, GetConnection(m_connection_selected).subnet_mask.c_str());
+    m_info_list.SetItemText(6, 1, connection.subnet_mask.c_str());
     //默认网关
-    m_info_list.SetItemText(7, 1, GetConnection(m_connection_selected).default_gateway.c_str());
+    m_info_list.SetItemText(7, 1, connection.default_gateway.c_str());
     //连接状态
     switch (network_info.dwOperStatus)
     {
@@ -104,22 +111,27 @@ void CNetworkInfoDlg::ShowInfo()
     m_info_list.SetItemText(10, 1, temp);
     //自程序启动以来已接收字节数
     unsigned __int64 in_bytes_since_start;
-    in_bytes_since_start = network_info.dwInOctets - GetConnection(m_connection_selected).in_bytes;
+    in_bytes_since_start = network_info.dwInOctets >= connection.in_bytes ? network_info.dwInOctets - connection.in_bytes : 0;
     temp.Format(_T("%s (%s)"), CCommon::IntToString(in_bytes_since_start, true, true), CCommon::DataSizeToString(in_bytes_since_start));
     m_info_list.SetItemText(11, 1, temp);
     //自程序启动以来已发送字节数
     unsigned __int64 out_bytes_since_start;
-    out_bytes_since_start = network_info.dwOutOctets - GetConnection(m_connection_selected).out_bytes;
+    out_bytes_since_start = network_info.dwOutOctets >= connection.out_bytes ? network_info.dwOutOctets - connection.out_bytes : 0;
     temp.Format(_T("%s (%s)"), CCommon::IntToString(out_bytes_since_start, true, true), CCommon::DataSizeToString(out_bytes_since_start));
     m_info_list.SetItemText(12, 1, temp);
+    if (!current)
+    {
+        m_info_list.SetItemText(1, 1, CCommon::StrToUnicode(connection.description_2.c_str()).c_str());
+        for (int index : { 0, 2, 3, 4, 8, 9, 10, 11, 12 }) m_info_list.SetItemText(index, 1, L"—");
+    }
 
     //显示当前选择指示
     CString str;
-    str.Format(_T("%d/%d"), m_connection_selected + 1, m_connections.size());
+    str.Format(_T("%d/%d"), m_connections.empty() ? 0 : m_connection_selected + 1, static_cast<int>(m_connections.size()));
     SetDlgItemText(IDC_INDEX_STATIC, str);
     CFont* font = GetFont();
     CWnd* index_static = GetDlgItem(IDC_INDEX_STATIC);
-    if (m_current_connection == m_connection_selected && !theApp.m_cfg_data.m_select_all)
+    if (current && m_current_connection == m_connection_selected && !theApp.m_cfg_data.m_select_all)
         index_static->SetFont(&m_font_bold);
     else
         index_static->SetFont(font);
@@ -134,18 +146,6 @@ void CNetworkInfoDlg::GetProgramElapsedTime()
     CString temp;
     temp.Format(CCommon::LoadText(IDS_HOUR_MINUTE_SECOND), time.wHour, time.wMinute, time.wSecond);
     m_info_list.SetItemText(13, 1, temp);
-}
-
-MIB_IFROW& CNetworkInfoDlg::GetConnectIfTable(int connection_index)
-{
-    static MIB_IFROW nouse{};
-    if (connection_index >= 0 && connection_index < static_cast<int>(m_connections.size()))
-    {
-        int index = m_connections[connection_index].index;
-        if (m_pIfRow != nullptr)
-            return m_pIfRow[index];
-    }
-    return nouse;
 }
 
 NetWorkConection CNetworkInfoDlg::GetConnection(int connection_index)

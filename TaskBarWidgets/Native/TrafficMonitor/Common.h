@@ -172,13 +172,6 @@ public:
     //字符串替换
     static bool StringReplace(wstring& str, const wstring& str_old, const wstring& str_new);
 
-    /// <summary>
-    /// 字符串相似度算法-编辑距离法
-    /// </summary>
-    /// <returns>返回的值为0~1，越大相似度越高</returns>
-    static double StringSimilarDegree_LD(const std::string& srcString, const std::string& matchString);
-    static double StringSimilarDegree_LD(const std::wstring& srcString, const std::wstring& matchString);
-    
     //设置线程语言
     static void SetThreadLanguage(WORD language);
 

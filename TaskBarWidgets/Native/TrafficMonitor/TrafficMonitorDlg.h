@@ -27,6 +27,7 @@
 #include <chrono>
 #include <mutex>
 #include "MonitorReadings.h"
+#include "NetworkCounters.h"
 #include "MonitorWorker.h"
 
 // CTrafficMonitorDlg 对话框
@@ -65,16 +66,14 @@ protected:
     CTaskBarDlg* m_tBarDlg{};     //任务栏窗口的指针
 
     vector<NetWorkConection> m_connections; //保存获取到的要显示到“选择网卡”菜单项中的所有网络连接
-    // Settings must not enumerate the acquisition thread's live connection vector.
+    // Settings IPC sees names only. The window owns the menu and adapter catalog.
     mutable std::mutex m_network_names_mutex;
     std::vector<std::string> m_network_names;
-    MIB_IFTABLE* m_pIfTable;
-    DWORD m_dwSize{};	//m_pIfTable的大小
-    int m_connection_selected{ 0 }; //要显示流量的连接的序号
-    unsigned __int64 m_in_bytes{};        //当前已接收的字节数
-    unsigned __int64 m_out_bytes{};   //当前已发送的字节数
-    unsigned __int64 m_last_in_bytes{}; //上次已接收的字节数
-    unsigned __int64 m_last_out_bytes{};    //上次已发送的字节数
+    int m_connection_selected{};
+    size_t m_interfaceCount{};
+    std::shared_ptr<const NetworkSelection::Plan> m_networkSelection;
+    NetworkTable m_samplingTable;
+    NetworkCounters m_networkCounters;
 
     CCPUUsage m_cpu_usage_helper;
     CPdhCpuFreq m_cpu_freq_helper;
@@ -82,7 +81,6 @@ protected:
     CPdhDiskUsage m_disk_usage_helper;
 
     MonitorExchange m_samples;
-    std::chrono::steady_clock::time_point m_lastNetworkSample{};
 
     bool m_first_start{ true };     //初始时为true，在定时器第一次启动后置为flase
 
@@ -118,7 +116,6 @@ protected:
     unsigned int m_timer_cnt{};     //定时器触发次数（自程序启动以来的秒数）
     unsigned int m_taskbar_timer_cnt{0}; //适用于TaskBarDlg的定时器触发次数（自程序启动以来的秒数）
     unsigned int m_monitor_time_cnt{};
-    int m_zero_speed_cnt{}; //如果检测不到网速，该变量就会自加
     int m_insert_to_taskbar_cnt{};  //用来统计尝试嵌入任务栏的次数
     int m_cannot_insert_to_task_bar_warning{ true };   //指示是否会在无法嵌入任务栏时弹出提示框
 
@@ -137,7 +134,6 @@ protected:
 
     CToolTipCtrl m_tool_tips;
 
-    bool m_connection_change_flag{ false };     //如果执行过IniConnection()函数，该flag会置为true
     bool m_is_foreground_fullscreen{ false };   //指示前台窗口是否正在全局显示
     bool m_menu_popuped{ false };               //指示当前是否有菜单处于弹出状态
 
@@ -161,12 +157,11 @@ protected:
     void CheckWindowPos(bool screen_changed = false);          //测试窗口的位置，如窗口的位置在屏幕外，则移动窗口使其全部都在屏幕内，并返回新位置
     void GetScreenSize();           //获取屏幕的大小
 
-    void AutoSelect();
+    void AutoSelect(const NetworkTable* current = nullptr);
     //void UpdateConnections();
     //自动选择连接
     void IniConnection();   //初始化连接
 
-    MIB_IFROW GetConnectIfTable(int connection_index);    //获取当前选择的网络连接的MIB_IFROW对象。connection_index为m_connections中的索引
     NetWorkConection GetConnection(int connection_index); //获取当前选择的网络连接的NetWorkConection对象。connection_index为m_connections中的索引
 
     void IniConnectionMenu(CMenu* pMenu);   //初始化“选择网络连接”菜单
