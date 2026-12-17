@@ -138,4 +138,33 @@ public sealed class PlayerSourceContractTests
         Assert.Equal("Spotify", recognition.Resolve("Spotify-QQMusic"));
         Assert.False(recognition.TryResolveSession("Kugou.exe", out _));
     }
+
+    [Fact]
+    public void SourceChoicesApplyTheSameRecognitionFilterAsSessionSelection()
+    {
+        string[] enabled = ["Netease", "Browser", "My.Player"];
+        string[] custom = ["My.Player", "Disabled.Player"];
+        var recognition = new PlayerRecognition(null, enabled, custom);
+
+        var choices = SmtcMusicSessionProvider.ResolveSourceChoices(
+            [
+                "QQMusic.exe",
+                "cloudmusic.exe",
+                "msedge.exe",
+                "unknown.app",
+                "My.Player",
+                "Disabled.Player",
+                "explorer.exe",
+                null, "", "cloudmusic.exe"
+            ],
+            recognition);
+
+        Assert.Equal(
+            new[] { "cloudmusic.exe", "msedge.exe", "unknown.app", "My.Player" },
+            choices.Select(choice => choice.Id).ToArray());
+        Assert.Equal("Netease", choices[0].Name);
+        Assert.Equal("Browser", choices[1].Name);
+        Assert.Equal("unknown.app", choices[2].Name);
+        Assert.Equal("My.Player", choices[3].Name);
+    }
 }

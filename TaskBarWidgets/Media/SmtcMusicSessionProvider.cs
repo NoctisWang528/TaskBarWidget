@@ -1104,20 +1104,30 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         }
 
         var recognition = _recognition;
-        var sources = GetSessionsCached(manager)
-            .Select(session => new TaskBarWidgets.Media.Integration.MediaSourceChoice(
-                session.SourceAppUserModelId,
-                MediaSourcePolicy.IsDouyin(session.SourceAppUserModelId)
-                    ? "抖音"
-                    : recognition.Resolve(session.SourceAppUserModelId)))
-            .DistinctBy(source => source.Id)
-            .ToArray();
+        var sessions = GetSessionsCached(manager);
+        var sources = ResolveSourceChoices(sessions.Select(session => session.SourceAppUserModelId), recognition);
         lock (_eventGate)
         {
+            // A changed preference or session list can invalidate the cache during enumeration.
+            if (!ReferenceEquals(recognition, _recognition) || !ReferenceEquals(sessions, _sessionCache) ||
+                !_sessionCacheValid) return sources;
             _sourceChoicesCache = sources;
             _sourceChoicesCacheValid = true;
         }
         return sources;
+    }
+
+    internal static IReadOnlyList<TaskBarWidgets.Media.Integration.MediaSourceChoice> ResolveSourceChoices(
+        IEnumerable<string?> sourceIds,
+        PlayerRecognition recognition)
+    {
+        var choices = new List<TaskBarWidgets.Media.Integration.MediaSourceChoice>();
+        foreach (var id in sourceIds.Distinct(StringComparer.Ordinal))
+        {
+            if (id is null || !recognition.TryResolveSession(id, out var source)) continue;
+            choices.Add(new(id, MediaSourcePolicy.IsDouyin(id) ? "抖音" : source));
+        }
+        return choices.ToArray();
     }
 
     private SessionPlaybackState GetSessionPlaybackState(
