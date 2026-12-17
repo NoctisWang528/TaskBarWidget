@@ -36,7 +36,7 @@ public sealed partial class SettingsWindow
     {
         // Preserve the ability to configure a known offline device, but prefer a connected one.
         if (_layout is null || PeripheralChoices().Where(choice => choice.Available)
-            .OrderBy(choice => choice.Disconnected).FirstOrDefault() is not { } next)
+            .OrderBy(choice => choice.Local).ThenBy(choice => choice.Disconnected).FirstOrDefault() is not { } next)
             return false;
 
         // Resolve at drop time, never at pointer-down. Inventory may have changed during capture.
@@ -53,7 +53,7 @@ public sealed partial class SettingsWindow
     private ComboBox PeripheralSelector()
     {
         var selector = new ComboBox {
-            Header = "外设", PlaceholderText = "未检测到此设备",
+            Header = "设备", PlaceholderText = "未检测到此设备",
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
         AutomationProperties.SetAutomationId(selector, "taskbar-peripheral-device");
@@ -65,7 +65,9 @@ public sealed partial class SettingsWindow
     private static void UpdatePeripheralSelector(ComboBox selector, List<PeripheralModuleChoice> choices, string id, bool enabled)
     {
         // Keep the menu stable while SelectionChanged commits a position exchange.
-        var ordered = choices.OrderBy(choice => choice.Name, StringComparer.CurrentCulture).ThenBy(choice => choice.Id, StringComparer.Ordinal).ToArray();
+        var ordered = choices.Where(choice => !choice.Local || choice.Detected || choice.InUse)
+            .OrderBy(choice => choice.Local).ThenBy(choice => choice.Name, StringComparer.CurrentCulture)
+            .ThenBy(choice => choice.Id, StringComparer.Ordinal).ToArray();
         if (!selector.Items.OfType<ComboBoxItem>().Select(item => (string)item.Tag).SequenceEqual(ordered.Select(choice => choice.Id)))
         {
             selector.Items.Clear();

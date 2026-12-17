@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "BatteryItem.h"
+#include "../BatteryReadings.h"
 #include "DataManager.h"
 #include "DrawCommon.h"
 #include "GdiPlusTool.h"
@@ -13,7 +14,7 @@ const wchar_t* CBatteryItem::GetItemName() const
 
 const wchar_t* CBatteryItem::GetItemId() const
 {
-    return L"b5R30ITQ";
+    return BatteryReadings::System;
 }
 
 const wchar_t* CBatteryItem::GetItemLableText() const

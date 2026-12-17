@@ -112,7 +112,7 @@ public sealed partial class SettingsWindow
                 });
                 UpdateModuleLane(_moduleDropTargets[row], buttons.ToArray());
             }
-            var unused = modules?[-1].Where(module => !module.IsPeripheral).ToList() ?? [];
+            var unused = modules?[-1].Where(module => !module.IsBattery).ToList() ?? [];
             if (available.Items.Count != unused.Count + 1 ||
                 !available.Items.OfType<PointerDragButton>().Skip(1).Select(button => ((string)button.Tag, button.DragLabel))
                     .SequenceEqual(unused.Select(module => (module.Id, module.Name))))
@@ -123,7 +123,7 @@ public sealed partial class SettingsWindow
             peripheral.IsEnabled = choices.Any(choice => choice.Available);
             peripheralHint.Text = _native.HasMissingModuleEdits ? "部分外设已离线，重新检测到设备后将继续保存更改。" :
                 peripheral.IsEnabled ? "可重复添加「外设电量」，点按已添加的模块选择设备和文字。" :
-                choices.Any(choice => choice.Detected) ? "已添加所有检测到的外设。移除后可重新添加。" :
+                choices.Any(choice => choice.Detected) ? "可用的电量模块已全部添加。移除后可重新添加。" :
                 CurrentPeripheralInventory is null ? "等待外设列表…" :
                 "未检测到可用外设。接入设备后即可添加外设电量。";
             if (restoreFocus && focused!.FocusState == FocusState.Unfocused) FocusModule(focused.Tag as string);
@@ -389,8 +389,8 @@ public sealed partial class SettingsWindow
         var module = _layout.Modules.FirstOrDefault(item => item.Id == id);
         if (module is null) return;
         var title = BeginProperties(module.Name, () => FocusModule(id));
-        if (module.IsPeripheral) _properties.Children.Add(Copy("标签跟随设备。选择已添加的设备可交换位置。"));
-        var device = module.IsPeripheral ? PeripheralSelector() : null;
+        if (module.IsBattery) _properties.Children.Add(Copy("标签跟随设备。选择已添加的设备可交换位置。"));
+        var device = module.IsBattery ? PeripheralSelector() : null;
         var fields = new StackPanel { Spacing = _properties.Spacing };
         _properties.Children.Add(fields);
         _properties.Children.Add(UiThemeStyles.Apply(new Border { Height = 1, Margin = new Thickness(0, 6, 0, 0) }, "SettingsRule"));
@@ -426,7 +426,7 @@ public sealed partial class SettingsWindow
         void RefreshDrawerLayout()
         {
             var choices = device is null ? null : PeripheralChoices();
-            if (choices is not null)
+            if (choices is not null && id.StartsWith(DisplayModule.PeripheralPrefix, StringComparison.Ordinal))
             {
                 var canonical = DisplayModule.PeripheralPrefix + _media.PeripheralId(id[DisplayModule.PeripheralPrefix.Length..]);
                 if (choices.Any(item => item.Id == canonical)) id = canonical;

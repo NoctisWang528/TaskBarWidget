@@ -195,6 +195,8 @@ protected:
    //  vertical: 如果为true，则标签和数值上下显示
     void DrawPluginItem(IDrawCommon& drawer, IPluginItem* item, CRect rect, int label_width, bool vertical = false);
 
+    void DrawItemContent(IDrawCommon& drawer, CommonDisplayItem content, CRect rect,
+        int label_width, bool vertical, ITMPlugin* plugin = nullptr);
     void MoveWindow(CRect rect);
 
 public:

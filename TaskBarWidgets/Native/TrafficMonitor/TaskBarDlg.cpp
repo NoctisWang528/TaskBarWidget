@@ -13,6 +13,7 @@
 #include "WindowsWebExperienceDetector.h"
 #include "TaskbarHelper.h"
 #include "TaskbarRowLayout.h"
+#include "../Builtins/BatteryReadings.h"
 
 #ifdef DEBUG
 // DX调试信息捕获
@@ -247,23 +248,6 @@ void CTaskBarDlg::DrawStatusRing(IDrawCommon& drawer)
 
 void CTaskBarDlg::DrawDisplayItem(IDrawCommon& drawer, DisplayItem type, CRect rect, int label_width, bool vertical)
 {
-    //设置要绘制的文本颜色
-    const auto [label_color, text_color] = theApp.m_taskbar_data.ItemColors(type);
-
-    //设置标签和数值的矩形区域
-    CRect rect_label{ rect };
-    CRect rect_value{ rect };
-    if (!vertical)
-    {
-        rect_label.right = rect_label.left + label_width;
-        rect_value.left = rect_label.right;
-    }
-    else if (label_width != 0)
-    {
-        rect_label.bottom = rect_label.top + (rect_label.Height() / 2);
-        rect_value.top = rect_label.bottom;
-    }
-
     // 绘制状态条
     if (type == TDI_CPU || type == TDI_MEMORY || type == TDI_GPU_USAGE || type == TDI_CPU_TEMP
         || type == TDI_GPU_TEMP || type == TDI_HDD_TEMP || type == TDI_MAIN_BOARD_TEMP || type == TDI_HDD_USAGE
@@ -327,19 +311,7 @@ void CTaskBarDlg::DrawDisplayItem(IDrawCommon& drawer, DisplayItem type, CRect r
         }
     }
 
-    //绘制标签
-    if (label_width > 0)
-    {
-        wstring str_label = theApp.m_taskbar_data.disp_str.GetConst(type);
-        drawer.DrawWindowText(rect_label, str_label.c_str(), label_color, (vertical ? IDrawCommon::Alignment::CENTER : IDrawCommon::Alignment::LEFT));
-    }
-
-    //绘制数值
-    IDrawCommon::Alignment value_alignment{ theApp.m_taskbar_data.value_right_align ? IDrawCommon::Alignment::RIGHT : IDrawCommon::Alignment::LEFT };      //数值的对齐方式
-    if (vertical)
-        value_alignment = IDrawCommon::Alignment::CENTER;
-    CString str_value = CommonDisplayItem(type).GetItemValueText(false);
-    drawer.DrawWindowText(rect_value, str_value, text_color, value_alignment);
+    DrawItemContent(drawer, type, rect, label_width, vertical);
 }
 
 void CTaskBarDlg::DrawPluginItem(IDrawCommon& drawer, IPluginItem* item, CRect rect, int label_width, bool vertical)
@@ -368,14 +340,28 @@ void CTaskBarDlg::DrawPluginItem(IDrawCommon& drawer, IPluginItem* item, CRect r
         }
     }
 
-    //设置要绘制的文本颜色
-    const auto [label_text_color, value_text_color] = theApp.m_taskbar_data.ItemColors(item);
-
     if (plugin != nullptr && plugin->GetAPIVersion() >= 2)
-    {
         plugin->OnExtenedInfo(ITMPlugin::EI_DRAW_TASKBAR_WND, L"1");
+    DrawItemContent(drawer, item, rect, label_width, vertical, plugin);
+}
+
+void CTaskBarDlg::DrawItemContent(IDrawCommon& drawer, CommonDisplayItem content, CRect rect,
+    int label_width, bool vertical, ITMPlugin* plugin)
+{
+    const auto [label_text_color, value_text_color] = theApp.m_taskbar_data.ItemColors(content);
+    if (label_width > 0)
+    {
+        CRect label = rect;
+        if (vertical)
+            rect.top = label.bottom = label.top + label.Height() / 2;
+        else
+            rect.left = label.right = label.left + label_width;
+        drawer.DrawWindowText(label, theApp.m_taskbar_data.disp_str.GetConst(content).c_str(), label_text_color,
+            vertical ? IDrawCommon::Alignment::CENTER : IDrawCommon::Alignment::LEFT);
     }
-    if (item->IsCustomDraw())
+
+    auto* item = content.PluginItem();
+    if (item && item->IsCustomDraw())
     {
         //根据背景色的亮度判断深色还是浅色模式
         const COLORREF& bk{ theApp.m_taskbar_data.back_color };
@@ -408,34 +394,12 @@ void CTaskBarDlg::DrawPluginItem(IDrawCommon& drawer, IPluginItem* item, CRect r
         }
         if (plugin != nullptr && plugin->GetAPIVersion() >= 8)
             item->DrawItemEx(&drawer, rect.left, rect.top, rect.Width(), rect.Height(), background_brightness < 128);
+        return;
     }
-    else
-    {
-        CRect rect_label, rect_value;
-        rect_label = rect_value = rect;
-        if (label_width > 0)
-        {
-            if (!vertical)
-            {
-                rect_label = rect_value = rect;
-                rect_label.right = rect_label.left + label_width;
-                rect_value.left = rect_label.right;
-            }
-            else
-            {
-                rect_label.bottom = rect_label.top + rect.Height() / 2;
-                rect_value.top = rect_label.bottom;
-            }
-        }
-        //画标签
-        CString lable_text = theApp.m_taskbar_data.disp_str.GetConst(item).c_str();
-        drawer.DrawWindowText(rect_label, lable_text, label_text_color, (vertical ? IDrawCommon::Alignment::CENTER : IDrawCommon::Alignment::LEFT));
-        //画数值
-        IDrawCommon::Alignment value_alignment{ theApp.m_taskbar_data.value_right_align ? IDrawCommon::Alignment::RIGHT : IDrawCommon::Alignment::LEFT };      //数值的对齐方式
-        if (vertical)
-            value_alignment = IDrawCommon::Alignment::CENTER;
-        drawer.DrawWindowText(rect_value, item->GetItemValueText(), value_text_color, value_alignment);
-    }
+
+    const auto alignment = vertical ? IDrawCommon::Alignment::CENTER :
+        theApp.m_taskbar_data.value_right_align ? IDrawCommon::Alignment::RIGHT : IDrawCommon::Alignment::LEFT;
+    drawer.DrawWindowText(rect, content.GetItemValueText(false), value_text_color, alignment);
 }
 
 void CTaskBarDlg::MoveWindow(CRect rect)
@@ -741,17 +705,14 @@ void CTaskBarDlg::CalculateWindowSize()
                 int& label_width{ item_widths[*iter].label_width };
                 //数值宽度
                 int& value_width{ item_widths[plugin].value_width };
-                if (plugin->IsCustomDraw())
-                {
-                    label_width = 0;
-                    value_width = theApp.m_plugins.GetItemWidth(plugin, m_pDC);
-                }
-                else
-                {
-                    CString lable_text = theApp.m_taskbar_data.disp_str.GetConst(plugin).c_str();
-                    label_width = m_pDC->GetTextExtent(lable_text).cx;
-                    value_width = m_pDC->GetTextExtent(plugin->GetItemValueSampleText()).cx;
-                }
+                const bool custom = plugin->IsCustomDraw();
+                const auto& label = theApp.m_taskbar_data.disp_str.GetConst(plugin);
+                // Only the system battery opts into a host label ahead of custom artwork.
+                const bool drawLabel = !custom || (plugin->GetItemId() == std::wstring_view(BatteryReadings::System)
+                    && label.find_first_not_of(L" \t") != std::wstring::npos);
+                label_width = drawLabel ? m_pDC->GetTextExtent(label.c_str()).cx : 0;
+                value_width = custom ? theApp.m_plugins.GetItemWidth(plugin, m_pDC)
+                    : m_pDC->GetTextExtent(plugin->GetItemValueSampleText()).cx;
             }
         }
         else

@@ -456,7 +456,8 @@ public sealed partial class SettingsWindow : Window
         _nativeSchemaVersion++;
         _native.Readback(fields.OfType<JsonObject>().Select(field => new KeyValuePair<string, JsonNode?>(Text(field["key"]), field["value"])), saved, preservePending);
         var modules = fields.OfType<JsonObject>().Where(field => Text(field["key"]).StartsWith("items.") && Text(field["key"]).EndsWith(".label"))
-            .Select(field => new DisplayModule(Text(field["itemId"], Text(field["key"]).Split('.')[1]), Text(field["itemName"], Text(field["label"])), Text(field["sampleValue"], "42"), field["doubleLineExclusive"]?.ToString() == "true")).ToList();
+            .Select(field => new DisplayModule(Text(field["itemId"], Text(field["key"]).Split('.')[1]), Text(field["itemName"], Text(field["label"])), Text(field["sampleValue"], "42"),
+                field["doubleLineExclusive"]?.ToString() == "true", field["batterySource"]?.ToString(), field["batteryPresent"]?.ToString() == "true")).ToList();
         _layout = new ModuleLayout(_native, modules);
     }
     private async Task SaveAsync()

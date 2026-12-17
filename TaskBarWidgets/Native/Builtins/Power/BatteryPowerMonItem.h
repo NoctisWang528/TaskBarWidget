@@ -2,6 +2,7 @@
 #include "PluginInterface.h"
 #include "pch.h"
 #include "BatteryInfoHandler.h"
+#include "../BatteryReadings.h"
 #include "DataManager.h"
 #include "ValueUnitStringFormatter.h"
 #pragma once
@@ -110,7 +111,7 @@ public:
 		return g_data.StringRes(IDS_PLUGIN_BATTERY_PERCENTAGE_ITEM_NAME);
 	};
 	virtual const wchar_t* GetItemId() const override {
-		return L"BatteryPercentageMon";
+		return BatteryReadings::Percent;
 	};
 	virtual const wchar_t* GetItemLableText() const override {
 		return  g_data.StringRes(IDS_BATTERY_DISPLAY_LABEL);
@@ -140,7 +141,7 @@ public:
 		return g_data.StringRes(IDS_PLUGIN_BATTERY_CAPACITY_ITEM_NAME);
 	};
 	virtual const wchar_t* GetItemId() const override {
-		return L"BatteryCapacityMon";
+		return BatteryReadings::Capacity;
 	};
 	virtual const wchar_t* GetItemLableText() const override {
 		return  g_data.StringRes(IDS_BATTERY_CAPACITY_DISPLAY_LABEL);

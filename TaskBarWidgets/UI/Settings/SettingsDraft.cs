@@ -149,15 +149,16 @@ internal sealed class SettingsDraft
     internal sealed record SaveSnapshot(long Revision, Dictionary<string, JsonNode?> Values);
 }
 
-internal sealed record DisplayModule(string Id, string Name, string Sample, bool DoubleLineExclusive = false)
+internal sealed record DisplayModule(string Id, string Name, string Sample, bool DoubleLineExclusive = false,
+    string? LocalBatterySource = null, bool BatteryPresent = false)
 {
     internal const string PeripheralPrefix = "builtin_peripheral_";
-    internal bool IsPeripheral => Id.StartsWith(PeripheralPrefix, StringComparison.Ordinal);
-    internal string? DeviceId => IsPeripheral && SettingsDraft.ValidPeripheralId(Id[PeripheralPrefix.Length..])
+    internal bool IsBattery => LocalBatterySource is not null || DeviceId is not null;
+    internal string? DeviceId => Id.StartsWith(PeripheralPrefix, StringComparison.Ordinal) && SettingsDraft.ValidPeripheralId(Id[PeripheralPrefix.Length..])
         ? Id[PeripheralPrefix.Length..] : null;
 }
 
-internal sealed record PeripheralModuleChoice(string Id, string Name, bool Detected, bool InUse, bool Disconnected)
+internal sealed record PeripheralModuleChoice(string Id, string Name, bool Detected, bool InUse, bool Disconnected, bool Local = false)
 {
     public bool Available => Detected && !InUse;
     public string DisplayName => Name + (!Detected ? "（未检测到）" : Disconnected ? "（已断开）" : "");
@@ -257,22 +258,27 @@ internal sealed class ModuleLayout(SettingsDraft draft, IReadOnlyList<DisplayMod
             .Select(group => group.FirstOrDefault(item => item.DeviceId == group.Key) ?? group.First()).ToList();
         var names = choices.GroupBy(item => item.Name, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Select(item => item.Id).Order(StringComparer.Ordinal).ToList());
-        return choices.Select(item => {
+        var remote = choices.Select(item => {
             var device = canonical(item.DeviceId!);
             var matches = names[item.Name];
             var name = string.IsNullOrWhiteSpace(item.Name) ? "未命名设备" : item.Name;
             if (matches.Count > 1) name += $" ({matches.IndexOf(item.Id) + 1})";
             return new PeripheralModuleChoice(item.Id, name, inventory?.Contains(device) == true, used.Contains(device),
                 disconnected?.Contains(device) == true);
-        }).ToList();
+        });
+        // The native schema owns system formats. They have no device ID or discovery lifecycle.
+        var local = modules.Where(item => item.LocalBatterySource is not null)
+            .Select(item => new PeripheralModuleChoice(item.Id, item.LocalBatterySource!, item.BatteryPresent,
+                Enabled(item.Id), false, Local: true));
+        return remote.Concat(local).ToList();
     }
 
     public bool ReplacePeripheral(string id, PeripheralModuleChoice replacement)
     {
         if (!replacement.Detected || replacement.Id == id || !Enabled(id) ||
             Enabled(replacement.Id) != replacement.InUse ||
-            !modules.Any(item => item.Id == id && item.DeviceId is not null) ||
-            !modules.Any(item => item.Id == replacement.Id && item.DeviceId is not null)) return false;
+            !modules.Any(item => item.Id == id && item.IsBattery) ||
+            !modules.Any(item => item.Id == replacement.Id && item.IsBattery)) return false;
 
         // Exchange positions only. Keep the saved two-row assignment even in single-row mode.
         var next = replacement.Id;
@@ -315,7 +321,7 @@ internal sealed class ModuleLayout(SettingsDraft draft, IReadOnlyList<DisplayMod
         foreach (var list in rows) list.RemoveAll(module => module.Id == id);
         rows[row].Insert(Math.Clamp(insertionIndex, 0, rows[row].Count), item);
         draft.Set(Key(id, "show"), true);
-        if (!SingleRow || !item.IsPeripheral) draft.Set(Key(id, "row"), row);
+        if (!SingleRow || !item.IsBattery) draft.Set(Key(id, "row"), row);
         var active = rows.SelectMany(list => list).ToList();
         var full = active.Concat(Ordered().Where(module => active.All(shown => shown.Id != module.Id))).ToList();
         SetOrder(full);

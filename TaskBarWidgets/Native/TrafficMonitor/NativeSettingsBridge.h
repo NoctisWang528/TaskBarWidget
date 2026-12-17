@@ -5,6 +5,7 @@
 #include "TaskbarHelper.h"
 #include "TaskbarStatusRing.h"
 #include "auto_start_helper.h"
+#include "../Builtins/BatteryReadings.h"
 #include "../Builtins/Weather/WeatherService.h"
 #include "../Builtins/Peripherals/PeripheralTaskbar.h"
 #include "../Ipc/PeripheralAliasesJson.h"
@@ -178,6 +179,8 @@ public:
         String(L"taskbar.double_click_exe", L"应用程序路径", L"doubleClick", taskbar.double_click_exe,
             [this](const std::wstring& value) { taskbar.double_click_exe = TaskbarDoubleClick::NormalizeApplicationPath(value); });
         for(const auto& item:theApp.m_plugins.AllDisplayItemsWithPlugins()) items.push_back(item);
+        SYSTEM_POWER_STATUS power{};
+        const bool batteryPresent = GetSystemPowerStatus(&power) && BatteryReadings::Present(power);
         ranks.resize(items.size());
         const auto& order=taskbar.item_order.GetItemOrderConst();
         int legacy_row=0;
@@ -203,6 +206,11 @@ public:
             });
             row.descriptor.SetNamedValue(L"min",JsonValue::CreateNumberValue(0));row.descriptor.SetNamedValue(L"max",JsonValue::CreateNumberValue(1));
             String(prefix+L".label",label+L" · 标签",L"items",taskbar.disp_str.Get(item));
+            if (const auto source = item.IsPlugin() ? BatteryReadings::SourceName(item.PluginItem()->GetItemId()) : nullptr)
+            {
+                fields.back().descriptor.SetNamedValue(L"batterySource", Text(source));
+                fields.back().descriptor.SetNamedValue(L"batteryPresent", JsonValue::CreateBooleanValue(batteryPresent));
+            }
             Color(prefix+L".labelColor",label+L" · 标签颜色",L"items",taskbar.text_colors[item].label); Color(prefix+L".valueColor",label+L" · 数值颜色",L"items",taskbar.text_colors[item].value);
         }
         Boolean(L"network.autoSelect",L"自动选择活动网卡",L"network",config.m_auto_select); Boolean(L"network.selectAll",L"统计全部网卡",L"network",config.m_select_all);

@@ -18,6 +18,7 @@ public sealed partial class SettingsWindow
         const string second = DisplayModule.PeripheralPrefix + "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
         const string third = DisplayModule.PeripheralPrefix + "cccccccccccccccccccccccccccccccc";
         const string battery = "builtin_b5R30ITQ", power = "builtin_BatteryPowerMon";
+        const string percent = "builtin_BatteryPercentageMon", capacity = "builtin_BatteryCapacityMon";
         var original = _schema;
         var pending = _native.Pending.ToArray();
         var mediaPending = _media.Pending.ToArray();
@@ -35,6 +36,13 @@ public sealed partial class SettingsWindow
             })
                 fields.Add(new JsonObject { ["key"] = $"items.{id}.{property}", ["itemId"] = id, ["itemName"] = name,
                     ["type"] = type, ["group"] = "items", ["value"] = value, ["sampleValue"] = "80%" });
+        }
+        void LocalBattery(string id, string name, string label, string source)
+        {
+            Module(id, name, label);
+            var field = fields.OfType<JsonObject>().Single(item => Text(item["key"]) == $"items.{id}.label");
+            field["batterySource"] = source;
+            field["batteryPresent"] = false;
         }
         void SupplyDevices(params string[] ids)
         {
@@ -63,7 +71,9 @@ public sealed partial class SettingsWindow
         {
             _media.Pending.Clear();
             Module("native_0", "上传", "↑", true);
-            Module(battery, "电池", "");
+            LocalBattery(battery, "电池电量", "", "本机电池 · 系统样式");
+            LocalBattery(percent, "电池百分比", "电池", "本机电池 · 百分比");
+            LocalBattery(capacity, "电池电量", "电量", "本机电池 · 剩余容量");
             Module(power, "电池功率", "功率");
             SetNativeReadback((JsonObject)schema.DeepClone());
             ShowPage("taskbar");
@@ -71,9 +81,9 @@ public sealed partial class SettingsWindow
             await Task.Delay(120);
             _root.UpdateLayout();
             var renders = PageRenderCount;
-            if (Pool().Length != 3 || !Pool().Any(item => Equals(item.Tag, battery)) || !Pool().Any(item => Equals(item.Tag, power)) ||
+            if (Pool().Length != 2 || !Pool().Any(item => Equals(item.Tag, power)) ||
                 AddButton().IsEnabled || AddPeripheralModule(0, 0) || _native.Pending.Count != 0)
-                throw new InvalidOperationException("Empty peripheral inventory altered the layout or hid battery/power.");
+                throw new InvalidOperationException("Battery readings must share the empty action while power stays independent.");
 
             Module(first, "耳机", "左侧");
             Module(second, "耳机", "");
@@ -82,7 +92,7 @@ public sealed partial class SettingsWindow
                 throw new InvalidOperationException("An unconfirmed inventory cannot enable a saved device.");
             SupplyDevices(first, second);
             ReadInventory();
-            if (!AddButton().IsEnabled || Pool().Length != 3 || PageRenderCount != renders)
+            if (!AddButton().IsEnabled || Pool().Length != 2 || PageRenderCount != renders)
                 throw new InvalidOperationException("Inventory did not enable a single shared peripheral action in place.");
             ActivateModule(null);
             await Task.Delay(100);
@@ -196,8 +206,37 @@ public sealed partial class SettingsWindow
             _root.UpdateLayout();
             if (AddButton().IsEnabled || AddPeripheralModule(0, 0))
                 throw new InvalidOperationException("A stale inventory cannot enable new bindings during disconnect.");
+            foreach (var field in fields.OfType<JsonObject>().Where(item => item.ContainsKey("batteryPresent")))
+                field["batteryPresent"] = true;
+            ReadInventory();
+            if (!AddButton().IsEnabled || Pool().Length != 2)
+                throw new InvalidOperationException("System battery options must be independent of peripheral discovery.");
+            ActivateModule(null);
+            _root.UpdateLayout();
+            if (!_layout.Enabled(battery) || !Choice(percent).IsEnabled || !Choice(capacity).IsEnabled ||
+                !Choice(battery).Content.ToString()!.Contains("系统样式") || !Choice(capacity).Content.ToString()!.Contains("剩余容量"))
+                throw new InvalidOperationException("Distinct built-in battery sources were lost in the shared selector.");
+            Label(battery).Text = "电脑";
+            await WaitPeripheralProbeAsync(() => _native.Text($"items.{battery}.label") == "电脑");
+            SupplyDevices(first, second, third);
+            ReadInventory();
+            Selector().SelectedItem = Choice(second);
+            _root.UpdateLayout();
+            if (_layout.InRow(1).Single().Id != battery || Label(second).Text != "")
+                throw new InvalidOperationException("Exchanging a built-in source and a device must preserve labels and rows.");
+            Selector().SelectedItem = Choice(capacity);
+            _root.UpdateLayout();
+            if (_layout.Enabled(second) || !_layout.Enabled(capacity) || Label(capacity).Text != "电量")
+                throw new InvalidOperationException("Selecting local capacity did not release the remote slot.");
+            ActivateModule(null);
+            if (!_layout.Enabled(second) && !_layout.Enabled(third))
+                throw new InvalidOperationException("The next free connected device must precede local formats.");
+            await SaveAsync();
+            if (_native.Pending.Count != 0 || _native.Text($"items.{battery}.label") != "电脑" ||
+                _layout!.InRow(1).Single().Id != battery || !_layout.Enabled(capacity))
+                throw new InvalidOperationException("Saving a mixed local and peripheral layout did not round-trip existing keys.");
             ProbePeripheralModuleDraft(first, second);
-            return new { kind = "taskbarPeripheralModules", sharedPool = true, distinctDeviceTitles = true,
+            return new { kind = "taskbarPeripheralModules", sharedPool = true, localBatterySources = true, distinctDeviceTitles = true,
                 keyboard = true, dropGap = true, liveInventory = true, draftReadback = true, aliases = true };
         }
         finally

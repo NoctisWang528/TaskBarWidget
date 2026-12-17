@@ -1,5 +1,6 @@
 #include <afxwin.h>
 #include "../Builtins/BuiltinFeatures.h"
+#include "../Builtins/BatteryReadings.h"
 #include "../TrafficMonitor/resource.h"
 #include <cmath>
 #include <iostream>
@@ -43,7 +44,7 @@ int wmain()
     const auto weather = WeatherTMPluginGetInstance();
     if (battery != BatteryTMPluginGetInstance() || power != PowerTMPluginGetInstance() ||
         weather != WeatherTMPluginGetInstance()) return 2;
-    std::set<std::wstring> ids;
+    std::set<std::wstring> ids, sources;
     for (auto* feature : {battery, power, weather})
     {
         if (!feature || !feature->GetInfo(ITMPlugin::TMI_NAME) || !*feature->GetInfo(ITMPlugin::TMI_NAME))
@@ -57,10 +58,22 @@ int wmain()
         {
             if (index > 16 || !item->GetItemId() || !ids.insert(item->GetItemId()).second) return 4;
             if (!item->GetItemName() || !*item->GetItemName()) return 5;
+            const auto id = std::wstring_view(item->GetItemId());
+            const auto source = BatteryReadings::SourceName(id);
+            if (bool(source) != (id == L"b5R30ITQ" || id == L"BatteryCapacityMon" || id == L"BatteryPercentageMon")) return 12;
+            if (source && (!*source || !sources.insert(source).second)) return 13;
             (void)item->GetItemValueSampleText();
         }
     }
     if (ids.size() != 10 || !ids.contains(L"b5R30ITQ") || !ids.contains(L"FxOP34Lm")) return 6;
+    if (sources.size() != 3) return 14;
+    SYSTEM_POWER_STATUS simulated{};
+    simulated.BatteryFlag = BATTERY_FLAG_CHARGING | BATTERY_FLAG_LOW;
+    if (!BatteryReadings::Present(simulated)) return 15;
+    simulated.BatteryFlag = BATTERY_FLAG_NO_BATTERY;
+    if (BatteryReadings::Present(simulated)) return 16;
+    simulated.BatteryFlag = BATTERY_FLAG_UNKNOWN;
+    if (BatteryReadings::Present(simulated)) return 17;
     // Also prove the generated timestamp resource no longer resolves to the
     // legacy placeholder or drops its last character.
     HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_COMPILE_TIME), L"TEXT");
