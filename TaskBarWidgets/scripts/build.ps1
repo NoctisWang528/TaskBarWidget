@@ -115,6 +115,11 @@ try {
             $packageHash = (Get-FileHash -LiteralPath (Join-Path $appDirectory "UI\$resource") -Algorithm SHA256).Hash
             if ($sourceHash -ne $packageHash) { throw "Packaged WinUI resource differs from the current product build: $resource" }
         }
+        # The WinUI settings page renders ring previews through the shared native
+        # brush. Build it with the native C++ toolchain and ship only the DLL;
+        # its object/import files stay in the native build tree, out of the package.
+        $ringPreview = & (Join-Path $PSScriptRoot 'build-ring-preview.ps1') -OutputDirectory (Join-Path $productRoot "Native\Bin\x64\$Configuration")
+        Copy-Item -LiteralPath $ringPreview -Destination (Join-Path $appDirectory 'UI') -Force
     }
     Copy-Item -LiteralPath 'licenses' -Destination $appDirectory -Recurse -Force
     Copy-Item -LiteralPath 'THIRD-PARTY-NOTICES.md', 'ACCEPTANCE.md' -Destination $appDirectory -Force
@@ -127,7 +132,7 @@ try {
     Copy-Item -LiteralPath 'docs\peripheral-compatibility.csv', 'docs\peripheral-compatibility.json', 'docs\外设电量.md' -Destination $appDirectory -Force
     if ($Component -eq 'All') {
         & (Join-Path $PSScriptRoot 'check-runtime-layout.ps1') -Directory $appDirectory
-        foreach ($required in @('TaskBarWidgets.exe', 'TaskBarWidgets.Updater.exe', 'TaskBarWidgets.PeripheralProbe.exe', 'OpenHardwareMonitorApi.dll', 'LibreHardwareMonitorLib.dll', 'Media\TaskBarWidgets.Media.exe', 'Media\PeripheralHost\TaskBarWidgets.PeripheralHost.exe', 'UI\TaskBarWidgets.UI.exe', 'UI\TaskBarWidgets.UI.pri', 'UI\App.xbf')) {
+        foreach ($required in @('TaskBarWidgets.exe', 'TaskBarWidgets.Updater.exe', 'TaskBarWidgets.PeripheralProbe.exe', 'OpenHardwareMonitorApi.dll', 'LibreHardwareMonitorLib.dll', 'Media\TaskBarWidgets.Media.exe', 'Media\PeripheralHost\TaskBarWidgets.PeripheralHost.exe', 'UI\TaskBarWidgets.UI.exe', 'UI\TaskBarWidgets.UI.pri', 'UI\App.xbf', 'UI\TaskBarWidgets.RingPreview.dll')) {
             if (-not (Test-Path -LiteralPath (Join-Path $appDirectory $required))) { throw "Missing packaged file: $required" }
         }
     }

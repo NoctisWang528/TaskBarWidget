@@ -109,7 +109,7 @@ public sealed partial class SettingsWindow : Window
             _page.ChildrenTransitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection { new Microsoft.UI.Xaml.Media.Animation.EntranceThemeTransition { IsStaggeringEnabled = false } };
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1180, 820));
         var pages = new (string Id, string Label, string Glyph)[] {
-            ("taskbar", "任务栏与布局", "\uE950"), ("quickCards", "快捷卡片", "\uE8A9"), ("hardware", "硬件与网络", "\uE7F4"),
+            ("taskbar", "任务栏与布局", "\uE950"), ("statusRing", "状态环", "\uEA3A"), ("quickCards", "快捷卡片", "\uE8A9"), ("hardware", "硬件与网络", "\uE7F4"),
             ("sources", "播放源", "\uE8D6"), ("lyricsGroup", "歌词", "\uE8D2"),
             ("general", "常规", "\uE713"), ("about", "关于", "\uE946") };
         foreach (var page in pages)
@@ -638,7 +638,7 @@ public sealed partial class SettingsWindow : Window
         {
             if (_closed) return;
             UpdateTitleBarTheme();
-            if (_currentPage == "quickCards") RenderPage();
+            if (_currentPage is "quickCards" or "statusRing") RenderPage();
             else UpdateCardMicaPreviewSurface();
         });
     private void TrySubscribeSettingsHighContrast()
@@ -729,6 +729,7 @@ public sealed partial class SettingsWindow : Window
         CancelReorder();
         if (_currentPage != "quickCardsWeather") CancelWeatherPage();
         if (_currentPage != "peripheralBattery") _peripheralPage = null;
+        _ringDevicesChanged = null;
         _moduleDropTargets.Clear();
         _previewFrame = null;
         _cardOrderCells.Clear();
@@ -741,6 +742,7 @@ public sealed partial class SettingsWindow : Window
         UpdateCardMicaPreviewSurface();
         if (!_loaded) { _page.Children.Add(Copy("连接主程序后即可读取设置。")); return; }
         if (_currentPage == "taskbar") RenderTaskbar();
+        else if (_currentPage == "statusRing") RenderStatusRing();
         else if (_currentPage is "quickCards" or "quickCardsWeather") RenderQuickCards();
         else if (_currentPage == "peripheralBattery") RenderPeripheralBattery();
         else if (_currentPage == "aiUsage") RenderAiUsage();
@@ -848,7 +850,7 @@ public sealed partial class SettingsWindow : Window
         return title;
     }
 
-    private StackPanel Section(string title, string? description = null)
+    private StackPanel Section(string title, string? description = null, Panel? host = null)
     {
         var stack = new StackPanel { Spacing = 10 };
         var header = new StackPanel { Spacing = 3 };
@@ -860,7 +862,7 @@ public sealed partial class SettingsWindow : Window
         var card = new StackPanel { Spacing = 12, Padding = new Thickness(16, 14, 16, 16) };
         card.Children.Add(header);
         card.Children.Add(stack);
-        _page.Children.Add(UiThemeStyles.Apply(new Border { Child = card, CornerRadius = new CornerRadius(12),
+        (host ?? _page).Children.Add(UiThemeStyles.Apply(new Border { Child = card, CornerRadius = new CornerRadius(12),
             BorderThickness = new Thickness(1) }, "SettingsSurface"));
         return stack;
     }

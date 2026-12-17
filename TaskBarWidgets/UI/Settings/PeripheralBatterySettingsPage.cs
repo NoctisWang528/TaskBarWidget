@@ -123,9 +123,11 @@ public sealed partial class SettingsWindow
         UpdatePeripheralRows(page);
     }
 
+    private bool UsesPeripheralInventory => _currentPage is "taskbar" or "peripheralBattery" or "statusRing";
+
     private void UpdatePeripheralSampling()
     {
-        if (_closed || !_loaded || _currentPage is not ("taskbar" or "peripheralBattery"))
+        if (_closed || !_loaded || !UsesPeripheralInventory)
         {
             LeavePeripheralBatteryPage();
             return;
@@ -151,7 +153,7 @@ public sealed partial class SettingsWindow
     }
 
     private bool PeripheralRequestCurrent(PeripheralBatterySession page, int generation, int connection) =>
-        !_closed && ReferenceEquals(page, _peripheralSession) && (_currentPage is "taskbar" or "peripheralBattery") &&
+        !_closed && ReferenceEquals(page, _peripheralSession) && UsesPeripheralInventory &&
         generation == page.Generation && connection == Volatile.Read(ref _peripheralConnectionVersion) &&
         (_connection.IsConnected || ProbeRequestHandler is not null);
 
@@ -185,6 +187,7 @@ public sealed partial class SettingsWindow
             _media.SetPeripheralAliases(snapshot);
             UpdateSaveStatus();
             page.Snapshot = snapshot;
+            _ringDevicesChanged?.Invoke();
             if (_peripheralPage is { } view)
             {
                 view.Snapshot = snapshot;

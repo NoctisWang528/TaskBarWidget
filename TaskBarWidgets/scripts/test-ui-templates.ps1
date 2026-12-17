@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $productRoot = Split-Path -Parent $PSScriptRoot
 $directory = & (Join-Path $PSScriptRoot 'resolve-app-directory.ps1') -Directory $OutputDirectory
 $uiDirectory = Join-Path $directory 'UI'
-foreach ($name in @('TaskBarWidgets.UI.exe','TaskBarWidgets.UI.pri','App.xbf')) {
+foreach ($name in @('TaskBarWidgets.UI.exe','TaskBarWidgets.UI.pri','App.xbf','TaskBarWidgets.RingPreview.dll')) {
     if (-not (Test-Path -LiteralPath (Join-Path $uiDirectory $name) -PathType Leaf)) { throw "Missing UI publish file: $name" }
 }
 $report = Join-Path $directory 'ui-template-check.json'
@@ -94,6 +94,10 @@ foreach ($layout in @($result.layoutChecks | Where-Object { $_.kind -eq 'setting
         -not $layout.titleBar.custom -or $layout.titleBar.height -lt 44 -or -not $layout.titleBar.icon -or -not $layout.titleBar.title) {
         throw 'Settings title bar, viewport or directly expanded advanced fields were not verified at every width.'
     }
+}
+$ringChecks = @($result.layoutChecks | Where-Object kind -eq 'statusRingDesigner')
+if ($ringChecks.Count -ne 2 -or ($ringChecks | Where-Object { $_.instances -ne 2 -or $_.presets -lt 10 -or -not (Test-Path -LiteralPath $_.png) })) {
+    throw 'Status ring settings, native preview or draft round trip failed.'
 }
 foreach ($spectrum in @($result.layoutChecks | Where-Object { $_.kind -eq 'settingsSpectrumPresets' })) {
     if ($spectrum.presetCount -ne 3) { throw 'Spectrum preset selector was not realized.' }

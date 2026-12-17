@@ -62,8 +62,9 @@ internal static class UiLayoutProbe
                 await SettleAsync(content);
                 var ring = RingPreview() ?? throw new InvalidOperationException("Enabling the ring did not update the preview.");
                 var shifted = PreviewColumns(content, rightAligned: true);
-                if (ring.Source is not Microsoft.UI.Xaml.Media.Imaging.BitmapImage { PixelWidth: > 0 } ||
-                    Grid.GetColumn(ring) != 0 || Grid.GetRowSpan(ring) != 2 || ring.ActualHeight < 32 ||
+                var strip = VisualTree.Walk(content).OfType<StackPanel>().Single(panel => Equals(panel.Tag, "TaskbarRingStrip"));
+                if (ring.Source is not WriteableBitmap { PixelWidth: > 0 } ||
+                    Grid.GetColumn(strip) != 0 || Grid.GetRowSpan(strip) != 2 || ring.ActualHeight < 32 ||
                     Math.Abs(ring.ActualWidth - ring.ActualHeight) > 1 ||
                     !shifted.Select(cell => (cell.Id, cell.Column - 1, cell.Row, cell.RowSpan))
                         .SequenceEqual(previewColumns.Select(cell => (cell.Id, cell.Column, cell.Row, cell.RowSpan))))
@@ -132,6 +133,12 @@ internal static class UiLayoutProbe
                 window.LoadValidationData(fixture["native"]!.AsObject(), fixture["media"]!.AsObject());
             }
 
+            if (width is 720 or 1920)
+            {
+                window.LoadValidationData(fixture["native"]!.AsObject(), fixture["media"]!.AsObject());
+                checks.Add(await window.ProbeStatusRingAsync(width, outputDirectory));
+                window.LoadValidationData(fixture["native"]!.AsObject(), fixture["media"]!.AsObject());
+            }
             window.ShowPage("sources");
             await SettleAsync(content);
             pageScroll.ChangeView(null, 0, null, true);

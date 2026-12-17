@@ -16,7 +16,7 @@ public sealed partial class SettingsWindow
         var top = window._navigation.MenuItems.OfType<NavigationViewItem>().ToArray();
         var lyricsGroup = top.Single(item => Equals(item.Tag, "lyricsGroup"));
         var quickCards = top.Single(item => Equals(item.Tag, "quickCards"));
-        if (top.Length != 7 || top.Any(item => Equals(item.Tag, "audio") || Equals(item.Tag, "shortcuts")) ||
+        if (top.Length != 8 || top.Count(item => Equals(item.Tag, "statusRing")) != 1 || top.Any(item => Equals(item.Tag, "audio") || Equals(item.Tag, "shortcuts")) ||
             lyricsGroup.MenuItems.Count != 5 || quickCards.MenuItems.Count != 4 ||
             !quickCards.MenuItems.OfType<NavigationViewItem>().Select(item => item.Tag as string)
                 .SequenceEqual(new[] { "quickCards", "quickCardsWeather", "peripheralBattery", "aiUsage" }))

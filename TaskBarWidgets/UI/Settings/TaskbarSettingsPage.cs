@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
 using System.Text.Json.Nodes;
 using Windows.System;
 using Windows.UI;
@@ -54,8 +53,16 @@ public sealed partial class SettingsWindow
         {
             var descriptor = (JsonObject)ring.DeepClone();
             descriptor["label"] = "左侧状态环";
-            descriptor["description"] = "左弧和数字显示 CPU 使用率，右弧显示内存使用率，底部圆点显示网速。";
-            combinations.Children.Add(FieldEditor(descriptor, _native));
+            descriptor["description"] = "双行布局时跨两行显示。";
+            var row = new Grid { ColumnSpacing = 12 };
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(FieldEditor(descriptor, _native));
+            var edit = ActionButton("自定义状态环", () => { ShowPage("statusRing"); return Task.CompletedTask; });
+            AutomationProperties.SetAutomationId(edit, "open-status-ring");
+            Grid.SetColumn(edit, 1);
+            row.Children.Add(edit);
+            combinations.Children.Add(row);
         }
         var lanes = new StackPanel { Spacing = 10 };
         combinations.Children.Add(lanes);
@@ -561,19 +568,13 @@ public sealed partial class SettingsWindow
         }
         if (_native.Bool("taskbar.status_ring"))
         {
-            // The native leading square occupies its own column, outside the reorderable pairs.
             var surface = background.A < 128 ? PreviewBackdrop() : background;
             var light = surface.R * 299 + surface.G * 587 + surface.B * 114 > 145000;
-            var file = light ? "StatusRingLight.png" : "StatusRingDark.png";
-            var side = _layout.SingleRow ? 21 : 40;
-            var ring = new Image {
-                Tag = "TaskbarStatusRing", Width = side, Height = side, VerticalAlignment = VerticalAlignment.Center,
-                Source = new BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", file)))
-            };
-            AutomationProperties.SetName(ring, "状态环示例，CPU 37%，内存 72%，网速 1 MB/s");
-            Grid.SetRowSpan(ring, columns.RowDefinitions.Count);
+            var rings = new RingDocument(_native.Text(RingDocument.Key));
+            var strip = RingStrip(rings, RingPreviewHeight, light, 0);
+            Grid.SetRowSpan(strip, columns.RowDefinitions.Count);
             columns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            columns.Children.Add(ring);
+            columns.Children.Add(strip);
         }
         var layoutColumns = _layout.Columns();
         foreach (var items in layoutColumns) {

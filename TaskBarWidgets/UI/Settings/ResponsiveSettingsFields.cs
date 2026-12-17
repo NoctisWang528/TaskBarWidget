@@ -84,7 +84,7 @@ public sealed partial class SettingsWindow
         while (grid.RowDefinitions.Count < rows) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
     }
 
-    private static void ArrangeField(Grid row, FrameworkElement labels, FrameworkElement control)
+    private static void ArrangeField(Grid row, FrameworkElement labels, FrameworkElement control, bool alignRight = false)
     {
         row.Children.Add(labels); row.Children.Add(control);
         control.VerticalAlignment = VerticalAlignment.Center;
@@ -102,11 +102,12 @@ public sealed partial class SettingsWindow
                 control.MaxWidth = double.PositiveInfinity; control.HorizontalAlignment = HorizontalAlignment.Stretch;
             }
             else {
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 144, MaxWidth = 220 });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
+                row.ColumnDefinitions.Add(alignRight ? new ColumnDefinition() :
+                    new ColumnDefinition { Width = GridLength.Auto, MinWidth = 144, MaxWidth = 220 });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(alignRight ? 260 : 220) });
                 row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 Grid.SetColumn(labels, 0); Grid.SetRow(labels, 0); Grid.SetColumn(control, 1); Grid.SetRow(control, 0);
-                control.MaxWidth = 220; control.HorizontalAlignment = HorizontalAlignment.Stretch;
+                control.MaxWidth = alignRight ? 260 : 220; control.HorizontalAlignment = HorizontalAlignment.Stretch;
             }
         }
         row.SizeChanged += (_, args) => Arrange(args.NewSize.Width);

@@ -44,6 +44,13 @@
         "group": "doubleClick"
       },
       {
+        "key": "taskbar.status_ring_design",
+        "label": "状态环配置",
+        "type": "text",
+        "value": "",
+        "group": "statusRing"
+      },
+      {
         "key": "taskbar.status_ring",
         "label": "状态环",
         "type": "boolean",
