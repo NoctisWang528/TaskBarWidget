@@ -45,10 +45,10 @@ namespace NetworkSelection
     // The counter table supplies the persisted identity. The adapter description
     // is retained only for matching preferences from older settings clients.
     template<class Connections>
-    int Preferred(const Connections& connections, const std::string& name)
+    int Preferred(const Connections& connections, const std::string& name, int missing = 0)
     {
-        if (name.empty()) return 0;
-        int legacy = 0;
+        if (name.empty()) return missing;
+        int legacy = missing;
         for (int i = 0; i < static_cast<int>(connections.size()); ++i)
         {
             if (connections[i].description_2 == name) return i;

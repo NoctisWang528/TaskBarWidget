@@ -364,26 +364,30 @@ void CTrafficMonitorDlg::IniConnection()
         CCommon::WriteLog(log_str, (theApp.m_data_dir + L"\\logs\\connections.log").c_str());
     }
 
-    //选择网络连接
-    if (theApp.m_cfg_data.m_auto_select)    //自动选择
+    auto& config = theApp.m_cfg_data;
+    KillTimer(DELAY_TIMER);
+    if (config.m_auto_select)
     {
-        if (m_restart_cnt != -1)    //当m_restart_cnt不等于-1时，即不是第一次初始化时，需要延时5秒再重新初始化连接
-        {
-            KillTimer(DELAY_TIMER);
-            SetTimer(DELAY_TIMER, 5000, NULL);
-        }
-        else
-        {
+        // Never reuse a position from the previous catalog during the five-second
+        // settling period. Keep its identity if present, otherwise pick now.
+        const int retained = NetworkSelection::Preferred(m_connections, config.m_connection_name, -1);
+        if (m_restart_cnt < 0 || retained < 0)
             AutoSelect(&table);
-        }
+        else
+            m_connection_selected = retained;
+        if (m_restart_cnt >= 0) SetTimer(DELAY_TIMER, 5000, nullptr);
     }
-    else        //查找网络名为上次选择的连接
+    else
     {
-        m_connection_selected = NetworkSelection::Preferred(m_connections, m_connection_name_preferd);
+        const int preferred = NetworkSelection::Preferred(m_connections, m_connection_name_preferd, -1);
+        // Keep the legacy fallback for counting, without replacing a saved
+        // explicit choice when its adapter is temporarily missing.
+        m_connection_selected = (std::max)(preferred, 0);
+        if (preferred >= 0 || m_connection_name_preferd.empty() || config.m_select_all)
+            config.m_connection_name = GetConnection(m_connection_selected).description_2;
+        else
+            config.m_connection_name = m_connection_name_preferd;
     }
-    if (m_connection_selected < 0 || m_connection_selected >= m_connections.size())
-        m_connection_selected = 0;
-    theApp.m_cfg_data.m_connection_name = GetConnection(m_connection_selected).description_2;
 
     {
         auto names = NetworkSelection::Names(m_connections);

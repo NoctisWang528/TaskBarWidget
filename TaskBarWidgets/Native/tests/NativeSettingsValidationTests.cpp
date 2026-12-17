@@ -139,6 +139,11 @@ int main()
     assert(NetworkSelection::Preferred(links, "Wi-Fi") == 2);
     assert(NetworkSelection::Preferred(links, names[2]) == 2);
     assert(NetworkSelection::Preferred(links, "absent") == 0);
+    assert(NetworkSelection::Preferred(links, "absent", -1) == -1);
+    assert(NetworkSelection::Preferred(links, "", -1) == -1);
+    auto reordered = links;
+    std::swap(reordered[0], reordered[1]);
+    assert(NetworkSelection::Preferred(reordered, names[1], -1) == 0);
     assert(NetworkSelection::Names(std::vector<Connection>{}).empty());
     TestDisplayItemPolicy();
     using namespace NativeSettingsValidation;

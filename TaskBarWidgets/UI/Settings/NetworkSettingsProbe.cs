@@ -30,7 +30,8 @@ public sealed partial class SettingsWindow
             Bool(NetworkSelectAllKey, "统计全部网卡", selectAll);
             Bool(NetworkShowAllKey, "列出全部网络接口", showAll);
             var options = new JsonArray();
-            foreach (var name in new[] { selected }.Concat(adapters).Distinct(StringComparer.Ordinal))
+            // The native bridge exposes present counters only, independently of the saved name.
+            foreach (var name in adapters.Distinct(StringComparer.Ordinal).DefaultIfEmpty(""))
                 options.Add(new JsonObject { ["value"] = name, ["label"] = name.Length == 0 ? "自动 / 平均" : name });
             fields.Add(new JsonObject { ["key"] = NetworkSelectedKey, ["label"] = "选定网卡", ["type"] = "select", ["group"] = "network", ["value"] = selected, ["options"] = options });
             for (var index = 0; index < adapters.Length; index++)
@@ -138,6 +139,18 @@ public sealed partial class SettingsWindow
                 originalPicker.SelectedItem is not ComboBoxItem counter || Text(counter.Tag as JsonNode) != "虚拟网络" ||
                 AdapterHost().Visibility != Visibility.Visible || _native.Pending.Count != 0)
                 throw new InvalidOperationException("Changing interface filters did not refresh the actual counter list in place.");
+
+            SetNativeReadback(Schema(false, false, false, "暂离网卡", new[] { "以太网" }, false));
+            RefreshSettingControls();
+            _root.UpdateLayout();
+            if (originalPicker.SelectedIndex != -1 || !originalPicker.PlaceholderText.Contains("暂离网卡") ||
+                !VisualTree.Walk(_page).OfType<TextBlock>().Any(text => text.Text.Contains("暂用「以太网」")) ||
+                _native.Text(NetworkSelectedKey) != "暂离网卡" || _native.Pending.Count != 0)
+                throw new InvalidOperationException("A temporary fallback must not silently replace the saved adapter.");
+            SetNativeReadback(Schema(false, false, false, "暂离网卡", new[] { "以太网", "暂离网卡" }, false));
+            RefreshSettingControls();
+            if (originalPicker.SelectedIndex != 1 || _native.Pending.Count != 0)
+                throw new InvalidOperationException("Reconnected adapter did not resume its original slot.");
 
             // Legacy schema: select-all had been saved while all interfaces were listed.
             SetNativeReadback(Schema(false, true, true, "", new[] { "以太网" }, false));

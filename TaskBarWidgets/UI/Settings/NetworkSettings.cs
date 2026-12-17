@@ -88,7 +88,12 @@ public sealed partial class SettingsWindow
                 strategy.SelectedItem = sum && !listAll ? all : automatic ? auto : one;
                 picker.Visibility = ReferenceEquals(strategy.SelectedItem, one) ? Visibility.Visible : Visibility.Collapsed;
                 switches.Visibility = listAll ? Visibility.Collapsed : Visibility.Visible;
-                hint.Text = listAll ? "包含虚拟接口时无法合计流量，避免重复统计。" :
+                var saved = _native.Text(NetworkSelectedKey);
+                var missing = ReferenceEquals(strategy.SelectedItem, one) && saved.Length > 0 && adapter.SelectedIndex < 0;
+                adapter.PlaceholderText = missing ? saved + "（暂不可用）" : "选择网卡";
+                hint.Text = missing && adapter.Items[0] is ComboBoxItem fallback
+                    ? $"暂用「{fallback.Content}」统计，保留原来的网卡选择。" :
+                    listAll ? "包含虚拟接口时无法合计流量，避免重复统计。" :
                     !one.IsEnabled ? "当前没有可指定的网卡。" : "只列出需要监测的网卡。";
             }
             finally { syncing = false; }
