@@ -348,11 +348,18 @@ public sealed partial class SettingsWindow
             pointer.StartPreview(button, new Windows.Foundation.Point(start.X + 5, start.Y + 12), new TextBlock { Text = button.DragLabel });
             pointer.FollowPointer(point);
             MoveModulePointerDrag(button, point);
-            await Task.Delay(210);
+            // The compositor may deliver the final offset on a later dispatch turn.
+            // Check the full gap, not just the sign at an arbitrary sample time.
+            var expected = button.ActualWidth + button.Margin.Left + button.Margin.Right + lower.Chips!.Spacing;
+            bool AtDestination() => Math.Abs(target[0].Translation.X - expected) < .01 &&
+                Math.Abs(chips[1].Translation.X + expected) < .01;
+            var deadline = Environment.TickCount64 + 1500;
+            while (!AtDestination() && Environment.TickCount64 < deadline) await Task.Delay(16);
             _root.UpdateLayout();
-            if (target[0].Translation.X <= 0 || chips[1].Translation.X >= 0 ||
-                PointerReorder.LayoutBounds(target[0], _navigation) != dest || pointer.InsertionVisibility != Visibility.Visible)
-                throw new InvalidOperationException("A cross-row preview must open and close slots without shifting pointer targets.");
+            if (!AtDestination() || PointerReorder.LayoutBounds(target[0], _navigation) != dest ||
+                pointer.InsertionVisibility != Visibility.Visible)
+                throw new InvalidOperationException($"Cross-row gap {expected} reached {target[0].Translation.X}, {chips[1].Translation.X}. " +
+                    $"Slot {dest} became {PointerReorder.LayoutBounds(target[0], _navigation)}. Insertion {pointer.InsertionVisibility}.");
             await UiLayoutProbe.CaptureAsync(_root, Path.Combine(AppContext.BaseDirectory, "..", "ui-layout-check",
                 "settings-module-drag.png"));
             pointer.Reset(land: true);
