@@ -1356,7 +1356,9 @@ namespace Cards
         }
         if (visible)
         {
-            if (impl->trafficSelection.Running())
+            const bool selecting = impl->trafficSelection.Running();
+            bool hoverChanged = false;
+            if (selecting)
             {
                 repaint = true;
                 if (impl->trafficSelection.Finished(now)) impl->trafficSelection = {};
@@ -1366,6 +1368,7 @@ namespace Cards
                 auto& fade = item->second;
                 if (fade.started)
                 {
+                    hoverChanged = true;
                     repaint = true;
                     if (item->first != 4) impl->mediaStaticDirty = true;
                     if (now - fade.started >= HoverMilliseconds) fade.started = 0;
@@ -1402,7 +1405,14 @@ namespace Cards
             {
                 // Calendar feedback changes pixels only. Keep the live UIA
                 // table built synchronously when the selection changed.
-                if (kind == Kind::Traffic && !impl->dirty) PaintContent(false);
+                if (kind == Kind::Traffic && !impl->dirty)
+                {
+                    // A glass lens commits its focus rim on selection. The subsequent
+                    // reading fade has no cell geometry, halo or accessibility changes.
+                    const bool reuseGrid = selecting && !hoverChanged && impl->glassActive &&
+                        impl->glassControlsAttached && !impl->glassControlsFailed && impl->dynamicSurface.Ready();
+                    PaintContent(reuseGrid ? ContentUpdate::GlassReading : ContentUpdate::Pixels);
+                }
                 else { impl->dirty = true; Paint(); }
             }
         }
@@ -1410,8 +1420,10 @@ namespace Cards
         return impl->transition.Running();
     }
 
-    void CardWindow::PaintContent(bool rebuildRegions)
+    void CardWindow::PaintContent(ContentUpdate update)
     {
+        const bool rebuildRegions = update == ContentUpdate::Rebuild;
+        const bool readingOnly = update == ContentUpdate::GlassReading;
         if (!impl->compositor || !environment.device || !environment.graphics) return;
         const int widthPixels = (std::max)(1, static_cast<int>(impl->reflowSurfaceSize.cx ?
             impl->reflowSurfaceSize.cx : bounds.right - bounds.left));
@@ -1420,7 +1432,8 @@ namespace Cards
         impl->surface.Ensure(environment.device, widthPixels, heightPixels);
         if (!impl->surface.Ready()) return;
 
-        if (kind == Kind::Media || HasPageContent()) impl->dynamicSurface.Ensure(environment.device, widthPixels, heightPixels);
+        const bool twoLayers = !readingOnly && (kind == Kind::Media || HasPageContent());
+        if (twoLayers) impl->dynamicSurface.Ensure(environment.device, widthPixels, heightPixels);
         if (rebuildRegions) { regions.Clear(); ++regionBuildCount; }
         const bool paintStable = kind != Kind::Media || impl->mediaStaticDirty || !impl->content.Brush();
         // Both surfaces must use the same instant, even on the text switch frame.
@@ -1431,7 +1444,7 @@ namespace Cards
                 selection = impl->trafficSelection.Sample(*day, GetTickCount64());
         }
         std::vector<Paint::PeripheralName> peripheralNames;
-        for (int layer = 0; layer < (kind == Kind::Media || HasPageContent() ? 2 : 1); ++layer)
+        for (int layer = 0; layer < (twoLayers ? 2 : 1); ++layer)
         {
             if (layer == 0 && !paintStable) continue;
             impl->controlDescriptions[layer].clear();
@@ -1572,10 +1585,11 @@ namespace Cards
                 }
                 if (!snapshot.statusText.empty() && (HasPageContent() ? layer == 0 : kind != Kind::Media || layer == 1))
                 {
-                    const auto area = kind == Kind::PeripheralBattery
-                        ? Draw::Rect(Layout::Padding, Layout::PagingTop(heightDip), widthDip - 164,
-                            heightDip - Layout::Padding)
-                        : Draw::Rect(8, heightDip - 25, widthDip - 8, heightDip - 3);
+                    // Leave paging and the update confirmation button usable on errors.
+                    const float bottom = heightDip - Layout::Padding - (kind == Kind::Update ? 36.f : 0.f);
+                    const float controls = kind == Kind::PeripheralBattery ? 148.f : kind == Kind::Traffic ? 132.f : 0.f;
+                    const auto area = Draw::Rect(Layout::Padding, bottom - Layout::PagingHeight,
+                        widthDip - Layout::Padding - controls, bottom);
                     Draw::FillRound(context, area, 4, environment.dark ? Color{0.15f, 0.1f, 0.1f, 1} : Color{1, 0.94f, 0.92f, 1});
                     Draw::Text(context, *environment.graphics, snapshot.statusText, environment.fontFamily, 10, 400,
                         Draw::Colors(environment).primary, area);
@@ -1587,7 +1601,7 @@ namespace Cards
         if (!impl->surface.Ready() || ((kind == Kind::Media || HasPageContent()) && !impl->dynamicSurface.Ready()))
         { impl->dirty = true; host.OnGraphicsFailure(kind == Kind::Media || HasPageContent() ? impl->dynamicSurface.LastResult() : impl->surface.LastResult()); return; }
         if (kind == Kind::PeripheralBattery && !UpdatePeripheralNames(peripheralNames)) return;
-        if (impl->glassActive && !impl->glassControlsFailed)
+        if (!readingOnly && impl->glassActive && !impl->glassControlsFailed)
         {
             auto descriptions = impl->controlDescriptions[0];
             descriptions.insert(descriptions.end(), impl->controlDescriptions[1].begin(), impl->controlDescriptions[1].end());
@@ -1615,11 +1629,11 @@ namespace Cards
                 impl->glassControlsFailed = true;
                 impl->mediaStaticDirty = true;
                 host.OnGraphicsFailure(error.code());
-                PaintContent(rebuildRegions);
+                PaintContent(update);
                 return;
             }
         }
-        else if (impl->glassControlsAttached)
+        else if (!readingOnly && impl->glassControlsAttached)
         {
             impl->motion.Children().Remove(impl->glassControls.Visual());
             impl->glassControls.Release();
@@ -1659,7 +1673,7 @@ namespace Cards
     {
         if (!impl->compositor) return;
         const bool rebuild = impl->dirty || !impl->surface.Ready();
-        if (rebuild) PaintContent(kind != Kind::Media || impl->mediaRegionsDirty);
+        if (rebuild) PaintContent(kind != Kind::Media || impl->mediaRegionsDirty ? ContentUpdate::Rebuild : ContentUpdate::Pixels);
     }
 
     bool CardWindow::HasRenderedContent() const

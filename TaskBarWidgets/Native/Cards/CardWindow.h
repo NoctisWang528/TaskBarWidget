@@ -162,7 +162,8 @@ namespace Cards
 
         void BuildVisualTree(HINSTANCE instance);
         void UpdateTimer();
-        void PaintContent(bool rebuildRegions);
+        enum class ContentUpdate { Rebuild, Pixels, GlassReading };
+        void PaintContent(ContentUpdate update);
         bool HasPageContent() const;
         D2D1_RECT_F PageContentBounds() const;
         void CapturePage();

@@ -688,9 +688,15 @@ static void CheckCardPaging(Cards::CardEnvironment environment)
             Require(traffic.HasLiquidGlass(), "calendar glass fixture requires active lenses");
             expectSettled("switching to glass settles the moving ring");
             selectDay(1);
-            const auto glassFrames = traffic.ContentPaintCount();
-            Require(PumpFor(260, traffic.Handle()) > 0 && traffic.ContentPaintCount() > glassFrames,
-                "glass selection animates the summary without moving the lenses");
+            const auto summaryFrames = traffic.StaticPaintCount();
+            const auto gridFrames = traffic.DynamicPaintCount();
+            const auto gridRegions = traffic.RegionBuildCount();
+            Require(PumpFor(260, traffic.Handle()) > 0 && traffic.StaticPaintCount() > summaryFrames,
+                "glass selection animates its summary");
+            std::cout << "Glass selection summary frames=" << traffic.StaticPaintCount() - summaryFrames
+                << " extra calendar frames=" << traffic.DynamicPaintCount() - gridFrames << std::endl;
+            Require(traffic.DynamicPaintCount() == gridFrames && traffic.RegionBuildCount() == gridRegions,
+                "glass selection must reuse the committed calendar and accessibility regions");
             expectSettled("glass summary stops updating after the transition");
             traffic.ApplyEnvironment(appearance);
             selectDay(2);
