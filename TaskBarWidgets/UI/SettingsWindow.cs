@@ -756,17 +756,21 @@ public sealed partial class SettingsWindow : Window
             if (Text(group["id"]) == "network") { RenderNetworkGroup(fields); continue; }
             if (Text(group["id"]) == "appearance") { RenderAppearanceGroup(fields); continue; }
             if (Text(group["id"]) == "doubleClick") { RenderTaskbarDoubleClick(fields); continue; }
-            var content = Section(Text(group["label"]));
-            content.Children.Add(ResponsiveFields(fields.Select(field => FieldEditor(field, _native))));
+            var restartGroup = fields.All(field => field["restartRequired"]?.ToString() == "true");
+            var content = Section(Text(group["label"]), restartGroup ? "本组设置重启应用后生效。" : null);
+            content.Children.Add(ResponsiveFields(fields.Select(field => FieldEditor(field, _native, groupRestartHint: restartGroup))));
         }
     }
     private IEnumerable<JsonObject> NativeFields() => (_schema["fields"] as JsonArray)?.OfType<JsonObject>() ?? [];
-    private FrameworkElement FieldEditor(JsonObject field, SettingsDraft draft, Action? after = null)
+    private FrameworkElement FieldEditor(JsonObject field, SettingsDraft draft, Action? after = null, bool groupRestartHint = false)
     {
         var key = Text(field["key"]); var label = Text(field["label"]); var type = Text(field["type"]);
         void Change(object? value) { if (_refreshingControls) return; draft.Set(key, value); Changed(); after?.Invoke(); if (key == "taskbar.horizontal_arrange") RenderPage(); }
+        var description = Text(field["description"]);
+        if (!groupRestartHint && field["restartRequired"]?.ToString() == "true")
+            description = (description + " 重启应用后生效。").TrimStart();
+        if (type == "number" && field["options"] is JsonArray { Count: > 0 }) type = "select";
         if (type == "boolean") {
-            var description = Text(field["description"]); if (field["restartRequired"]?.ToString() == "true") description += " 重启后生效";
             var toggle = SettingsToggle.Compact(draft.Bool(key), label, "setting-" + key, changed: value => Change(value));
             RegisterSettingReadback(toggle, draft, key, () => toggle.IsOn = draft.Bool(key));
             return ConditionalField(key, SettingsToggle.WithLabel(label, description.Length > 0 ? description : null, toggle));
@@ -774,8 +778,7 @@ public sealed partial class SettingsWindow : Window
         var row = new Grid { ColumnSpacing = 16, RowSpacing = 6, MinHeight = 40, Margin = new Thickness(0, 2, 0, 2) };
         var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         labels.Children.Add(new TextBlock { Text = label, FontSize = 14, TextWrapping = TextWrapping.Wrap });
-        var hint = Text(field["description"]); if (field["restartRequired"]?.ToString() == "true") hint += " 重启后生效";
-        if (hint.Length > 0) labels.Children.Add(Copy(hint));
+        if (description.Length > 0) labels.Children.Add(Copy(description));
         FrameworkElement control;
         if (type == "number") {
             var number = new NumberBox { Value = draft.Number(key), Minimum = Number(field["min"], -1000000), Maximum = Number(field["max"], 1000000), SmallChange = Number(field["step"], 1), SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact, MinHeight = 32 };

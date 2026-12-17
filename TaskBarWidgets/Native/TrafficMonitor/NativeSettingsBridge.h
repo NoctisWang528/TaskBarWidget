@@ -93,11 +93,10 @@ class NativeSettingsBridge
     { return String(key,label,group,value,[&value](const std::wstring& input){value=input;},options); }
     template<typename T> void Choice(const std::wstring& key, const std::wstring& label, const wchar_t* group, T& value, std::initializer_list<const wchar_t*> labels)
     {
-        JsonArray options; int index=0;
-        for(const auto* label:labels) { JsonObject option; option.SetNamedValue(L"value",JsonValue::CreateNumberValue(index++)); option.SetNamedValue(L"label",Text(label)); options.Append(option); }
-        auto& field=Add(key,label,group,L"select",JsonValue::CreateNumberValue(static_cast<int>(value)),[&value,index](const IJsonValue& input)
-        { if(input.ValueType()!=JsonValueType::Number) Invalid(); double number=input.GetNumber(); if(!NativeSettingsValidation::Integer(number,0,index-1)) Invalid(); value=static_cast<T>(static_cast<int>(number)); });
-        field.descriptor.SetNamedValue(L"options",options);
+        const int maximum = static_cast<int>(labels.size()) - 1;
+        auto& field=Add(key,label,group,L"select",JsonValue::CreateNumberValue(static_cast<int>(value)),[&value,maximum](const IJsonValue& input)
+        { if(input.ValueType()!=JsonValueType::Number) Invalid(); double number=input.GetNumber(); if(!NativeSettingsValidation::Integer(number,0,maximum)) Invalid(); value=static_cast<T>(static_cast<int>(number)); });
+        field.descriptor.SetNamedValue(L"options", NumberedSettingOptions(labels));
     }
     void Color(const std::wstring& key, const std::wstring& label, const wchar_t* group, COLORREF& value)
     {

@@ -10,6 +10,22 @@
 #include <stdexcept>
 #include <cmath>
 
+// Plain numeric settings and built-in options share the same named-choice contract.
+inline winrt::Windows::Data::Json::JsonArray NumberedSettingOptions(
+    std::initializer_list<const wchar_t*> labels, int first = 0)
+{
+    using namespace winrt::Windows::Data::Json;
+    JsonArray options;
+    for (const auto* label : labels)
+    {
+        JsonObject option;
+        option.SetNamedValue(L"value", JsonValue::CreateNumberValue(first++));
+        option.SetNamedValue(L"label", JsonValue::CreateStringValue(label));
+        options.Append(option);
+    }
+    return options;
+}
+
 // Source-integrated monitoring features retain their migrated INI files.
 // Only allowlisted settings enter IPC; service credentials remain local.
 class PluginSettingsBridge
@@ -97,7 +113,8 @@ class PluginSettingsBridge
         descriptor.SetNamedValue(L"restartRequired", JsonValue::CreateBooleanValue(id != L"weatherpro.dll"));
         list.Append(descriptor); descriptors.Append(descriptor); options.push_back({field, file, section, key});
     }
-    void Number(JsonArray& list, size_t file, const std::wstring& id, const char* section, const char* key, const wchar_t* label, int minimum, int maximum)
+    void Number(JsonArray& list, size_t file, const std::wstring& id, const char* section, const char* key,
+        const wchar_t* label, int minimum, int maximum, std::initializer_list<const wchar_t*> labels = {})
     {
         PluginIniOptions::ValueToken token;
         if (!PluginIniOptions::FindValue(files[file].pending, section, key, token)) return;
@@ -110,6 +127,7 @@ class PluginSettingsBridge
         descriptor.SetNamedValue(L"group", Text(id == L"battery.dll" ? L"builtins.battery" : id == L"powermonplugin.dll" ? L"builtins.power" : L"builtins.weather"));
         descriptor.SetNamedValue(L"type", Text(L"number")); descriptor.SetNamedValue(L"value", JsonValue::CreateNumberValue(number));
         descriptor.SetNamedValue(L"min", JsonValue::CreateNumberValue(minimum)); descriptor.SetNamedValue(L"max", JsonValue::CreateNumberValue(maximum));
+        if (labels.size()) descriptor.SetNamedValue(L"options", NumberedSettingOptions(labels, minimum));
         descriptor.SetNamedValue(L"restartRequired", JsonValue::CreateBooleanValue(id != L"weatherpro.dll"));
         list.Append(descriptor); descriptors.Append(descriptor); options.push_back({field, file, section, key, minimum, maximum, true});
     }
@@ -210,8 +228,9 @@ public:
 
                     if (id == L"battery.dll")
                     {
-                        Number(optionFields, file, id, "config", "battery_type", L"电池样式：0 数字 / 1 图标 / 2 图标与数字", 0, 2);
-                        Boolean(optionFields, file, id, "config", "show_percent", L"显示电量百分比");
+                        Number(optionFields, file, id, "config", "battery_type", L"电池样式", 0, 2,
+                            { L"数字", L"图标", L"图标与数字" });
+                        Boolean(optionFields, file, id, "config", "show_percent", L"显示百分号");
                         Boolean(optionFields, file, id, "config", "show_charging_animation", L"显示充电动画");
                     }
                     else if (id == L"powermonplugin.dll")

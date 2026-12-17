@@ -24,6 +24,8 @@ public sealed partial class SettingsWindow
                 => () => _native.Bool("taskbar.show_netspeed_figure"),
             "taskbar.cm_graph_type" or "taskbar.show_graph_dashed_box" or "taskbar.graph_color_following_system" => Graphs,
             "taskbar.status_bar_color" => () => Graphs() && !_native.Bool("taskbar.graph_color_following_system"),
+            "builtins.battery.dll.config.show_percent" => () => _native.Number("builtins.battery.dll.config.battery_type", 2) != 1,
+            "builtins.battery.dll.config.show_charging_animation" => () => _native.Number("builtins.battery.dll.config.battery_type", 2) != 0,
             "foregroundColor" => () => _media.Text("foregroundColorMode") is "Custom" or "2",
             "coverPosition" or "coverSize" or "coverGap" or "coverCornerRadius" => () => _media.Bool("showCover", true),
             "localMusicFolders" => () => _media.Bool("enableLocalLyrics", true),

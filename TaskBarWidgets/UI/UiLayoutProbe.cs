@@ -250,8 +250,44 @@ internal static class UiLayoutProbe
         Expect("foregroundColor", false);
         await SettleAsync(content); // WinUI queues TextChanged even when the edit immediately loses visibility.
         window.CheckColorDraft("System", "#FF667788");
+
+        const string battery = "builtins.battery.dll.config.";
+        const string group = "builtins.battery";
+        native["groups"]!.AsArray().Add(new JsonObject { ["id"] = group, ["label"] = "电池显示", ["page"] = "hardware" });
+        native["fields"]!.AsArray().Add(new JsonObject {
+            ["key"] = battery + "battery_type", ["group"] = group, ["type"] = "number", ["label"] = "电池样式",
+            ["value"] = 2, ["min"] = 0, ["max"] = 2, ["restartRequired"] = true,
+            ["options"] = new JsonArray(new JsonObject { ["label"] = "数字", ["value"] = 0 },
+                new JsonObject { ["label"] = "图标", ["value"] = 1 }, new JsonObject { ["label"] = "图标与数字", ["value"] = 2 })
+        });
+        foreach (var key in new[] { "show_percent", "show_charging_animation" })
+            native["fields"]!.AsArray().Add(new JsonObject {
+                ["key"] = battery + key, ["group"] = group, ["type"] = "boolean", ["label"] = key,
+                ["value"] = true, ["restartRequired"] = true
+            });
+        window.LoadValidationData(native, media);
+        window.ShowPage("hardware");
+        await SettleAsync(content);
+        var style = Field<ComboBox>(battery + "battery_type");
+        if (style.SelectedIndex != 2 || !style.Items.OfType<ComboBoxItem>().Select(item => item.Content as string)
+            .SequenceEqual(new[] { "数字", "图标", "图标与数字" }))
+            throw new InvalidOperationException("The three persisted battery styles must be named.");
+        var suffix = Field<ToggleSwitch>(battery + "show_percent");
+        suffix.IsOn = false;
+        style.SelectedIndex = 1;
+        Expect(battery + "show_percent", false);
+        Expect(battery + "show_charging_animation", true);
+        style.SelectedIndex = 0;
+        Expect(battery + "show_percent", true);
+        Expect(battery + "show_charging_animation", false);
+        style.SelectedIndex = 2;
+        Expect(battery + "show_charging_animation", true);
+        if (suffix.IsOn || !ReferenceEquals(suffix, Field<ToggleSwitch>(battery + "show_percent")) ||
+            VisualTree.Walk(content).OfType<TextBlock>().Count(text => text.Text.Contains("重启应用后生效")) != 1)
+            throw new InvalidOperationException("Changing battery style lost a draft or duplicated its restart hint.");
+
         window.LoadValidationData(fixture["native"]!.AsObject(), fixture["media"]!.AsObject());
-        return new { kind = "conditionalSettings", draftPreserved = true, graphSources = 2, inPlace = true };
+        return new { kind = "conditionalSettings", draftPreserved = true, graphSources = 2, batteryStyles = 3, inPlace = true };
     }
 
     private sealed record PreviewCell(string Id, int Column, int Row, int RowSpan, double X, double Width, double Height, double NaturalWidth, string ValueAlignment);
