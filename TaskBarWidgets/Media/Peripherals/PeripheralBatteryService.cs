@@ -125,6 +125,19 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         Signal();
     }
 
+    // A card opening changes polling demand only. Rebinding every provider
+    // or rebuilding its inventory here would delay the first response.
+    internal void SetCardVisible(bool visible)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _cardVisible == visible) return;
+            _cardVisible = visible;
+            if (!HasDemandLocked) _cycleStop?.Cancel();
+        }
+        Signal();
+    }
+
     internal void SetSettingsActive(bool active)
     {
         lock (_gate)
@@ -146,6 +159,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
             if (_taskbar.SetEquals(selected)) return;
             _taskbar.Clear(); _taskbar.UnionWith(selected);
             if (!HasDemandLocked) _cycleStop?.Cancel();
+            PublishLocked(Snapshot.Refreshing, Snapshot.Error);
         }
         Signal();
     }
@@ -652,7 +666,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         var next = new PeripheralBatterySnapshot { Mode = _settings.Mode, HideDisconnected = _settings.HideDisconnected,
             Refreshing = refreshing, Error = error, Devices = devices, Aliases = _resolver.Aliases };
         var previous = Snapshot;
-        if (JsonSerializer.Serialize(next, Json) == JsonSerializer.Serialize(previous with { Revision = 0 }, Json)) return;
+        if (next.SameContent(previous)) return;
         Volatile.Write(ref _snapshot, next with { Revision = previous.Revision + 1 });
         Changed?.Invoke();
     }

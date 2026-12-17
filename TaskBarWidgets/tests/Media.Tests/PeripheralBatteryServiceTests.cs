@@ -257,7 +257,7 @@ public sealed class PeripheralBatteryServiceTests
             await Until(() => service.Snapshot.Devices.Length == 3);
             Assert.Equal(0, provider.DiscoveryCalls);
             var first = service.Snapshot;
-            var cached = Assert.Single(first.Devices.Where(d => d.ShowInCard && d.State != "disconnected"));
+            var cached = Assert.Single(first.Devices, d => d.ShowInCard && d.State != "disconnected");
             Assert.Equal(selected.Id, cached.Id);
             Assert.Equal("unavailable", cached.State);
             Assert.False(cached.CanRead);
@@ -266,7 +266,7 @@ public sealed class PeripheralBatteryServiceTests
             Assert.Equal(selected.UpdatedAt, cached.UpdatedAt);
             Assert.True(first.HideDisconnected);
             Assert.False(first.Devices.Single(d => d.Id == hidden.Id).ShowInCard);
-            service.Configure(settings, true, true, false);
+            service.SetCardVisible(true);
             await provider.DiscoveryEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Equal("unavailable", service.Snapshot.Devices.Single(d => d.Id == Id).State);
             provider.FinishDiscovery.SetResult();
@@ -275,6 +275,85 @@ public sealed class PeripheralBatteryServiceTests
             Assert.Equal(stillPresent ? "online" : "disconnected", resolved.State);
             Assert.Equal(stillPresent ? 74 : 0, Assert.Single(resolved.Batteries).Percentage);
             Assert.Equal(!stillPresent, resolved.Stale);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
+    public async Task CardVisibilityReleasesTheLastConsumerButPreservesTaskbarDemand()
+    {
+        var provider = new FakeProvider { BlockRead = true };
+        await using var service = new PeripheralBatteryService([provider], null);
+        service.Configure(new() { Mode = "detailed" }, true, false, false);
+        service.Start();
+        service.SetCardVisible(true);
+        await provider.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        service.SetTaskbarDemand([Id]);
+        service.SetCardVisible(false);
+        Assert.False(provider.ReadCancelled);
+        Assert.Equal("detailed", service.Snapshot.Mode);
+        service.SetTaskbarDemand([]);
+        await Until(() => provider.ReadCancelled && !service.Snapshot.Refreshing);
+        provider.BlockRead = false;
+        service.SetCardVisible(true);
+        await Until(() => service.Snapshot.Devices[0].Batteries.Length == 1 && !service.Snapshot.Refreshing);
+    }
+
+    [Fact]
+    public void InventoryComparesPublishedValuesWithoutLosingZeroChargeOrReorderingDevices()
+    {
+        var mouse = Device(0) with { UpdatedAt = DateTimeOffset.UnixEpoch };
+        var keyboard = mouse with { Id = PeripheralIdentity.FromKey("keyboard"), Kind = "keyboard" };
+        var snapshot = new PeripheralBatterySnapshot {
+            Revision = 17, Devices = [mouse, keyboard], Aliases = new() { ["a"] = "b", ["x"] = "y" }
+        };
+        var clone = JsonSerializer.Deserialize<PeripheralBatterySnapshot>(JsonSerializer.Serialize(snapshot))!;
+        Assert.True(snapshot.SameContent(clone with { Revision = 18, Aliases = new() { ["x"] = "y", ["a"] = "b" } }));
+        Assert.True(mouse.SameReading(mouse with { NameQuality = 3, KindQuality = 2, Identity = new(), ModelIdentityConfirmed = true, LegacyIds = ["internal"] }));
+        Assert.False(snapshot.SameContent(clone with { Devices = [keyboard, mouse] }));
+        Assert.False(snapshot.SameContent(clone with { Aliases = new() { ["x"] = "a", ["a"] = "b" } }));
+        Assert.False(snapshot.SameContent(clone with { Refreshing = true }));
+        Assert.False(snapshot.SameContent(clone with { Error = "synthetic" }));
+        Assert.False(snapshot.SameContent(clone with { HideDisconnected = true }));
+        foreach (var change in new[] {
+            mouse with { Batteries = [new()] },
+            mouse with { Batteries = [mouse.Batteries[0] with { Charging = false }] },
+            mouse with { Batteries = [mouse.Batteries[0] with { Percentage = 1 }] },
+            mouse with { UpdatedAt = DateTimeOffset.UnixEpoch.ToOffset(TimeSpan.FromHours(8)) },
+            mouse with { State = "sleeping" }, mouse with { ShowInCard = true }, mouse with { Stale = true },
+            mouse with { ModelIdentity = "model" }, mouse with { CanRead = false }
+        }) Assert.False(snapshot.SameContent(clone with { Devices = [change, keyboard] }));
+    }
+
+    [Fact]
+    public async Task RepeatedCardVisibilityDoesNotSerializeAnUnchangedPeripheralInventory()
+    {
+        var directory = Directory.CreateTempSubdirectory("tbw-visibility-");
+        try
+        {
+            var cache = Path.Combine(directory.FullName, "cache.json");
+            var devices = Enumerable.Range(0, 32).Select(i => new {
+                device = Device(i) with { Id = PeripheralIdentity.FromKey($"mouse/{i}"), Compatibility = "verified" }
+            }).ToArray();
+            await File.WriteAllTextAsync(cache, JsonSerializer.Serialize(new { version = 2, devices }));
+            await using var service = new PeripheralBatteryService([], cache);
+            var settings = new PeripheralBatterySettings { HideDisconnected = true };
+            service.Configure(settings, true, false, false);
+            service.Start();
+            await Until(() => service.Snapshot.Devices.Length == devices.Length);
+            var original = service.Snapshot;
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(original).Length;
+            for (var i = 0; i < 3; ++i) service.Configure(settings, true, false, false);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 32; ++i) service.Configure(settings, true, false, false);
+            var allocated = (GC.GetAllocatedBytesForCurrentThread() - before) / 32;
+            Console.WriteLine($"Peripheral inventory={bytes} UTF-8 bytes, allocated per unchanged configuration={allocated} bytes.");
+            Assert.Same(original, service.Snapshot);
+            // Two full UTF-16 strings alone cost at least twice this bound.
+            Assert.True(allocated < 2 * bytes);
+            settings.Mode = "detailed";
+            service.Configure(settings, true, false, false);
+            Assert.Equal(original.Revision + 1, service.Snapshot.Revision);
         }
         finally { directory.Delete(true); }
     }

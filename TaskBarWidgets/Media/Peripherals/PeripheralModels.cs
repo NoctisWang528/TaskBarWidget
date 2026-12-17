@@ -48,6 +48,20 @@ public sealed record PeripheralDeviceSnapshot
     [JsonIgnore] internal PeripheralIdentityEvidence? Identity { get; init; }
     [JsonIgnore] internal int NameQuality { get; init; }
     [JsonIgnore] internal int KindQuality { get; init; }
+
+    internal bool SameReading(PeripheralDeviceSnapshot previous)
+    {
+        // DateTimeOffset equality by itself discards a change in the serialized offset.
+        if (UpdatedAt?.Offset != previous.UpdatedAt?.Offset) return false;
+        if (this == previous) return true;
+        if (!Batteries.AsSpan().SequenceEqual(previous.Batteries)) return false;
+        // Match record fields by default, ignoring only discovery metadata kept off the wire.
+        return (this with {
+            Batteries = previous.Batteries, ModelIdentityConfirmed = previous.ModelIdentityConfirmed,
+            LegacyIds = previous.LegacyIds, Identity = previous.Identity,
+            NameQuality = previous.NameQuality, KindQuality = previous.KindQuality
+        }) == previous;
+    }
 }
 
 public sealed record PeripheralBatterySnapshot
@@ -60,6 +74,18 @@ public sealed record PeripheralBatterySnapshot
     [JsonPropertyName("error")] public string Error { get; init; } = "";
     [JsonPropertyName("devices")] public PeripheralDeviceSnapshot[] Devices { get; init; } = [];
     [JsonPropertyName("aliases")] public Dictionary<string, string> Aliases { get; init; } = new(StringComparer.Ordinal);
+
+    internal bool SameContent(PeripheralBatterySnapshot previous)
+    {
+        if (Devices.Length != previous.Devices.Length || Aliases.Count != previous.Aliases.Count ||
+            (this with { Revision = previous.Revision, Devices = previous.Devices, Aliases = previous.Aliases }) != previous)
+            return false;
+        foreach (var (from, to) in Aliases)
+            if (!previous.Aliases.TryGetValue(from, out var target) || target != to) return false;
+        for (var i = 0; i < Devices.Length; ++i)
+            if (!Devices[i].SameReading(previous.Devices[i])) return false;
+        return true;
+    }
 }
 
 public sealed class PeripheralBatterySettings

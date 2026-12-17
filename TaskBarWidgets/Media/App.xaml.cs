@@ -354,7 +354,7 @@ public partial class App : System.Windows.Application
         var visible = _cards?.CardLyricsVisible == true;
         if (visible == _cardWasVisible) return;
         _cardWasVisible = visible;
-        ApplyPeripheralDemand();
+        _peripherals?.SetCardVisible(visible);
         if (!visible) return;
         _nextCardAudio = _nextCardWeather = _nextCardTraffic = DateTimeOffset.MinValue;
         TaskObserver.Observe(RefreshCardsAsync(), "card initial refresh");
