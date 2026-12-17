@@ -239,8 +239,8 @@ void CTaskBarDlg::DrawStatusRing(IDrawCommon& drawer)
         const auto argb = 0xff000000u | (GetRValue(ink) << 16) | (GetGValue(ink) << 8) | GetBValue(ink);
         palette = {argb, argb, argb, true};
     }
-    const auto sample = TaskbarStatusRing::Sample(theApp.m_cpu_usage, theApp.m_memory_usage,
-        theApp.m_in_speed, theApp.m_out_speed);
+    const auto sample = TaskbarStatusRing::Sample(theApp.m_readings.cpuUsage, theApp.m_readings.memoryUsage,
+        theApp.m_readings.downBytesPerSecond, theApp.m_readings.upBytesPerSecond);
     const auto& pos = m_ring_position;
     if (m_ring_image.Update(pos.side, sample, palette))
         drawer.DrawPixels(CPoint(pos.x, pos.y), CSize(pos.side, pos.side), m_ring_image.Pixels());
@@ -257,40 +257,40 @@ void CTaskBarDlg::DrawDisplayItem(IDrawCommon& drawer, DisplayItem type, CRect r
         switch (type)
         {
         case TDI_CPU:
-            figure_value = theApp.m_cpu_usage;
+            figure_value = theApp.m_readings.cpuUsage;
             break;
         case TDI_MEMORY:
-            figure_value = theApp.m_memory_usage;
+            figure_value = theApp.m_readings.memoryUsage;
             break;
         case TDI_GPU_USAGE:
-            figure_value = theApp.m_gpu_usage;
+            figure_value = theApp.m_readings.gpuUsage;
             break;
         case TDI_CPU_TEMP:
-            figure_value = theApp.m_cpu_temperature;
+            figure_value = theApp.m_readings.cpuTemperature;
             break;
         case TDI_GPU_TEMP:
-            figure_value = theApp.m_gpu_temperature;
+            figure_value = theApp.m_readings.gpuTemperature;
             break;
         case TDI_HDD_TEMP:
-            figure_value = theApp.m_hdd_temperature;
+            figure_value = theApp.m_readings.diskTemperature;
             break;
         case TDI_MAIN_BOARD_TEMP:
-            figure_value = theApp.m_main_board_temperature;
+            figure_value = theApp.m_readings.boardTemperature;
             break;
         case TDI_HDD_USAGE:
-            figure_value = theApp.m_hdd_usage;
+            figure_value = theApp.m_readings.diskUsage;
             break;
         //case TDI_CPU_FREQ:
-        //    figure_value = theApp.m_cpu_freq;
+        //    figure_value = theApp.m_readings.cpuFrequency;
         //    break;
         case TDI_UP:
-            figure_value = CalculateNetspeedPercent(theApp.m_out_speed);
+            figure_value = CalculateNetspeedPercent(theApp.m_readings.upBytesPerSecond);
             break;
         case TDI_DOWN:
-            figure_value = CalculateNetspeedPercent(theApp.m_in_speed);
+            figure_value = CalculateNetspeedPercent(theApp.m_readings.downBytesPerSecond);
             break;
         case TDI_TOTAL_SPEED:
-            figure_value = CalculateNetspeedPercent(theApp.m_in_speed + theApp.m_out_speed);
+            figure_value = CalculateNetspeedPercent(theApp.m_readings.downBytesPerSecond + theApp.m_readings.upBytesPerSecond);
             break;
         default:
             break;

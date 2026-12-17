@@ -6,6 +6,7 @@ $fixture = Join-Path $PSScriptRoot 'Invoke-NativeFixture.ps1'
 & $fixture NativeSettingsValidationTests
 & $fixture BatteryReadingsTests -Options /utf-8
 & $fixture MonitorWorkerTests -Mfc -Options /utf-8
+& $fixture MonitorReadingsTests
 & $fixture NativeMediaTests
 & $fixture NativeMediaProtocolTests -Options /MD -LinkOptions windowsapp.lib,ole32.lib
 & $fixture PluginIniOptionsTests

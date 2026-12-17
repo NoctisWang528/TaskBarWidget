@@ -1031,9 +1031,16 @@ void CTrafficMonitorApp::UpdateOpenHardwareMonitorEnableState()
         ApplyMonitorMask(*m_pMonitor, m_requestedHardware);
     else if (!m_monitorStarting)
     {
-        m_monitorStarting = m_hardwareStartup.Start(MonitorWorker::Mode::Once, [this] { InitializeHardwareMonitor(); });
-        if (!m_monitorStarting)
-            m_hardwareError = CCommon::LoadText(IDS_HARDWARE_INFO_ACQUIRE_FAILED_ERROR).GetString();
+        m_monitorStarting = true;
+        sync.Unlock(); // Start can join the previous worker. Never wait under the device lock.
+        auto failed = [this] {
+            CSingleLock lock(&m_minitor_lib_critical, TRUE);
+            m_monitorStarting = false;
+            if (m_requestedHardware)
+                m_hardwareError = CCommon::LoadText(IDS_HARDWARE_INFO_ACQUIRE_FAILED_ERROR).GetString();
+        };
+        if (!m_hardwareStartup.Start(MonitorWorker::Mode::Once, [this] { InitializeHardwareMonitor(); }, failed))
+            failed();
     }
 #endif
 }
@@ -1296,19 +1303,19 @@ double CTrafficMonitorApp::GetMonitorValue(MonitorItem item)
 {
     switch (item)
     {
-    case MI_UP: return m_out_speed;
-    case MI_DOWN: return m_in_speed;
-    case MI_CPU: return m_cpu_usage;
-    case MI_MEMORY: return m_memory_usage;
-    case MI_GPU_USAGE: return m_gpu_usage;
-    case MI_CPU_TEMP: return m_cpu_temperature;
-    case MI_GPU_TEMP: return m_gpu_temperature;
-    case MI_HDD_TEMP: return m_hdd_temperature;
-    case MI_MAIN_BOARD_TEMP: return m_main_board_temperature;
-    case MI_HDD_USAGE: return m_hdd_usage;
-    case MI_CPU_FREQ: return m_cpu_freq;
-    case MI_TODAY_UP_TRAFFIC: return m_today_up_traffic;
-    case MI_TODAY_DOWN_TRAFFIC: return m_today_down_traffic;
+    case MI_UP: return m_readings.upBytesPerSecond;
+    case MI_DOWN: return m_readings.downBytesPerSecond;
+    case MI_CPU: return m_readings.cpuUsage;
+    case MI_MEMORY: return m_readings.memoryUsage;
+    case MI_GPU_USAGE: return m_readings.gpuUsage;
+    case MI_CPU_TEMP: return m_readings.cpuTemperature;
+    case MI_GPU_TEMP: return m_readings.gpuTemperature;
+    case MI_HDD_TEMP: return m_readings.diskTemperature;
+    case MI_MAIN_BOARD_TEMP: return m_readings.boardTemperature;
+    case MI_HDD_USAGE: return m_readings.diskUsage;
+    case MI_CPU_FREQ: return m_readings.cpuFrequency;
+    case MI_TODAY_UP_TRAFFIC: return m_readings.uploadedToday;
+    case MI_TODAY_DOWN_TRAFFIC: return m_readings.downloadedToday;
     }
     return 0.0;
 }
@@ -1318,11 +1325,11 @@ const wchar_t* CTrafficMonitorApp::GetMonitorValueString(MonitorItem item, int i
     static CString str_value;
     if (item == MI_TODAY_UP_TRAFFIC)
     {
-        str_value = CCommon::KBytesToString(theApp.m_today_up_traffic / 1024u);
+        str_value = CCommon::KBytesToString(theApp.m_readings.uploadedToday / 1024u);
     }
     else if (item == MI_TODAY_DOWN_TRAFFIC)
     {
-        str_value = CCommon::KBytesToString(theApp.m_today_down_traffic / 1024u);
+        str_value = CCommon::KBytesToString(theApp.m_readings.downloadedToday / 1024u);
     }
     else
     {

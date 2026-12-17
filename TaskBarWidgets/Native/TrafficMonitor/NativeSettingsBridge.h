@@ -233,7 +233,7 @@ public:
         Choice(L"general.cpu_usage_acquire_method",L"CPU 使用率采集",L"sensors",general.cpu_usage_acquire_method,{L"CPU 时间",L"性能计数器"});
         Hardware(L"general.cpuEnabled",L"CPU 硬件监测",HI_CPU); Hardware(L"general.gpuEnabled",L"GPU 硬件监测",HI_GPU); Hardware(L"general.diskEnabled",L"硬盘硬件监测",HI_HDD); Hardware(L"general.mainboardEnabled",L"主板硬件监测",HI_MBD);
         std::vector<std::wstring> cpu_names{general.cpu_core_name,L""}, disk_names{general.hard_disk_name,L""};
-        if(auto* dialog=CTrafficMonitorDlg::Instance();dialog && dialog->IsGetDiskUsageByPdh()) for(const auto& name:dialog->GetPdhDiskUsageHelper().GetDiskNames()) disk_names.push_back(name.GetString());
+        if(auto* dialog=CTrafficMonitorDlg::Instance();dialog && theApp.m_readings.diskFromPdh) for(const auto& name:dialog->PdhDiskNames()) disk_names.push_back(name.GetString());
 #ifndef WITHOUT_TEMPERATURE
         { CSingleLock lock(&theApp.m_minitor_lib_critical); if(lock.Lock(0) && theApp.m_pMonitor) {for(const auto& pair:theApp.m_pMonitor->AllCpuTemperature()) cpu_names.push_back(pair.first); for(const auto& pair:theApp.m_pMonitor->AllHDDTemperature()) disk_names.push_back(pair.first);} }
 #endif

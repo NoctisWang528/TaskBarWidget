@@ -14,12 +14,22 @@ public:
 
     ~MonitorWorker() { Stop(); }
 
-    bool Start(Mode mode, std::function<void()> action)
+    bool Start(Mode mode, std::function<void()> action, std::function<void()> onFailure = {})
     {
         Stop();
         stopping.ResetEvent();
         request.ResetEvent();
-        work = std::move(action);
+        work = [action = std::move(action), onFailure = std::move(onFailure)] {
+            try
+            {
+                action();
+                return;
+            }
+            catch (CException* error) { if (error) error->Delete(); }
+            catch (...) { /* Surface failure without leaking driver or configuration data. */ }
+            if (onFailure) onFailure();
+            else OutputDebugStringW(L"TaskBarWidgets: monitor callback failed.\n");
+        };
         runOnce = mode == Mode::Once;
         // Create unstarted so even a very fast callback cannot auto-delete
         // the wrapper before we have taken ownership of the thread handle.

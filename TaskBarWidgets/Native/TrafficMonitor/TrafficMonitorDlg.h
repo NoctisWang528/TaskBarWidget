@@ -24,7 +24,9 @@
 #include "PdhHardwareQuery/DiskUsage.h"
 #include "HistoryTrafficFile.h"
 #include "TrafficHistorySnapshot.h"
+#include <chrono>
 #include <mutex>
+#include "MonitorReadings.h"
 #include "MonitorWorker.h"
 
 // CTrafficMonitorDlg 对话框
@@ -50,8 +52,7 @@ public:
 #endif
 
 
-    CPdhDiskUsage& GetPdhDiskUsageHelper() { return m_disk_usage_helper; }
-    bool IsGetDiskUsageByPdh() const { return m_get_disk_usage_by_pdh; }
+    const std::vector<CString>& PdhDiskNames() const { return m_disk_usage_helper.GetDiskNames(); }
 
 protected:
     virtual void DoDataExchange(CDataExchange* pDX);    // DDX/DDV 支持
@@ -80,7 +81,8 @@ protected:
     CPdhGPUUsage m_gpu_usage_helper;
     CPdhDiskUsage m_disk_usage_helper;
 
-    bool m_get_disk_usage_by_pdh{};
+    MonitorExchange m_samples;
+    std::chrono::steady_clock::time_point m_lastNetworkSample{};
 
     bool m_first_start{ true };     //初始时为true，在定时器第一次启动后置为flase
 
@@ -126,6 +128,7 @@ protected:
     SYSTEMTIME m_start_time;    //程序启动时的时间
     CHistoryTrafficFile m_history_traffic{ theApp.m_history_traffic_path }; //储存历史流量
     std::mutex m_history_mutex;
+    uint64_t m_todayUploaded{}, m_todayDownloaded{};
     uint64_t m_saved_traffic_kib{};
     bool m_history_save_pending{};
     mutable std::mutex m_traffic_snapshot_mutex;
@@ -180,7 +183,7 @@ public:
 protected:
     void UpdateNotifyIconTip();     //更新通知区图标的鼠标提示
 
-    void RecordTrafficSample(uint64_t uploaded, uint64_t downloaded);
+    void RecordTrafficSample(uint64_t uploaded, uint64_t downloaded, MonitorExchange::Sample& sample);
     bool SaveHistoryTraffic();
     void LoadHistoryTraffic();
     void BackupHistoryTrafficFile();

@@ -2,6 +2,7 @@
 #include <atomic>
 #include <iostream>
 #include <thread>
+#include <stdexcept>
 
 CWinApp testApplication;
 
@@ -40,6 +41,16 @@ int wmain()
     worker.Stop();
     unblock.join();
     if (!finished) return 9;
+
+    if (!worker.Start(MonitorWorker::Mode::OnRequest, [&] {
+        if (++calls == 3) throw std::runtime_error("simulated acquisition failure");
+        next.SetEvent();
+    }, [&] { started.SetEvent(); })) return 12;
+    worker.Request();
+    if (::WaitForSingleObject(started.m_hObject, 2000) != WAIT_OBJECT_0) return 13;
+    worker.Request();
+    if (::WaitForSingleObject(next.m_hObject, 2000) != WAIT_OBJECT_0 || calls != 4) return 14;
+    worker.Stop();
 
     // Rapid restart exercises both a callback that returns immediately and a
     // queued tick that may race with cancellation. Nothing may run after Stop.

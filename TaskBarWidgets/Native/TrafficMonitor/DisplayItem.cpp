@@ -209,9 +209,9 @@ CString CommonDisplayItem::GetItemValueText(bool is_main_window) const
         case TDI_DOWN:
         case TDI_TOTAL_SPEED:
         {
-            CString str_in_speed = CCommon::DataSizeToString(theApp.m_in_speed, *cfg_data);
-            CString str_out_speed = CCommon::DataSizeToString(theApp.m_out_speed, *cfg_data);
-            CString str_total_speed = CCommon::DataSizeToString(theApp.m_in_speed + theApp.m_out_speed, *cfg_data);
+            CString str_in_speed = CCommon::DataSizeToString(theApp.m_readings.downBytesPerSecond, *cfg_data);
+            CString str_out_speed = CCommon::DataSizeToString(theApp.m_readings.upBytesPerSecond, *cfg_data);
+            CString str_total_speed = CCommon::DataSizeToString(theApp.m_readings.downBytesPerSecond + theApp.m_readings.upBytesPerSecond, *cfg_data);
             if (!cfg_data->hide_unit || cfg_data->speed_unit == SpeedUnit::AUTO)
             {
                 str_in_speed += _T("/s");
@@ -231,48 +231,48 @@ CString CommonDisplayItem::GetItemValueText(bool is_main_window) const
             break;
         //CPU利用率
         case TDI_CPU:
-            str_value = CCommon::UsageToString(theApp.m_cpu_usage, *cfg_data);
+            str_value = CCommon::UsageToString(theApp.m_readings.cpuUsage, *cfg_data);
             break;
         //内存利用率
         case TDI_MEMORY:
             if (cfg_data->memory_display == MemoryDisplay::MEMORY_USED)
-                str_value = CCommon::DataSizeToString(static_cast<unsigned long long>(theApp.m_used_memory) * 1024, cfg_data->separate_value_unit_with_space);
+                str_value = CCommon::DataSizeToString(static_cast<unsigned long long>(theApp.m_readings.usedMemoryKiB) * 1024, cfg_data->separate_value_unit_with_space);
             else if (cfg_data->memory_display == MemoryDisplay::MEMORY_AVAILABLE)
-                str_value = CCommon::DataSizeToString((static_cast<unsigned long long>(theApp.m_total_memory) - static_cast<unsigned long long>(theApp.m_used_memory)) * 1024, cfg_data->separate_value_unit_with_space);
+                str_value = CCommon::DataSizeToString((static_cast<unsigned long long>(theApp.m_readings.totalMemoryKiB) - static_cast<unsigned long long>(theApp.m_readings.usedMemoryKiB)) * 1024, cfg_data->separate_value_unit_with_space);
             else
-                str_value = CCommon::UsageToString(theApp.m_memory_usage, *cfg_data);
+                str_value = CCommon::UsageToString(theApp.m_readings.memoryUsage, *cfg_data);
             break;
         //显卡利用率
         case TDI_GPU_USAGE:
-            str_value = CCommon::UsageToString(theApp.m_gpu_usage, *cfg_data);
+            str_value = CCommon::UsageToString(theApp.m_readings.gpuUsage, *cfg_data);
             break;
         //硬盘利用率
         case TDI_HDD_USAGE:
-            str_value = CCommon::UsageToString(theApp.m_hdd_usage, *cfg_data);
+            str_value = CCommon::UsageToString(theApp.m_readings.diskUsage, *cfg_data);
             break;
         //CPU温度
         case TDI_CPU_TEMP:
-            str_value = CCommon::TemperatureToString(theApp.m_cpu_temperature, *cfg_data);
+            str_value = CCommon::TemperatureToString(theApp.m_readings.cpuTemperature, *cfg_data);
             break;
         //显卡温度
         case TDI_GPU_TEMP:
-            str_value = CCommon::TemperatureToString(theApp.m_gpu_temperature, *cfg_data);
+            str_value = CCommon::TemperatureToString(theApp.m_readings.gpuTemperature, *cfg_data);
             break;
         //硬盘温度
         case TDI_HDD_TEMP:
-            str_value = CCommon::TemperatureToString(theApp.m_hdd_temperature, *cfg_data);
+            str_value = CCommon::TemperatureToString(theApp.m_readings.diskTemperature, *cfg_data);
             break;
         //主板温度
         case TDI_MAIN_BOARD_TEMP:
-            str_value = CCommon::TemperatureToString(theApp.m_main_board_temperature, *cfg_data);
+            str_value = CCommon::TemperatureToString(theApp.m_readings.boardTemperature, *cfg_data);
             break;
         //CPU频率
         case TDI_CPU_FREQ:
-            str_value = CCommon::FreqToString(theApp.m_cpu_freq, *cfg_data);
+            str_value = CCommon::FreqToString(theApp.m_readings.cpuFrequency, *cfg_data);
             break;
         //总流量
         case TDI_TODAY_TRAFFIC:
-            str_value = CCommon::KBytesToString((theApp.m_today_up_traffic + theApp.m_today_down_traffic) / 1024u);
+            str_value = CCommon::KBytesToString((theApp.m_readings.uploadedToday + theApp.m_readings.downloadedToday) / 1024u);
             break;
         default:
             break;
@@ -376,7 +376,7 @@ CString CommonDisplayItem::GetItemValueSampleText(bool is_main_window, int usage
                 if (theApp.m_taskbar_data.memory_display == MemoryDisplay::MEMORY_USED || theApp.m_taskbar_data.memory_display == MemoryDisplay::MEMORY_AVAILABLE)
                 {
                     //宽度为总内存的宽度
-                    sample_str = CCommon::DataSizeToString(static_cast<unsigned long long>(theApp.m_total_memory) * 1024, theApp.m_taskbar_data.separate_value_unit_with_space);
+                    sample_str = CCommon::DataSizeToString(static_cast<unsigned long long>(theApp.m_readings.totalMemoryKiB) * 1024, theApp.m_taskbar_data.separate_value_unit_with_space);
                 }
             }
         }
