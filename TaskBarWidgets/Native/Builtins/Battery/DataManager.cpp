@@ -1,5 +1,6 @@
 ﻿#include "pch.h"
 #include "DataManager.h"
+#include "../PluginIniFile.h"
 #include "Common.h"
 #include <vector>
 #include <sstream>
@@ -32,31 +33,14 @@ BatteryCDataManager& BatteryCDataManager::Instance()
     return instance;
 }
 
-static void WritePrivateProfileInt(const wchar_t* app_name, const wchar_t* key_name, int value, const wchar_t* file_path)
-{
-    wchar_t buff[16];
-    swprintf_s(buff, L"%d", value);
-    WritePrivateProfileString(app_name, key_name, buff, file_path);
-}
-
 void BatteryCDataManager::LoadConfig(const std::wstring& config_dir)
 {
-    m_config_path = config_dir + L"battery.ini";
-    m_setting_data.battery_type = static_cast<BatteryType>(GetPrivateProfileInt(L"config", L"battery_type", static_cast<int>(BatteryType::NUMBER_BESIDE_ICON), m_config_path.c_str()));
-    m_setting_data.show_battery_in_tooltip = (GetPrivateProfileInt(L"config", L"show_battery_in_tooltip", 1, m_config_path.c_str()) != 0);
-    m_setting_data.show_percent = (GetPrivateProfileInt(L"config", L"show_percent", 1, m_config_path.c_str()) != 0);
-    m_setting_data.show_charging_animation = (GetPrivateProfileInt(L"config", L"show_charging_animation", 0, m_config_path.c_str()) != 0);
-}
-
-void BatteryCDataManager::SaveConfig() const
-{
-    if (!m_config_path.empty())
-    {
-        WritePrivateProfileInt(L"config", L"battery_type", static_cast<int>(m_setting_data.battery_type), m_config_path.c_str());
-        WritePrivateProfileInt(L"config", L"show_battery_in_tooltip", m_setting_data.show_battery_in_tooltip, m_config_path.c_str());
-        WritePrivateProfileInt(L"config", L"show_percent", m_setting_data.show_percent, m_config_path.c_str());
-        WritePrivateProfileInt(L"config", L"show_charging_animation", m_setting_data.show_charging_animation, m_config_path.c_str());
-    }
+    const PluginIniOptions::MonitorProfile profile(config_dir, PluginIniOptions::Monitor::Battery);
+    const int style = profile.Number("battery_type", 2);
+    m_setting_data.battery_type = style >= 0 && style <= 2 ? static_cast<BatteryType>(style) : BatteryType::NUMBER_BESIDE_ICON;
+    m_setting_data.show_battery_in_tooltip = profile.Flag("show_battery_in_tooltip", true);
+    m_setting_data.show_percent = profile.Flag("show_percent");
+    m_setting_data.show_charging_animation = profile.Flag("show_charging_animation");
 }
 
 const CString& BatteryCDataManager::StringRes(UINT id)

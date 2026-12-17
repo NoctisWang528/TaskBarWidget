@@ -29,6 +29,11 @@ inline void TestBuiltinIniOptions()
     std::string duplicate = "[config]\nwit=0\nwit=1\n";
     const auto unchanged = duplicate;
     assert(!EnsureValue(duplicate, "config", "wit", "2") && duplicate == unchanged);
+    int parsed = 42;
+    for (const auto* invalid : {"1x", "+-2", "+", "2.0", "2147483648", "", "..."})
+        assert(!FindInteger(std::string("[config]\nvalue=") + invalid, "config", "value", parsed) && parsed == 42);
+    assert(FindInteger("[config]\nvalue= +2 \r\n", "config", "value", parsed) && parsed == 2);
+    assert(FindInteger("[config]\nvalue=-5", "config", "value", parsed) && parsed == -5);
     PowerSensorTotals power;
     assert(std::isnan(power.Value()));
     power.Add(L"CPU Cores", 10, false); power.Add(L"CPU SoC", 5, false);

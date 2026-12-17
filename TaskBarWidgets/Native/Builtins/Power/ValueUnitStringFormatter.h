@@ -249,8 +249,8 @@ public:
 		SetMinuteUnitStr(setting_data.minute_unit_str);
 		SetNaNStr(setting_data.nan_str);
 
-		SetDefaultUnitStrSpaceCount(static_cast<int>(std::clamp<INT64>(setting_data.default_value_unit_space, 0, 4)));
-		SetDefaultAdaptiveDecimalPlaces(static_cast<int>(std::clamp<INT64>(setting_data.default_max_adaptive_decimal_places, 0, 6)));
+		SetDefaultUnitStrSpaceCount(std::clamp(setting_data.default_value_unit_space, 0, 4));
+		SetDefaultAdaptiveDecimalPlaces(std::clamp(setting_data.default_max_adaptive_decimal_places, 0, 6));
 
 
 

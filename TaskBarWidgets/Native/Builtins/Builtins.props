@@ -15,7 +15,6 @@
     <ClCompile Include="..\Builtins\Power\PowerMon.cpp" />
     <ClCompile Include="..\Builtins\Power\BatteryPowerMonItem.cpp" />
     <ClCompile Include="..\Builtins\Power\BatteryInfoHandler.cpp" />
-    <ClCompile Include="..\Builtins\Power\Common.cpp" />
     <ClCompile Include="..\Builtins\Power\DataManager.cpp" />
     <ClCompile Include="..\Builtins\Power\ValueUnitStringFormatter.cpp" />
     <ClCompile Include="..\Builtins\Power\pch.cpp" />

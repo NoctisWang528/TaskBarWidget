@@ -27,4 +27,5 @@ foreach ($path in $inputs) {
 $link = '/LTCG','/SUBSYSTEM:CONSOLE','Shlwapi.lib','Comctl32.lib','windowsapp.lib'
 $inputs += Join-Path $PSScriptRoot 'BuiltinBatteryFormatting.cpp'
 $options = @('/utf-8', ('/I"{0}"' -f (Join-Path $nativeRoot 'include')))
-& "$PSScriptRoot/Invoke-NativeFixture.ps1" BuiltinStartupTests -Mfc -Options $options -Sources $inputs -LinkOptions $link
+$fixtureRoot = Join-Path $nativeRoot ("../artifacts/builtin-tests/" + [guid]::NewGuid().ToString('N'))
+& "$PSScriptRoot/Invoke-NativeFixture.ps1" BuiltinStartupTests -Mfc -Options $options -Sources $inputs -LinkOptions $link -Arguments $fixtureRoot

@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include "../Builtins/PluginIniOptions.h"
+#include "../Builtins/PluginIniFile.h"
 #include "../Builtins/Weather/WeatherService.h"
 #include "TrafficMonitor.h"
 #include <winrt/Windows.Data.Json.h>
@@ -45,49 +45,11 @@ class PluginSettingsBridge
     JsonArray plugins;
     JsonArray descriptors;
     static JsonValue Text(const std::wstring& value) { return JsonValue::CreateStringValue(value); }
-    static std::wstring FinalPath(HANDLE handle)
-    {
-        wchar_t path[32768];
-        DWORD count = GetFinalPathNameByHandleW(handle, path, _countof(path), FILE_NAME_NORMALIZED);
-        if (!count || count >= _countof(path)) throw std::runtime_error("Could not verify the plugin configuration path.");
-        return std::wstring(path, count);
-    }
-    static std::string Read(const std::wstring& path)
-    {
-        HANDLE input = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-        if (input == INVALID_HANDLE_VALUE) throw std::runtime_error("The plugin configuration cannot be read.");
-        HANDLE directory = INVALID_HANDLE_VALUE;
-        try
-        {
-            BY_HANDLE_FILE_INFORMATION information{};
-            LARGE_INTEGER size{};
-            if (!GetFileInformationByHandle(input, &information) || (information.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
-                || !GetFileSizeEx(input, &size) || size.QuadPart < 0 || size.QuadPart > 256 * 1024)
-                throw std::runtime_error("The plugin configuration format or size is unsupported.");
-            const auto parent = std::filesystem::path(path).parent_path();
-            directory = CreateFileW(parent.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-            if (directory == INVALID_HANDLE_VALUE || _wcsicmp(std::filesystem::path(FinalPath(input)).parent_path().c_str(), FinalPath(directory).c_str()) != 0)
-                throw std::runtime_error("The plugin configuration is outside its allowed directory.");
-            std::string bytes(static_cast<size_t>(size.QuadPart), '\0');
-            DWORD read{};
-            if (!ReadFile(input, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read != bytes.size())
-                throw std::runtime_error("The plugin configuration could not be read completely.");
-            CloseHandle(directory); CloseHandle(input);
-            return bytes;
-        }
-        catch (...)
-        {
-            if (directory != INVALID_HANDLE_VALUE) CloseHandle(directory);
-            CloseHandle(input); throw;
-        }
-    }
     static void Replace(const std::wstring& path, const std::string& expected, const std::string& bytes)
     {
         std::unique_lock<std::mutex> weatherLock(WeatherService::ConfigurationMutex(), std::defer_lock);
         if (_wcsicmp(std::filesystem::path(path).filename().c_str(), L"weather.ini") == 0) weatherLock.lock();
-        if (Read(path) != expected) throw std::runtime_error("Plugin options changed outside this page. Reload settings and try again.");
+        if (PluginIniOptions::ReadFileBytes(path) != expected) throw std::runtime_error("Plugin options changed outside this page. Reload settings and try again.");
         static unsigned sequence{};
         const std::wstring temporary = path + L".TaskBarWidgets-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++sequence) + L".tmp";
         HANDLE output = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -116,11 +78,9 @@ class PluginSettingsBridge
     void Number(JsonArray& list, size_t file, const std::wstring& id, const char* section, const char* key,
         const wchar_t* label, int minimum, int maximum, std::initializer_list<const wchar_t*> labels = {})
     {
-        PluginIniOptions::ValueToken token;
-        if (!PluginIniOptions::FindValue(files[file].pending, section, key, token)) return;
-        size_t parsed{}; int number{};
-        try { number = std::stoi(token.value, &parsed); } catch (...) { return; }
-        if (parsed != token.value.size() || number < minimum || number > maximum) return;
+        int number{};
+        if (!PluginIniOptions::FindInteger(files[file].pending, section, key, number) ||
+            number < minimum || number > maximum) return;
         const std::wstring field = L"builtins." + id + L"." + winrt::to_hstring(section).c_str() + L"." + winrt::to_hstring(key).c_str();
         JsonObject descriptor;
         descriptor.SetNamedValue(L"key", Text(field)); descriptor.SetNamedValue(L"label", Text(label));
@@ -139,7 +99,7 @@ class PluginSettingsBridge
         JsonObject descriptor;
         descriptor.SetNamedValue(L"key", Text(field)); descriptor.SetNamedValue(L"label", Text(label));
         descriptor.SetNamedValue(L"group", Text(id == L"powermonplugin.dll" ? L"builtins.power" : L"builtins.weather"));
-        descriptor.SetNamedValue(L"type", Text(L"text")); descriptor.SetNamedValue(L"value", Text(winrt::to_hstring(token.value).c_str()));
+        descriptor.SetNamedValue(L"type", Text(L"text")); descriptor.SetNamedValue(L"value", Text(PluginIniOptions::DecodeText(token.value)));
         descriptor.SetNamedValue(L"restartRequired", JsonValue::CreateBooleanValue(id != L"weatherpro.dll"));
         list.Append(descriptor); descriptors.Append(descriptor); options.push_back({field, file, section, key, 0, limit, false, true});
     }
@@ -187,33 +147,16 @@ public:
                 try
                 {
                     auto path = std::filesystem::path(theApp.m_data_dir) / L"config" / iniName;
-                    auto bytes = Read(path.wstring());
+                    auto bytes = PluginIniOptions::ReadFileBytes(path.wstring());
                     size_t file = files.size(); files.push_back({path.wstring(), bytes, bytes, false});
                     entry.SetNamedValue(L"configPath", Text(path.wstring()));
                     // Defaults are staged only; reading settings never changes a file.
                     auto ensure = [&](const char* section, const char* key, const char* value)
                     { PluginIniOptions::EnsureValue(files[file].pending, section, key, value); };
                     if (id == L"battery.dll")
-                    {
-                        ensure("config", "battery_type", "2");
-                        ensure("config", "show_percent", "1");
-                        ensure("config", "show_charging_animation", "0");
-                    }
+                        PluginIniOptions::CompleteMonitorOptions(files[file].pending, PluginIniOptions::Monitor::Battery);
                     else if (id == L"powermonplugin.dll")
-                    {
-                        PluginIniOptions::ValueToken first;
-                        const bool initial = !PluginIniOptions::FindValue(bytes, "config", "settings_altered_counter", first) || first.value == "0";
-                        ensure("config", "enable_cpu_monitor", initial ? "1" : "0");
-                        ensure("config", "enable_gpu_monitor", initial ? "1" : "0");
-                        ensure("config", "default_max_adaptive_decimal_places", "2");
-                        ensure("config", "default_value_unit_space", "1");
-                        ensure("config", "pwr_unit_str", "W");
-                        ensure("config", "electric_capacity_unit_str", "Wh");
-                        ensure("config", "electric_voltage_unit_str", "V");
-                        ensure("config", "hour_unit_str", "h");
-                        ensure("config", "minute_unit_str", "m");
-                        ensure("config", "nan_str", "NaN");
-                    }
+                        PluginIniOptions::CompleteMonitorOptions(files[file].pending, PluginIniOptions::Monitor::Power);
                     else
                     {
                         ensure("config", "city_no", "101010100"); ensure("config", "city_name", "Beijing");
@@ -310,7 +253,7 @@ public:
             {
                 if (!file.dirty || file.pending == file.original) continue;
                 Replace(file.path, file.original, file.pending); file.saved = true;
-                if (Read(file.path) != file.pending) throw std::runtime_error("Plugin options readback failed.");
+                if (PluginIniOptions::ReadFileBytes(file.path) != file.pending) throw std::runtime_error("Plugin options readback failed.");
             }
         }
         catch (...) { Rollback(); throw; }

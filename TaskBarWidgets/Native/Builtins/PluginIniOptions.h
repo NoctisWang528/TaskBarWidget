@@ -1,4 +1,5 @@
 #pragma once
+#include <charconv>
 #include <string>
 #include <string_view>
 
@@ -93,6 +94,24 @@ namespace PluginIniOptions
         const auto value = detail::Trim(match.rawValue);
         const auto start = value.empty() ? 0 : match.rawValue.find_first_not_of(" \t");
         result = {match.valueStart + start, value.size(), std::string(value)};
+        return true;
+    }
+
+    inline bool FindInteger(const std::string& bytes, const std::string& section, const std::string& key, int& result)
+    {
+        ValueToken token;
+        if (!FindValue(bytes, section, key, token) || token.value.empty()) return false;
+        const auto* begin = token.value.data();
+        const auto* end = begin + token.value.size();
+        if (*begin == '+')
+        {
+            ++begin;
+            if (begin == end || *begin == '-') return false;
+        }
+        int value{};
+        const auto parsed = std::from_chars(begin, end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != end) return false;
+        result = value;
         return true;
     }
 
