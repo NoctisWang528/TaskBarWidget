@@ -478,6 +478,11 @@ namespace TaskbarStatusRing
             frame.values[Wifi] = -1;
             frame.saver = true;
         }
+        else if (scenario == 5)
+        {
+            frame.network = Frame::Wired;
+            frame.values[Wifi] = -1;
+        }
         else if (scenario == 4)
         {
             frame.bluetoothAudio = true;

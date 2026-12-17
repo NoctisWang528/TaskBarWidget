@@ -70,6 +70,19 @@ public sealed partial class SettingsWindow
         if (Find<ComboBox>("ring-device").Items.Count == 0 || Find<ComboBox>("ring-deviceRight").Items.Count == 0)
             throw new InvalidOperationException("Automatic device selectors unavailable.");
         Tab(2);
+        Find<ComboBox>("ring-center").SelectedIndex = 1;
+        Find<ComboBox>("ring-scenario").SelectedIndex = 5;
+        await Settle();
+        var ethernet = Pixels("dark");
+        if (width == 1920) await UiLayoutProbe.CaptureAsync(_root, Path.Combine(outputDirectory, "status-ring-wired.png"));
+        Find<ToggleSwitch>("ring-wiredWifi").IsOn = true;
+        await Settle();
+        if (ethernet.SequenceEqual(Pixels("dark")))
+            throw new InvalidOperationException("Wired preview ignored the Wi-Fi icon override.");
+        Find<ToggleSwitch>("ring-wiredWifi").IsOn = false;
+        await Settle();
+        if (!ethernet.SequenceEqual(Pixels("dark")))
+            throw new InvalidOperationException("Ethernet icon was not restored.");
         Find<ComboBox>("ring-center").SelectedIndex = 8;
         await Settle();
         Find<TextBox>("ring-symbol").Text = "★";

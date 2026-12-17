@@ -138,7 +138,7 @@ public sealed partial class SettingsWindow
             var examples = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
             examples.Children.Add(Copy("预览情景 · 示例数据"));
             var scenarios = Named(new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch }, "scenario", "预览情景");
-            foreach (var name in new[] { "日常", "正在充电", "低电量与离线", "暂无读数", "耳机已连接" }) scenarios.Items.Add(name);
+            foreach (var name in new[] { "日常", "正在充电", "低电量与离线", "暂无读数", "耳机已连接", "有线网络" }) scenarios.Items.Add(name);
             scenarios.SelectedIndex = owner._ringScenario;
             scenarios.SelectionChanged += (_, _) =>
             {

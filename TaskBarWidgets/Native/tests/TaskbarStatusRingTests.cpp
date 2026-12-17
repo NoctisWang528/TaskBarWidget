@@ -378,6 +378,33 @@ namespace
         Require(Resolve(d, sample, hc).left.color == colors.text, "User colors must not override high contrast.");
     }
 
+    void TestNetworkCenter()
+    {
+        Design design;
+        design.center = 1;
+        auto sample = ExampleFrame(5);
+        const auto palette = Colors(false);
+        Require(sample.network == Frame::Wired && sample.values[Wifi] == -1,
+            "Ethernet is connected without a wireless signal.");
+        auto center = [&] { return Resolve(design, sample, palette).center.text; };
+        Require(center() == L"\ue839", "Wired network must not fall through to the missing-value dash.");
+        design.wiredWifi = true;
+        Require(center() == L"\ue701", "Wired Wi-Fi override did not select its glyph.");
+        design.wiredWifi = false;
+        sample.network = Frame::Wireless;
+        Require(center() == L"\ue701", "An unavailable bar count must not erase Wi-Fi.");
+        sample.network = Frame::Connected;
+        Require(center() == L"\ue968", "An online unclassified adapter needs the generic network glyph.");
+        sample.network = Frame::Sharing;
+        Require(center() == L"\ue704", "Confirmed sharing should retain its icon.");
+        sample.network = Frame::Offline;
+        Require(center() == L"\uf476", "Disconnected should retain its warning.");
+        sample.network = Frame::Unknown;
+        Require(center() == L"\u2014", "Unavailable telemetry must not invent an online connection.");
+        design.fallback = 0;
+        Require(center() == L"37", "Unavailable network should honor the user's fallback.");
+    }
+
     void TestRenderAndCache()
     {
         Design d;
@@ -549,6 +576,7 @@ int wmain(int argc, wchar_t** argv)
         TestParseInvalid();
         TestResolve();
         TestSourceChanges();
+        TestNetworkCenter();
 
         const std::filesystem::path output = argc == 2 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
         TestRenderAndCache();
