@@ -248,18 +248,7 @@ void CTaskBarDlg::DrawStatusRing(IDrawCommon& drawer)
 void CTaskBarDlg::DrawDisplayItem(IDrawCommon& drawer, DisplayItem type, CRect rect, int label_width, bool vertical)
 {
     //设置要绘制的文本颜色
-    COLORREF label_color{};
-    COLORREF text_color{};
-    if (theApp.m_taskbar_data.specify_each_item_color)
-    {
-        label_color = theApp.m_taskbar_data.text_colors[type].label;
-        text_color = theApp.m_taskbar_data.text_colors[type].value;
-    }
-    else if (!theApp.m_taskbar_data.text_colors.empty())
-    {
-        label_color = theApp.m_taskbar_data.text_colors.begin()->second.label;
-        text_color = theApp.m_taskbar_data.text_colors.begin()->second.label;
-    }
+    const auto [label_color, text_color] = theApp.m_taskbar_data.ItemColors(type);
 
     //设置标签和数值的矩形区域
     CRect rect_label{ rect };
@@ -380,18 +369,7 @@ void CTaskBarDlg::DrawPluginItem(IDrawCommon& drawer, IPluginItem* item, CRect r
     }
 
     //设置要绘制的文本颜色
-    COLORREF label_text_color{};
-    COLORREF value_text_color{};
-    if (theApp.m_taskbar_data.specify_each_item_color)
-    {
-        label_text_color = theApp.m_taskbar_data.text_colors[item].label;
-        value_text_color = theApp.m_taskbar_data.text_colors[item].value;
-    }
-    else if (!theApp.m_taskbar_data.text_colors.empty())
-    {
-        label_text_color = theApp.m_taskbar_data.text_colors.begin()->second.label;
-        value_text_color = theApp.m_taskbar_data.text_colors.begin()->second.label;
-    }
+    const auto [label_text_color, value_text_color] = theApp.m_taskbar_data.ItemColors(item);
 
     if (plugin != nullptr && plugin->GetAPIVersion() >= 2)
     {

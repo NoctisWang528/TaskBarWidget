@@ -24,6 +24,8 @@ public sealed partial class SettingsWindow
         var page = _currentPage;
         var schema = new JsonObject { ["groups"] = new JsonArray(), ["fields"] = new JsonArray() };
         var fields = schema["fields"]!.AsArray();
+        const string colorsKey = "taskbar.specify_each_item_color";
+        fields.Add(new JsonObject { ["key"] = colorsKey, ["type"] = "boolean", ["value"] = true });
         var order = 0;
         void Module(string id, string name, string label, bool show = false)
         {
@@ -90,6 +92,19 @@ public sealed partial class SettingsWindow
                 throw new InvalidOperationException("Click did not open a realized, device-specific drawer.");
             Label(first).Text = "我的耳机";
             await WaitPeripheralProbeAsync(() => _native.Text($"items.{first}.label") == "我的耳机");
+            await UiLayoutProbe.CaptureAsync(_properties,
+                Path.Combine(AppContext.BaseDirectory, "..", "ui-layout-check", "settings-peripheral-module.png"));
+            _native.Set(colorsKey, false);
+            Changed(layoutChanged: true);
+            _root.UpdateLayout();
+            var colors = VisualTree.Walk(_properties).OfType<Grid>().Select(AutomationProperties.GetAutomationId)
+                .Where(key => key.EndsWith("Color", StringComparison.Ordinal)).ToArray();
+            if (colors.Length != 1 || colors[0] != "setting-items.native_0.labelColor" ||
+                _layout.SharedColorKey != "items.native_0.labelColor" || Label(first).Text != "我的耳机")
+                throw new InvalidOperationException("Shared colors must edit the same first label color as native rendering.");
+            _native.Set(colorsKey, true);
+            Changed(layoutChanged: true);
+            _root.UpdateLayout();
             Selector().SelectedItem = Choice(second);
             _root.UpdateLayout();
             if (_layout!.InRow(1).Single().Id != second || _layout.Enabled(first) || Label(second).Text != "" ||

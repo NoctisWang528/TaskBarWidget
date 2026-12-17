@@ -238,6 +238,10 @@ internal sealed class ModuleLayout(SettingsDraft draft, IReadOnlyList<DisplayMod
 {
     public IReadOnlyList<DisplayModule> Modules => modules;
     public bool SingleRow => draft.Bool("taskbar.horizontal_arrange");
+    // Native descriptors are in item-key order. This first label supplies the
+    // shared color even when its own module is hidden or reordered.
+    public string? SharedColorKey => modules.Count == 0 || draft.Bool("taskbar.specify_each_item_color")
+        ? null : Key(modules[0].Id, "labelColor");
     public string Key(string id, string property) => $"items.{id}.{property}";
     public bool Enabled(string id) => draft.Bool(Key(id, "show"));
     public int Row(string id) => SingleRow ? 0 : (int)draft.Number(Key(id, "row"));

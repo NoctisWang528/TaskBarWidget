@@ -156,6 +156,7 @@ public sealed partial class SettingsWindow
     }
     private string TaskbarLayoutSignature() => System.Text.Json.JsonSerializer.Serialize(new {
         SingleRow = _layout?.SingleRow,
+        SharedColor = _layout?.SharedColorKey,
         InventoryReady = CurrentPeripheralInventory is not null,
         Peripherals = PeripheralChoices(),
         _native.HasMissingModuleEdits,
@@ -392,7 +393,7 @@ public sealed partial class SettingsWindow
         close.Click += (_, _) => { _split.IsPaneOpen = false; FocusModule(id); }; _properties.Children.Add(close);
         var title = new TextBlock { Text = module.Name, FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         _properties.Children.Add(title);
-        _properties.Children.Add(Copy(module.IsPeripheral ? "每台设备单独保存标签和颜色。选择已添加的设备可交换位置。" : "修改只作用于这个模块，更改后自动保存。"));
+        _properties.Children.Add(Copy(module.IsPeripheral ? "标签按设备保存。选择已添加的设备可交换位置。" : "标签按模块保存，留空可只显示数值。"));
         var device = module.IsPeripheral ? PeripheralSelector() : null;
         var rowChoice = new ComboBox { Header = "组合行", HorizontalAlignment = HorizontalAlignment.Stretch };
         _properties.Children.Add(rowChoice);
@@ -411,7 +412,7 @@ public sealed partial class SettingsWindow
         _properties.Children.Add(actions);
         var fields = new StackPanel { Spacing = _properties.Spacing };
         _properties.Children.Add(fields);
-        string? boundId = null;
+        string? boundId = null, boundColor = null;
         void RefreshDrawerLayout()
         {
             var choices = device is null ? null : PeripheralChoices();
@@ -435,19 +436,28 @@ public sealed partial class SettingsWindow
             actions.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
 
             // Keep the live label editor (including selection and IME) through inventory and save readbacks.
-            if (boundId == current?.Id) return;
+            var shared = _layout?.SharedColorKey;
+            if (boundId == current?.Id && boundColor == shared) return;
             fields.Children.Clear();
             boundId = current?.Id;
+            boundColor = shared;
             if (current is null) return;
-            foreach (var field in NativeFields().Where(field => Text(field["key"]).StartsWith($"items.{id}.", StringComparison.Ordinal))) {
-                var label = Text(field["key"]).Split('.').Last() switch {
-                    "label" => "标签文本", "labelColor" => "标签颜色", "valueColor" => "数值颜色", _ => null
-                };
-                if (label is null) continue;
+            void AddEditor(string key, string label, string? description = null)
+            {
+                var field = NativeFields().FirstOrDefault(field => Text(field["key"]) == key);
+                if (field is null) return;
                 var descriptor = (JsonObject)field.DeepClone();
                 descriptor["label"] = label;
+                if (description is not null) descriptor["description"] = description;
                 fields.Children.Add(FieldEditor(descriptor, _native));
             }
+            AddEditor($"items.{id}.label", "标签文本");
+            if (shared is null)
+            {
+                AddEditor($"items.{id}.labelColor", "标签颜色");
+                AddEditor($"items.{id}.valueColor", "数值颜色");
+            }
+            else AddEditor(shared, "统一文字颜色", "应用到所有监测模块。开启「每项使用独立颜色」后可分别设置标签和数值。");
         }
         RegisterReadback(rowChoice, TaskbarLayoutSignature, RefreshDrawerLayout);
         RefreshDrawerLayout();
@@ -503,9 +513,8 @@ public sealed partial class SettingsWindow
         };
         void AddCell(DisplayModule module, int column, int row, bool fullHeight)
         {
-            var labelColor = ParseColor(_native.Text(_layout.Key(module.Id, "labelColor"), "#ffffff"));
-            var valueColor = ParseColor(_native.Text(_layout.Key(module.Id, "valueColor"), "#ffffff"));
-            if (!_native.Bool("taskbar.specify_each_item_color")) labelColor = valueColor = ParseColor(_native.Text(_layout.Key(_layout.Modules[0].Id, "labelColor"), "#ffffff"));
+            var labelColor = ParseColor(_native.Text(_layout.SharedColorKey ?? _layout.Key(module.Id, "labelColor"), "#ffffff"));
+            var valueColor = ParseColor(_native.Text(_layout.SharedColorKey ?? _layout.Key(module.Id, "valueColor"), "#ffffff"));
             var label = Text(_native.Text(_layout.Key(module.Id, "label")), "preview-label:" + module.Id, labelColor);
             var value = Text(module.Sample, "preview-value:" + module.Id, valueColor);
             var cell = new Grid { Tag = "preview:" + module.Id, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -569,8 +578,7 @@ public sealed partial class SettingsWindow
         // Transparent taskbar content needs a representative surface; otherwise
         // white labels disappear into the light settings page.
         var module = _layout?.Ordered().FirstOrDefault(item => _layout.Enabled(item.Id));
-        var key = module is null ? "" : _native.Bool("taskbar.specify_each_item_color")
-            ? _layout!.Key(module.Id, "valueColor") : _layout!.Key(_layout.Modules[0].Id, "labelColor");
+        var key = module is null ? "" : _layout!.SharedColorKey ?? _layout.Key(module.Id, "valueColor");
         var foreground = ParseColor(_native.Text(key, "#ffffff"));
         return foreground.R * .299 + foreground.G * .587 + foreground.B * .114 > 128
             ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 240, 240, 240);

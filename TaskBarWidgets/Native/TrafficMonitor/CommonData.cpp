@@ -244,6 +244,18 @@ unsigned __int64 TaskBarSettingData::GetNetspeedFigureMaxValueInBytes() const
         return static_cast<unsigned __int64>(netspeed_figure_max_value) * 1024 * 1024;
 }
 
+TaskbarItemColor TaskBarSettingData::ItemColors(const CommonDisplayItem& item) const
+{
+    if (text_colors.empty()) return {};
+    if (!specify_each_item_color)
+    {
+        const auto shared = text_colors.begin()->second.label;
+        return {shared, shared};
+    }
+    const auto found = text_colors.find(item);
+    return found != text_colors.end() ? found->second : TaskbarItemColor{};
+}
+
 COLORREF TaskBarSettingData::GetUsageGraphColor() const
 {
     if (graph_color_following_system)
