@@ -388,30 +388,40 @@ public sealed partial class SettingsWindow
         if (_layout is null) return;
         var module = _layout.Modules.FirstOrDefault(item => item.Id == id);
         if (module is null) return;
-        _properties.Children.Clear();
-        var close = new Button { Content = "关闭属性", HorizontalAlignment = HorizontalAlignment.Right };
-        close.Click += (_, _) => { _split.IsPaneOpen = false; FocusModule(id); }; _properties.Children.Add(close);
-        var title = new TextBlock { Text = module.Name, FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
-        _properties.Children.Add(title);
-        _properties.Children.Add(Copy(module.IsPeripheral ? "标签按设备保存。选择已添加的设备可交换位置。" : "标签按模块保存，留空可只显示数值。"));
+        var title = BeginProperties(module.Name, () => FocusModule(id));
+        if (module.IsPeripheral) _properties.Children.Add(Copy("标签跟随设备。选择已添加的设备可交换位置。"));
         var device = module.IsPeripheral ? PeripheralSelector() : null;
-        var rowChoice = new ComboBox { Header = "组合行", HorizontalAlignment = HorizontalAlignment.Stretch };
-        _properties.Children.Add(rowChoice);
-        var add = new Button { HorizontalAlignment = HorizontalAlignment.Stretch };
-        _properties.Children.Add(add);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var (label, delta) in new[] { ("前移", -1), ("后移", 1) }) {
-            var move = new Button { Content = label };
-            move.Click += (_, _) => {
-                if (_layout is null || !_layout.Enabled(id)) return;
-                var row = _layout.Row(id); var index = _layout.InRow(row).FindIndex(item => item.Id == id);
-                _layout.Move(id, row, index + delta); Changed(layoutChanged: true);
-            };
-            actions.Children.Add(move);
-        }
-        _properties.Children.Add(actions);
         var fields = new StackPanel { Spacing = _properties.Spacing };
         _properties.Children.Add(fields);
+        _properties.Children.Add(UiThemeStyles.Apply(new Border { Height = 1, Margin = new Thickness(0, 6, 0, 0) }, "SettingsRule"));
+        var rowChoice = new ComboBox { Header = "所在行", HorizontalAlignment = HorizontalAlignment.Stretch };
+        _properties.Children.Add(rowChoice);
+
+        var actions = new Grid { ColumnSpacing = 8 };
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Button MoveButton(string label, int column, int delta)
+        {
+            var move = new Button { Content = label };
+            move.Click += (_, _) =>
+            {
+                if (_layout is null || !_layout.Enabled(id)) return;
+                var row = _layout.Row(id);
+                var index = _layout.InRow(row).FindIndex(item => item.Id == id);
+                _layout.Move(id, row, index + delta);
+                Changed(layoutChanged: true);
+            };
+            Grid.SetColumn(move, column);
+            actions.Children.Add(move);
+            return move;
+        }
+        var earlier = MoveButton("前移", 0, -1);
+        var later = MoveButton("后移", 1, 1);
+        var add = new Button { HorizontalAlignment = HorizontalAlignment.Stretch };
+        Grid.SetColumn(add, 2);
+        actions.Children.Add(add);
+        _properties.Children.Add(actions);
         string? boundId = null, boundColor = null;
         void RefreshDrawerLayout()
         {
@@ -432,8 +442,13 @@ public sealed partial class SettingsWindow
                 rowChoice.Items.Clear(); rowChoice.Items.Add(count == 1 ? "单行" : "上行"); if (count == 2) rowChoice.Items.Add("下行");
             }
             rowChoice.SelectedIndex = Math.Clamp(_layout?.Row(id) ?? 0, 0, count - 1);
-            add.Content = enabled ? "移回模块池" : "添加到组合";
-            actions.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+            rowChoice.Visibility = count == 1 ? Visibility.Collapsed : Visibility.Visible;
+            add.Content = enabled ? "移回可用模块" : "添加到组合";
+            earlier.Visibility = later.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+            var lane = enabled ? _layout!.InRow(_layout.Row(id)) : [];
+            var index = lane.FindIndex(item => item.Id == id);
+            earlier.IsEnabled = index > 0;
+            later.IsEnabled = index >= 0 && index + 1 < lane.Count;
 
             // Keep the live label editor (including selection and IME) through inventory and save readbacks.
             var shared = _layout?.SharedColorKey;

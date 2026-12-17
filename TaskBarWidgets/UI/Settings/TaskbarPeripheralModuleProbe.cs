@@ -90,6 +90,10 @@ public sealed partial class SettingsWindow
             if (!_split.IsPaneOpen || Selector().ActualWidth <= 0 || Label(first).ActualWidth <= 0 ||
                 Equals(Choice(first).Content, Choice(second).Content) || _layout!.InRow(1).Single().Id != first)
                 throw new InvalidOperationException("Click did not open a realized, device-specific drawer.");
+            var moves = VisualTree.Walk(_properties).OfType<Button>()
+                .Where(button => button.Content is "前移" or "后移").ToList();
+            if (moves.Count != 2 || moves.Any(button => button.IsEnabled))
+                throw new InvalidOperationException("A one-item lane must not advertise ineffective moves.");
             Label(first).Text = "我的耳机";
             await WaitPeripheralProbeAsync(() => _native.Text($"items.{first}.label") == "我的耳机");
             await UiLayoutProbe.CaptureAsync(_properties,

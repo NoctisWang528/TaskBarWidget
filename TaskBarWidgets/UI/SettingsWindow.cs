@@ -823,6 +823,27 @@ public sealed partial class SettingsWindow : Window
         return ConditionalField(key, row);
     }
     private static bool SameChoice(JsonNode? first, JsonNode? second) => JsonNode.DeepEquals(first, second) || Text(first) == Text(second);
+    private TextBlock BeginProperties(string name, Action restoreFocus)
+    {
+        _properties.Children.Clear();
+        var header = new Grid { ColumnSpacing = 12 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var title = new TextBlock { Text = name, FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+        header.Children.Add(title);
+        var close = new Button { Width = 32, Height = 32, Padding = new Thickness(0),
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 12 }, VerticalAlignment = VerticalAlignment.Top };
+        AutomationProperties.SetName(close, "关闭属性");
+        ToolTipService.SetToolTip(close, "关闭属性");
+        close.Click += (_, _) => { _split.IsPaneOpen = false; restoreFocus(); };
+        Grid.SetColumn(close, 1);
+        header.Children.Add(close);
+        _properties.Children.Add(header);
+        if (_split.Pane is ScrollViewer scroll) scroll.ChangeView(null, 0, null, true);
+        return title;
+    }
+
     private StackPanel Section(string title, string? description = null)
     {
         var stack = new StackPanel { Spacing = 10 };

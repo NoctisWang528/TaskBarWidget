@@ -617,10 +617,8 @@ public sealed partial class SettingsWindow
     private void OpenSource(string id)
     {
         var source = SourceList().First(item => item.Id == id);
-        _properties.Children.Clear();
-        var close = new Button { Content = "关闭属性", HorizontalAlignment = HorizontalAlignment.Right }; close.Click += (_, _) => _split.IsPaneOpen = false; _properties.Children.Add(close);
-        var title = new TextBlock { Text = source.Label, FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-        _properties.Children.Add(title);
+        var title = BeginProperties(source.Label, () =>
+            _sourceRows.FirstOrDefault(row => row.Id == id)?.Handle.Focus(FocusState.Keyboard));
         RegisterReadback(title, () => SourceList().FirstOrDefault(item => item.Id == id).Label ?? "", () => title.Text = SourceList().FirstOrDefault(item => item.Id == id).Label ?? source.Label);
         var ordering = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         foreach (var (label, delta) in new[] { ("优先", -1), ("靠后", 1) })
