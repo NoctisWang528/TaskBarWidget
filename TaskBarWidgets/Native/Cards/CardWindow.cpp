@@ -95,6 +95,7 @@ namespace Cards
             case WM_LBUTTONUP:
             case WM_LBUTTONDBLCLK:
             {
+                if (!CardAcceptsInput(window)) return 0;
                 POINT point{ GET_X_LPARAM(position), GET_Y_LPARAM(position) };
                 ClientToScreen(window, &point);
                 const bool left = message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK ||
@@ -106,6 +107,7 @@ namespace Cards
                 card->OnMouseLeave();
                 return 0;
             case WM_MOUSEWHEEL:
+                if (!CardAcceptsInput(window)) return 0;
                 if (card->Host() && card->Host()->OnWheel(
                     { GET_X_LPARAM(position), GET_Y_LPARAM(position) }, GET_WHEEL_DELTA_WPARAM(keys))) return 0;
                 break;
@@ -114,7 +116,7 @@ namespace Cards
                 card->CancelPointer();
                 return 0;
             case WM_CLOSE:
-                if (card->Host()) card->Host()->OnHideCards(L"close");
+                if (CardAcceptsInput(window) && card->Host()) card->Host()->OnHideCards(L"close");
                 return 0;
             case WM_GETOBJECT:
             {
@@ -127,6 +129,7 @@ namespace Cards
                 return TRUE;
             case WM_KEYDOWN:
             case WM_SYSKEYDOWN:
+                if (!CardAcceptsInput(window)) return 0;
                 if (card->OnKey(static_cast<UINT>(keys), (GetKeyState(VK_CONTROL) & 0x8000) != 0,
                     (GetKeyState(VK_SHIFT) & 0x8000) != 0))
                     return 0;
@@ -1212,7 +1215,10 @@ namespace Cards
         ResetPageAnimation();
         if (!window) return;
         CancelPointer();
-        const bool hadFeedback = impl->hotRegion || !impl->hover.empty();
+        const bool hadFeedback = impl->hotRegion || !impl->hover.empty() || impl->keyboardFocus;
+        impl->keyboardFocus = false;
+        impl->focusedRegion = 0;
+        accessibility.NotifyFocus(nullptr);
         impl->dirty |= hadFeedback || impl->coverFadeStart || impl->lyricWrapStart || impl->trafficSelection.Running();
         impl->trafficSelection = {};
         impl->mediaStaticDirty |= hadFeedback;

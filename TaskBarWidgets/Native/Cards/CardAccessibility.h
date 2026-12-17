@@ -21,6 +21,13 @@
 
 namespace Cards
 {
+    // Window state gates UI Automation and queued input alike. A warm hidden
+    // HWND can be enabled and ready to show without accepting user actions.
+    inline bool CardAcceptsInput(HWND window)
+    {
+        return window && IsWindowVisible(window) && IsWindowEnabled(window);
+    }
+
     class CardAccessibility
     {
     public:

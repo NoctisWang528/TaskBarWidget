@@ -399,6 +399,14 @@ static void CheckGroupMotion(Cards::CardHost& host, POINT anchor, const Cards::C
         PumpFor(2);
     }
     WaitForCards(host, 0);
+    const auto rearmed = [&] {
+        return std::all_of(rest.begin(), rest.end(), [](const auto& item) {
+            return IsWindowEnabled(item.first) && !IsWindowVisible(item.first) && !Cards::CardAcceptsInput(item.first);
+        });
+    };
+    const auto readyBy = GetTickCount64() + 1000;
+    while (!rearmed() && GetTickCount64() < readyBy) PumpFor(5);
+    Require(rearmed(), "hidden card windows must be ready for reuse without accepting actions");
     std::cout << "Group exit travel: " << exitTravel << " px; group height: " <<
         groupBounds.bottom - groupBounds.top << " px.\n";
     if (motionEnabled) Require(exitTravel > (groupBounds.bottom - groupBounds.top) / 2,
@@ -440,6 +448,8 @@ static void CheckGroupMotion(Cards::CardHost& host, POINT anchor, const Cards::C
     WaitForCards(host, 4);
     PumpFor(350);
     Require(SameBounds(rest, readBounds()), "reversing exit retains all four windows and final geometry");
+    for (const auto& entry : rest)
+        Require(Cards::CardAcceptsInput(entry.first), "reversing an exit must restore card input");
     host.Toggle(anchor);
     WaitForCards(host, 0);
     host.Toggle(anchor);
@@ -708,8 +718,21 @@ static void CheckCardPaging(Cards::CardEnvironment environment)
             traffic.ApplyEnvironment(appearance);
             selectDay(2);
         }
+        SendMessageW(traffic.Handle(), WM_KEYDOWN, VK_TAB, 0);
+        Require(traffic.CurrentInteraction().focused != 0, "a visible card can take keyboard focus");
+        service.action.clear();
+        EnableWindow(traffic.Handle(), FALSE);
+        SendMessageW(traffic.Handle(), WM_KEYDOWN, VK_HOME, 0);
+        Require(service.action.empty() && !CardAcceptsInput(traffic.Handle()), "disabled cards cannot act on queued keys");
         traffic.Hide(false);
+        EnableWindow(traffic.Handle(), TRUE);
+        SendMessageW(traffic.Handle(), WM_KEYDOWN, VK_HOME, 0);
+        Require(service.action.empty() && !CardAcceptsInput(traffic.Handle()), "hidden cards cannot act on queued keys");
         traffic.Show(false);
+        Require(traffic.CurrentInteraction().focused == 0 && !traffic.OnKey(VK_RETURN, false, false),
+            "a rearmed card cannot activate a stale focus target");
+        SendMessageW(traffic.Handle(), WM_KEYDOWN, VK_HOME, 0);
+        Require(service.action == L"traffic:today" && CardAcceptsInput(traffic.Handle()), "shown cards accept keyboard input again");
         expectSettled("reopening never resumes a stale selection");
         state.FollowToday();
         traffic.SetSnapshot(history);

@@ -123,10 +123,17 @@ namespace Cards
                 return S_OK;
             case UIA_IsControlElementPropertyId:
             case UIA_IsContentElementPropertyId:
+                value->vt = VT_BOOL;
+                value->boolVal = VARIANT_TRUE;
+                return S_OK;
             case UIA_IsKeyboardFocusablePropertyId:
             case UIA_IsEnabledPropertyId:
                 value->vt = VT_BOOL;
-                value->boolVal = VARIANT_TRUE;
+                value->boolVal = CardAcceptsInput(window) ? VARIANT_TRUE : VARIANT_FALSE;
+                return S_OK;
+            case UIA_IsOffscreenPropertyId:
+                value->vt = VT_BOOL;
+                value->boolVal = IsWindowVisible(window) ? VARIANT_FALSE : VARIANT_TRUE;
                 return S_OK;
             case UIA_FrameworkIdPropertyId:
                 value->vt = VT_BSTR;
@@ -149,6 +156,7 @@ namespace Cards
         {
             if (!value) return E_INVALIDARG;
             *value = nullptr;
+            if (!CardAcceptsInput(window)) return S_OK;
             Rebuild();
             const POINT point{ static_cast<LONG>(x), static_cast<LONG>(y) };
             for (const auto& child : children)
@@ -170,7 +178,7 @@ namespace Cards
             if (!value) return E_INVALIDARG;
             *value = nullptr;
             if (!window) return UIA_E_ELEMENTNOTAVAILABLE;
-            if (focusedId) CreateChild(focusedId).copy_to(value);
+            if (focusedId && CardAcceptsInput(window)) CreateChild(focusedId).copy_to(value);
             return S_OK;
         }
 
@@ -220,7 +228,8 @@ namespace Cards
 
         HRESULT __stdcall SetFocus() override
         {
-            return window ? S_OK : UIA_E_ELEMENTNOTAVAILABLE;
+            if (!window) return UIA_E_ELEMENTNOTAVAILABLE;
+            return CardAcceptsInput(window) ? S_OK : UIA_E_ELEMENTNOTENABLED;
         }
 
         HRESULT __stdcall get_FragmentRoot(IRawElementProviderFragmentRoot** value) override
@@ -255,7 +264,12 @@ namespace Cards
             if (Alive() && root->table)
             {
                 for (const auto& candidate : root->table().All())
-                    if (candidate.id == id) return candidate;
+                    if (candidate.id == id)
+                    {
+                        region = candidate;
+                        region.enabled = region.enabled && CardAcceptsInput(root->window);
+                        return region;
+                    }
             }
             return region;
         }
@@ -343,7 +357,7 @@ namespace Cards
                 return S_OK;
             case UIA_HasKeyboardFocusPropertyId:
                 value->vt = VT_BOOL;
-                value->boolVal = Alive() && root->focusedId == id ? VARIANT_TRUE : VARIANT_FALSE;
+                value->boolVal = region.enabled && root->focusedId == id ? VARIANT_TRUE : VARIANT_FALSE;
                 return S_OK;
             case UIA_SelectionItemIsSelectedPropertyId:
                 value->vt = VT_BOOL;

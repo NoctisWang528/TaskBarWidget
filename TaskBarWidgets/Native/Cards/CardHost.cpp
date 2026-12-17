@@ -390,6 +390,7 @@ namespace Cards
         int TargetFrameRate(HMONITOR monitor = nullptr) const;
         void StartGroupTimer();
         void StopGroupMotion(bool settle);
+        void FinishHiding();
         void GroupFrame();
         void RestoreBackdropWindows(bool preserveGlass = false);
         void StopBackdrop(bool resetRetry = false, bool preserveDiagnostic = false, bool releaseResources = false, bool preserveGlass = false);
@@ -1001,6 +1002,19 @@ namespace Cards
         return true;
     }
 
+    void CardHost::Impl::FinishHiding()
+    {
+        // Restore capture affinity while the HWNDs are still visible to avoid stale
+        // glass frames. Keep input disabled until each window has actually hidden.
+        StopBackdrop();
+        for (auto& [kind, card] : cards)
+        {
+            card->Hide(false);
+            if (!shuttingDown && !IsWindowVisible(card->Handle()))
+                EnableWindow(card->Handle(), TRUE);
+        }
+    }
+
     void CardHost::Impl::StopGroupMotion(bool settle)
     {
         const bool wasMoving = groupMoving;
@@ -1021,15 +1035,7 @@ namespace Cards
         }
         if (settle)
         {
-            if (!visible)
-            {
-                // The exit kept refracting until off-screen. Restore capture
-                // affinity and the blur material while the HWNDs are still shown,
-                // as the pre-exit release did: changing them after SW_HIDE left
-                // stale empty card frames on the desktop.
-                StopBackdrop();
-                for (auto& [kind, card] : cards) card->Hide(false);
-            }
+            if (!visible) FinishHiding();
             MoveGroup(0);
             if (!visible && wasMoving) ScheduleWarmup();
         }
@@ -1096,12 +1102,7 @@ namespace Cards
         if (!animate || reducedMotion || highContrast || groupRestBounds.empty() ||
             std::abs(groupTo - groupFrom) < 0.5f)
         {
-            if (!showing)
-            {
-                // Release capture state before the HWNDs are hidden.
-                StopBackdrop();
-                for (auto& [kind, card] : cards) card->Hide(false);
-            }
+            if (!showing) FinishHiding();
             MoveGroup(0);
             return;
         }
@@ -1267,7 +1268,7 @@ namespace Cards
             if (showAll && visible && !card->Visible())
             {
                 card->PreparePlacement(bounds, slot.scale);
-                EnableWindow(card->Handle(), TRUE);
+                if (!IsWindowEnabled(card->Handle())) EnableWindow(card->Handle(), TRUE);
                 card->PrepareShow(false);
                 reveal.emplace_back(card, bounds);
                 continue;
