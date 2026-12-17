@@ -205,7 +205,6 @@ public sealed class MediaSettingsService : IDisposable
             "confirmSpectrumAudioAccess" => token => ConfirmSpectrumAudioAccessAsync(value, token),
             "revokeSpectrumAudioAccess" => RevokeSpectrumAudioAccessAsync,
             "retrySpectrumCapture" => RetrySpectrumCaptureAsync,
-            "disableSpectrum" => DisableSpectrumAsync,
             "resetDefaults" => ResetDefaultsAsync,
             "resetLyricsLayoutBase" => ResetLyricsLayoutBaseAsync,
             _ => throw new ArgumentException("不支持的设置操作。")
@@ -846,19 +845,17 @@ public sealed class MediaSettingsService : IDisposable
     private Task RetrySpectrumCaptureAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _retrySpectrumCapture?.Invoke();
+        if (_retrySpectrumCapture is null || !_settings.SpectrumAudioAccessGranted ||
+            _settings.SpectrumDisplayMode == SpectrumDisplayMode.Disabled)
+        {
+            PublishSpectrumCaptureState(force: true);
+            return Task.CompletedTask;
+        }
+
+        _retrySpectrumCapture();
         cancellationToken.ThrowIfCancellationRequested();
         PublishSpectrumRetryingState();
         return Task.CompletedTask;
-    }
-
-    private async Task DisableSpectrumAsync(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        _settings.SpectrumDisplayMode = SpectrumDisplayMode.Disabled;
-        await SaveSettingsAndNotifyAsync();
-        PublishSettingsState();
-        PublishSpectrumCaptureState(force: true);
     }
 
     private void PublishSpectrumCaptureState(bool force)

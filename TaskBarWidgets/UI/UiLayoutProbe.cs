@@ -88,9 +88,30 @@ internal static class UiLayoutProbe
             pageScroll.ChangeView(null, 0, null, true);
             await SettleAsync(content);
             var spectrumCount = AssertSpectrumPresets(content, spectrumKeys);
+            Button SpectrumButton(string id) => VisualTree.Walk(content).OfType<Button>()
+                .Single(button => AutomationProperties.GetAutomationId(button) == id);
+            if (SpectrumButton("retry-spectrum").IsEnabled || SpectrumButton("revoke-spectrum").IsEnabled)
+                throw new InvalidOperationException("Unapproved spectrum capture offered retry or revoke.");
             var spectrumPng = Path.Combine(outputDirectory, $"settings-spectrum-{width}.png");
             await CaptureAsync(content, spectrumPng);
             checks.Add(new { kind = "settingsSpectrumPresets", requestedPhysicalWidth = width, presetCount = spectrumCount, png = spectrumPng });
+            if (width == 1920)
+            {
+                var allowed = (JsonObject)fixture["media"]!.DeepClone();
+                allowed["spectrumAudioAccessGranted"] = true;
+                allowed["spectrumDisplayMode"] = "Always";
+                window.LoadValidationData(fixture["native"]!.AsObject(), allowed);
+                window.ShowPage("lyrics");
+                await SettleAsync(content);
+                var mode = VisualTree.Walk(content).OfType<ComboBox>().Single(box => Equals(box.Header, "显示策略"));
+                if (!SpectrumButton("retry-spectrum").IsEnabled || !SpectrumButton("revoke-spectrum").IsEnabled)
+                    throw new InvalidOperationException("Active spectrum capture did not expose retry and revoke.");
+                mode.SelectedIndex = 0;
+                await SettleAsync(content);
+                if (SpectrumButton("retry-spectrum").IsEnabled || !SpectrumButton("revoke-spectrum").IsEnabled)
+                    throw new InvalidOperationException("Drafting disabled capture must only allow revocation.");
+                window.LoadValidationData(fixture["native"]!.AsObject(), fixture["media"]!.AsObject());
+            }
 
             window.ShowPage("sources");
             await SettleAsync(content);

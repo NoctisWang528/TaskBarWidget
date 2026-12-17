@@ -294,6 +294,22 @@ public sealed partial class SettingsWindow
         behavior.Children.Add(MediaEditor("showLyricTranslation", "显示歌词翻译"));
         behavior.Children.Add(MediaEditor("enableWordScanning", "逐词扫描"));
         var spectrum = Section("音频频谱", "启用后会读取系统正在播放的声音，仅用于实时频谱。关闭或撤销授权后停止读取。");
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var retryCapture = ActionButton("重试采集", () => ServiceCommandAsync("retrySpectrumCapture"));
+        var revokeAccess = ActionButton("停止并撤销授权", () => ServiceCommandAsync("revokeSpectrumAudioAccess"));
+        AutomationProperties.SetAutomationId(retryCapture, "retry-spectrum");
+        AutomationProperties.SetAutomationId(revokeAccess, "revoke-spectrum");
+        actions.Children.Add(retryCapture);
+        actions.Children.Add(revokeAccess);
+        void RefreshSpectrumActions()
+        {
+            var granted = _media.Bool("spectrumAudioAccessGranted");
+            var disabled = _media.Text("spectrumDisplayMode", "Disabled") == "Disabled";
+            retryCapture.IsEnabled = granted && !disabled;
+            revokeAccess.IsEnabled = granted;
+        }
+        RefreshSpectrumActions();
+        RegisterReadback(actions, () => _media.Bool("spectrumAudioAccessGranted") + "|" + _media.Text("spectrumDisplayMode", "Disabled"), RefreshSpectrumActions);
         var modes = new[] { "Disabled", "PureMusicOnly", "PureMusicOrNoLyrics", "Always" };
         var choice = new ComboBox { Header = "显示策略", HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var label in new[] { "关闭", "仅纯音乐时", "纯音乐或无歌词时", "始终显示" }) choice.Items.Add(label);
@@ -311,16 +327,14 @@ public sealed partial class SettingsWindow
                     finally { _refreshingControls = refreshing; }
                 }
             }
-            else { _media.Set("spectrumDisplayMode", mode); Changed(); }
+            else { _media.Set("spectrumDisplayMode", mode); RefreshSpectrumActions(); Changed(); }
         });
         RegisterSettingReadback(choice, _media, "spectrumDisplayMode", () => choice.SelectedIndex = Math.Max(0, Array.IndexOf(modes, _media.Text("spectrumDisplayMode", "Disabled"))));
         spectrum.Children.Add(choice);
         string CaptureStatus() => Text((_serviceEvents.GetValueOrDefault("spectrumCaptureState") as JsonObject)?["message"], _media.Bool("spectrumAudioAccessGranted") ? "已授权系统音频访问。" : "尚未授权系统音频访问。");
         var captureStatus = Copy(CaptureStatus()); spectrum.Children.Add(captureStatus);
         RegisterReadback(captureStatus, CaptureStatus, () => captureStatus.Text = CaptureStatus());
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        actions.Children.Add(ActionButton("重试采集", () => ServiceCommandAsync("retrySpectrumCapture")));
-        actions.Children.Add(ActionButton("停止并撤销授权", () => ServiceCommandAsync("revokeSpectrumAudioAccess"))); spectrum.Children.Add(actions);
+        spectrum.Children.Add(actions);
         var presets = new (string Label, SpectrumTuningSettings Tuning)[] {
             ("柔和", new() { BarCount = 24, BackendAttack = 0.50, BackendRelease = 0.25,
                 FrontendRise = 0.40, FrontendFall = 0.18, MinBarHeight = 4, BarHeightRange = 20, BarOpacity = 0.65 }),
@@ -359,7 +373,7 @@ public sealed partial class SettingsWindow
         cover.Children.Add(MediaEditor("showCover", "显示封面"));
         cover.Children.Add(MediaEditor("coverPosition", "封面位置", "select", choices: ["Left", "Right"], labels: ["歌词左侧", "歌词右侧"]));
         cover.Children.Add(MediaEditor("lyricsTextAlignment", "歌词对齐", "select", choices: ["Left", "Center", "Right"], labels: ["左侧", "居中", "右侧"]));
-        cover.Children.Add(MediaEditor("lyricsLayoutScalePercent", "封面与间距缩放（%）", "number", 25, 300));
+        cover.Children.Add(MediaEditor("lyricsLayoutScalePercent", "整体布局缩放（%）", "number", 25, 300, description: "按比例缩放歌词文字、封面、间距与频谱的整体尺寸。"));
         cover.Children.Add(MediaEditor("coverSize", "基础封面尺寸", "number", 12, 200));
         cover.Children.Add(MediaEditor("coverGap", "封面间距", "number", 0, 240));
         cover.Children.Add(MediaEditor("coverCornerRadius", "封面圆角", "number", 0, 100));
@@ -503,8 +517,8 @@ public sealed partial class SettingsWindow
         }
         RefreshDiscovery();
         RegisterReadback(discovery, () => _serviceEvents.GetValueOrDefault("playerSessions")?.ToJsonString() ?? "null", RefreshDiscovery);
-        var local = Section("本地歌词", "优先匹配音乐目录内的同名 .lrc、.qrc 或 .krc 文件。");
-        local.Children.Add(MediaEditor("enableLocalLyrics", "优先使用本地歌词"));
+        var local = Section("本地歌词与封面", "优先匹配音乐目录内的同名 .lrc、.qrc 或 .krc 歌词文件。在线封面不可用时，也会在音乐目录内查找封面图。");
+        local.Children.Add(MediaEditor("enableLocalLyrics", "使用本地歌词与封面"));
         var folders = new TextBox { Header = "本地音乐目录（每行一个）", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90, Text = string.Join(Environment.NewLine, (_media.Get("localMusicFolders") as JsonArray)?.Select(item => Text(item)) ?? []) };
         RegisterSettingReadback(folders, _media, "localMusicFolders", () => folders.Text = string.Join(Environment.NewLine, (_media.Get("localMusicFolders") as JsonArray)?.Select(item => Text(item)) ?? []));
         folders.TextChanged += (_, _) => { _media.Set("localMusicFolders", folders.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)); Changed(); }; local.Children.Add(folders);

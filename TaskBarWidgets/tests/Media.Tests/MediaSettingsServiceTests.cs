@@ -113,8 +113,24 @@ public sealed class MediaSettingsServiceTests
         Assert.Equal(1024, tuned.GetProperty("spectrumTuning").GetProperty("sampleWindow").GetInt32());
         Assert.Equal(12, tuned.GetProperty("spectrumTuning").GetProperty("barCount").GetInt32());
 
-        await service.ExecuteServiceCommandAsync(new AppSettings(), "retrySpectrumCapture", null);
+        var ignoredRetry = await service.ExecuteServiceCommandAsync(new AppSettings(), "retrySpectrumCapture", null);
+        Assert.Equal(0, retryCount);
+        Assert.Equal(
+            "notGranted",
+            ignoredRetry.GetProperty("events").EnumerateArray()
+                .Single(item => item.GetProperty("type").GetString() == "spectrumCaptureState")
+                .GetProperty("payload").GetProperty("state").GetString());
+
+        var retried = await service.ExecuteServiceCommandAsync(
+            new AppSettings { SpectrumAudioAccessGranted = true, SpectrumDisplayMode = SpectrumDisplayMode.Always },
+            "retrySpectrumCapture",
+            null);
         Assert.Equal(1, retryCount);
+        Assert.Equal(
+            "waiting",
+            retried.GetProperty("events").EnumerateArray()
+                .Single(item => item.GetProperty("type").GetString() == "spectrumCaptureState")
+                .GetProperty("payload").GetProperty("state").GetString());
 
         var revoked = await service.ExecuteServiceCommandAsync(
             new AppSettings { SpectrumAudioAccessGranted = true, SpectrumDisplayMode = SpectrumDisplayMode.Always },
@@ -125,6 +141,30 @@ public sealed class MediaSettingsServiceTests
             "Disabled",
             revoked.GetProperty("settings").GetProperty("spectrumDisplayMode").GetString());
         Assert.NotNull(saved);
+    }
+
+    [Fact]
+    public async Task RetrySpectrumCaptureHonorsDisabledModeWithoutImplicitAuthorization()
+    {
+        var retryCount = 0;
+        using var service = MediaSettingsServiceTestFactory.Create(
+            saveSettings: _ => true,
+            retrySpectrumCapture: () => retryCount++,
+            getDisplays: () => [],
+            getPrimaryDpiScale: () => 1,
+            getWorkAreaWidth: () => 1920);
+
+        var reply = await service.ExecuteServiceCommandAsync(
+            new AppSettings { SpectrumAudioAccessGranted = true, SpectrumDisplayMode = SpectrumDisplayMode.Disabled },
+            "retrySpectrumCapture",
+            null);
+        Assert.Equal(0, retryCount);
+        Assert.True(reply.GetProperty("settings").GetProperty("spectrumAudioAccessGranted").GetBoolean());
+        Assert.Equal(
+            "disabled",
+            reply.GetProperty("events").EnumerateArray()
+                .Single(item => item.GetProperty("type").GetString() == "spectrumCaptureState")
+                .GetProperty("payload").GetProperty("state").GetString());
     }
 
     [Fact]

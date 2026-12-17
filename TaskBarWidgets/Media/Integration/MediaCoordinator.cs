@@ -286,7 +286,11 @@ internal sealed class MediaCoordinator : IDisposable
             _spectrum.Stop();
             _spectrumActive = false;
             _spectrumBars = [];
-            UpdateSpectrum(_showSpectrum);
+            if (_settings.SpectrumAudioAccessGranted &&
+                _settings.SpectrumDisplayMode != SpectrumDisplayMode.Disabled)
+            {
+                UpdateSpectrum(_showSpectrum);
+            }
             _scheduler.RequestPresentation();
             ScheduleNext();
         });
