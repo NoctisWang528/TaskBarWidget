@@ -20,7 +20,23 @@ int wmain()
     auto& glyph = glyphs.items[0];
     glyph.center = 9; glyph.centerMetric = Fan; glyph.top = 2; glyph.topMetric = Wifi;
     assert(RequiredSources(glyphs) == Demand{});
-    const auto noSignals = ReadSignals(false, false, false);
+    // A lower-cost virtual default route cannot mask the actual Ethernet link.
+    NetworkPath route;
+    route.Consider(53, 10, false, true, 0, 0);
+    route.Consider(6, 11, false, true, 0, 0);
+    route.Consider(71, 12, true, false, 0, 5);
+    assert(route.medium == Frame::Unknown);
+    route.Consider(6, 13, true, true, 0, 25);
+    route.Consider(71, 12, true, true, 20, 10);
+    route.Consider(6, 13, true, true, 256, 25);
+    assert(route.medium == Frame::Wired && route.index == 13 && route.cost == 25);
+    route.Consider(71, 12, true, true, 0, 10);
+    assert(route.medium == Frame::Wireless && route.index == 12);
+    route.Consider(6, 13, true, true, UINT32_MAX, 15);
+    assert(route.index == 12);
+    assert(NetworkPath::Medium(117) == Frame::Wired && NetworkPath::Medium(243) == Frame::Hotspot);
+    SignalReader reader;
+    const auto noSignals = reader.Read({}, 0);
     assert(noSignals.volume == -1 && noSignals.wifi == -1 && noSignals.network == Frame::Unknown);
     assert(saved.Assign(LR"({"v":1,"spacing":3,"items":[{"name":"[task_bar]","size":50},{"enabled":false,"center":2},{"left":17,"right":18,"center":1,"footer":1}]})"));
     const auto previous = saved;

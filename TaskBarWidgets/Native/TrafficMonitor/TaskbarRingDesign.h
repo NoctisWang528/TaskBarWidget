@@ -59,7 +59,7 @@ namespace TaskbarStatusRing
     {
         std::array<int, MetricCount> values;
         bool charging{}, plugged{}, saver{}, highPower{}, muted{}, bluetoothAudio{}, latinInput{};
-        enum Network { Unknown, Offline, Wireless, Wired, Hotspot, AdHoc, Sharing } network{Unknown};
+        enum Network { Unknown, Offline, Wireless, Wired, Hotspot, AdHoc, Sharing, Connected } network{Unknown};
         std::wstring input, audioName;
         std::vector<Device> devices;
         int phase{}; // 0 = no motion

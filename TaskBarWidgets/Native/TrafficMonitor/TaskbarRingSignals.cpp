@@ -4,7 +4,11 @@
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
+#include <iphlpapi.h>
+#pragma comment(lib, "iphlpapi.lib")
 #include <combaseapi.h>
 #include <mmdeviceapi.h>
 #include <imm.h>
@@ -19,11 +23,13 @@
 
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Networking.Connectivity.h>
 #include <winrt/Windows.Networking.NetworkOperators.h>
 
 #include "TaskbarRingSignals.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cwchar>
 #include <string>
@@ -32,12 +38,37 @@
 #pragma comment(lib, "powrprof.lib")
 #pragma comment(lib, "windowsapp.lib")
 
+namespace TaskbarStatusRing
+{
+    Frame::Network NetworkPath::Medium(std::uint32_t iana) noexcept
+    {
+        switch (iana)
+        {
+        case 6: case 7: case 62: case 69: case 117: return Frame::Wired; // Ethernet and older adapter types
+        case 71: return Frame::Wireless;
+        case 243: case 244: return Frame::Hotspot; // WWAN
+        default: return Frame::Unknown;
+        }
+    }
+
+    void NetworkPath::Consider(std::uint32_t iana, std::uint32_t interfaceIndex, bool physical, bool connected,
+        std::uint32_t routeMetric, std::uint32_t interfaceMetric) noexcept
+    {
+        const auto kind = Medium(iana);
+        if (!physical || !connected || kind == Frame::Unknown) return;
+        const auto total = static_cast<std::uint64_t>(routeMetric) + interfaceMetric;
+        if (total > cost || (total == cost && interfaceIndex >= index)) return;
+        medium = kind;
+        cost = total;
+        index = interfaceIndex;
+    }
+}
+
 namespace
 {
-    constexpr std::uint32_t kInterfaceEthernet = 6;   // IF_TYPE_ETHERNET_CSMACD
-    constexpr std::uint32_t kInterfaceIeee80211 = 71; // IF_TYPE_IEEE80211
-    constexpr std::uint32_t kInterfaceWwan = 243;     // IF_TYPE_WWANPP
-    constexpr std::uint32_t kInterfaceWwan2 = 244;    // IF_TYPE_WWANPP2
+    using TaskbarStatusRing::Frame;
+    using TaskbarStatusRing::NetworkPath;
+    using namespace winrt::Windows::Networking::Connectivity;
 
     // Legacy "High performance" plan GUID (GUID_MIN_POWER_SAVINGS). Kept inline
     // so this no-PCH translation unit has no external GUID-symbol dependency.
@@ -152,61 +183,64 @@ namespace
         }
     }
 
-    void ReadNetwork(TaskbarStatusRing::Signals& result) noexcept
+    NetworkPath PhysicalDefaultRoute() noexcept
     {
-        using namespace winrt::Windows::Networking::Connectivity;
-        try
+        NetworkPath best;
+        PMIB_IPFORWARD_TABLE2 routes{};
+        if (GetIpForwardTable2(AF_UNSPEC, &routes) != NO_ERROR) return best;
+        for (ULONG i = 0; i < routes->NumEntries; ++i)
         {
-            const auto profile = NetworkInformation::GetInternetConnectionProfile();
-            if (!profile)
-            {
-                result.network = TaskbarStatusRing::Frame::Offline;
-                return;
-            }
-            const auto level = profile.GetNetworkConnectivityLevel();
-            if (level == NetworkConnectivityLevel::None)
-            {
-                result.network = TaskbarStatusRing::Frame::Offline;
-                return;
-            }
+            const auto& route = routes->Table[i];
+            if (route.DestinationPrefix.PrefixLength != 0 || route.Loopback || route.ValidLifetime == 0) continue;
+            MIB_IF_ROW2 link{};
+            link.InterfaceLuid = route.InterfaceLuid;
+            if (GetIfEntry2(&link) != NO_ERROR || !link.InterfaceAndOperStatusFlags.HardwareInterface ||
+                link.OperStatus != IfOperStatusUp || link.MediaConnectState == MediaConnectStateDisconnected) continue;
+            MIB_IPINTERFACE_ROW ip{};
+            ip.Family = route.DestinationPrefix.Prefix.si_family;
+            ip.InterfaceLuid = route.InterfaceLuid;
+            if (GetIpInterfaceEntry(&ip) != NO_ERROR) continue;
+            best.Consider(link.Type, link.InterfaceIndex, link.InterfaceAndOperStatusFlags.HardwareInterface,
+                ip.Connected, route.Metric, ip.Metric);
+        }
+        FreeMibTable(routes);
+        return best;
+    }
 
+    NET_IFINDEX PhysicalIndex(const NetworkAdapter& adapter)
+    {
+        if (!adapter) return 0;
+        const GUID id = adapter.NetworkAdapterId();
+        MIB_IF_ROW2 link{};
+        return ConvertInterfaceGuidToLuid(&id, &link.InterfaceLuid) == NO_ERROR &&
+            GetIfEntry2(&link) == NO_ERROR && link.InterfaceAndOperStatusFlags.HardwareInterface &&
+            link.OperStatus == IfOperStatusUp && link.MediaConnectState != MediaConnectStateDisconnected ? link.InterfaceIndex : 0;
+    }
+
+    ConnectionProfile ProfileFor(std::uint32_t index)
+    {
+        for (const auto& profile : NetworkInformation::GetConnectionProfiles())
+        {
             const auto adapter = profile.NetworkAdapter();
-            const std::uint32_t type = adapter ? adapter.IanaInterfaceType() : 0u;
-            switch (type)
-            {
-            case kInterfaceEthernet:
-                result.network = TaskbarStatusRing::Frame::Wired;
-                break;
-            case kInterfaceIeee80211:
-            {
-                result.network = TaskbarStatusRing::Frame::Wireless;
-                if (const auto bars = profile.GetSignalBars())
-                    result.wifi = static_cast<int>(bars.Value()) * 20;
-                break;
-            }
-            case kInterfaceWwan:
-            case kInterfaceWwan2:
-                // Cellular is a mobile link and has no Wi-Fi signal bars.
-                result.network = TaskbarStatusRing::Frame::Hotspot;
-                break;
-            default:
-                result.network = TaskbarStatusRing::Frame::Unknown;
-                break;
-            }
-            if (level == NetworkConnectivityLevel::LocalAccess || level == NetworkConnectivityLevel::ConstrainedInternetAccess)
-                result.network = TaskbarStatusRing::Frame::AdHoc;
+            if (!adapter) continue;
+            const GUID id = adapter.NetworkAdapterId();
+            NET_LUID luid{};
+            NET_IFINDEX candidate{};
+            if (ConvertInterfaceGuidToLuid(&id, &luid) == NO_ERROR &&
+                ConvertInterfaceLuidToIndex(&luid, &candidate) == NO_ERROR && candidate == index &&
+                profile.GetNetworkConnectivityLevel() != NetworkConnectivityLevel::None)
+                return profile;
+        }
+        return nullptr;
+    }
 
-            // Not all editions expose tethering. A denied capability leaves the
-            // underlying link intact. This never changes hotspot state.
-            using namespace winrt::Windows::Networking::NetworkOperators;
-            if (NetworkOperatorTetheringManager::GetTetheringCapabilityFromConnectionProfile(profile) == TetheringCapability::Enabled &&
-                NetworkOperatorTetheringManager::CreateFromConnectionProfile(profile).TetheringOperationalState() == TetheringOperationalState::On)
-                result.network = TaskbarStatusRing::Frame::Sharing;
-        }
-        catch (...)
-        {
-            result.network = TaskbarStatusRing::Frame::Unknown;
-        }
+    bool IsSharing(const ConnectionProfile& profile)
+    {
+        using namespace winrt::Windows::Networking::NetworkOperators;
+        if (NetworkOperatorTetheringManager::GetTetheringCapabilityFromConnectionProfile(profile)
+            != TetheringCapability::Enabled) return false;
+        const auto manager = NetworkOperatorTetheringManager::CreateFromConnectionProfile(profile);
+        return manager && manager.TetheringOperationalState() == TetheringOperationalState::On;
     }
 
     bool IsBestPerformanceOverlay(const wchar_t* value) noexcept
@@ -288,27 +322,100 @@ namespace
 
 namespace TaskbarStatusRing
 {
-    Signals ReadSignals(bool network, bool audio, bool power, bool input) noexcept
+    void SignalReader::ReadNetwork(std::uint64_t now)
     {
-        Signals result;
-        if (!network && !audio && !power && !input) return result;
-
+        ConnectionProfile profile{nullptr};
+        bool limited{};
+        NET_IFINDEX primary{};
         try
         {
-            if (input) ReadInput(result);
-            if (power) ReadPower(result);
-            if (network || audio)
+            profile = NetworkInformation::GetInternetConnectionProfile();
+            const auto level = profile ? profile.GetNetworkConnectivityLevel() : NetworkConnectivityLevel::None;
+            if (level == NetworkConnectivityLevel::None)
+            {
+                sample.network = Frame::Offline;
+                sharingIndex = 0;
+                return;
+            }
+            limited = level == NetworkConnectivityLevel::LocalAccess ||
+                level == NetworkConnectivityLevel::ConstrainedInternetAccess;
+            sample.network = Frame::Connected;
+            const auto adapter = profile.NetworkAdapter();
+            const auto kind = adapter ? NetworkPath::Medium(adapter.IanaInterfaceType()) : Frame::Unknown;
+            if (kind != Frame::Unknown)
+            {
+                sample.network = kind;
+                primary = PhysicalIndex(adapter);
+            }
+        }
+        catch (const winrt::hresult_error&) { /* IP Helper can still identify the link. */ }
+
+        NET_IFINDEX index = primary;
+        if (!primary)
+        {
+            const auto route = PhysicalDefaultRoute();
+            if (route.index)
+            {
+                sample.network = route.medium;
+                index = route.index;
+            }
+        }
+
+        // Only the optional sharing indicator is throttled. A link change, a
+        // disconnect, or turning the source off invalidates the previous result.
+        const bool checkSharing = index && (index != sharingIndex || now >= nextSharingCheck);
+        const bool wireless = sample.network == Frame::Wireless;
+        if (index && index != primary && (wireless || checkSharing))
+        {
+            // Use bars and hotspot state from the physical adapter, never the tunnel.
+            profile = nullptr;
+            try { profile = ProfileFor(index); }
+            catch (const winrt::hresult_error&) { }
+        }
+        if (wireless && profile)
+        {
+            try
+            {
+                if (const auto bars = profile.GetSignalBars())
+                    sample.wifi = (std::min)(100, static_cast<int>(bars.Value()) * 20);
+            }
+            catch (const winrt::hresult_error&) { /* A missing bar count does not mean disconnected. */ }
+        }
+        if (limited) sample.network = Frame::AdHoc;
+        if (checkSharing)
+        {
+            sharing = false;
+            nextSharingCheck = now + 5000;
+            try { sharing = profile && IsSharing(profile); }
+            catch (const winrt::hresult_error&) { /* ERROR_NOT_FOUND must not erase a known link. */ }
+        }
+        sharingIndex = index;
+        if (index && sharing) sample.network = Frame::Sharing;
+    }
+
+    const Signals& SignalReader::Read(const Demand& demand, std::uint64_t now) noexcept
+    {
+        if (demand == previous && now < nextSample) return sample;
+        previous = demand;
+        nextSample = now + 1000;
+        sample = {};
+        if (!demand.network) sharingIndex = 0;
+        try
+        {
+            if (demand.input) ReadInput(sample);
+            if (demand.power) ReadPower(sample);
+            if (demand.network || demand.audio)
             {
                 Apartment runtime;
                 if (runtime.Ready())
                 {
-                    if (network) ReadNetwork(result);
-                    if (audio) ReadAudio(result);
+                    if (demand.network) ReadNetwork(now);
+                    if (demand.audio) ReadAudio(sample);
                 }
+                else if (demand.network) sample.network = PhysicalDefaultRoute().medium;
             }
         }
-        catch (...) { /* Keep defaults; the call is noexcept. */ }
-
-        return result;
+        catch (...) { /* Preserve any independently acquired values. */ }
+        return sample;
     }
 }

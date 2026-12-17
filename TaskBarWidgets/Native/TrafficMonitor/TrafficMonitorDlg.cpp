@@ -1202,20 +1202,8 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
     monitorLock.Unlock();
 #endif
 
-    // Keep potentially blocking system queries off WM_PAINT. Short CPU polling
-    // intervals and multiple rings must not multiply Core Audio / network queries.
-    const auto& demand = inputs.ring;
-    if (demand.network || demand.audio || demand.power || demand.input)
-    {
-        const auto now = GetTickCount64();
-        if (m_lastRingDemand != demand || now >= m_nextRingSample)
-        {
-            m_ringSignals = TaskbarStatusRing::ReadSignals(demand.network, demand.audio, demand.power, demand.input);
-            m_nextRingSample = now + 1000;
-        }
-        values.ringSignals = m_ringSignals;
-    }
-    m_lastRingDemand = demand;
+    // One optional system sample for the whole strip, never from WM_PAINT.
+    values.ringSignals = m_ringReader.Read(inputs.ring, GetTickCount64());
 
     // Publish a complete host sample before calling out to providers. A
     // provider failure cannot suppress the traffic checkpoint or freeze the ring.

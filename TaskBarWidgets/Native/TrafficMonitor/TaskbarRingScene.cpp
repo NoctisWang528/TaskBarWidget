@@ -272,6 +272,7 @@ namespace
         case Frame::AdHoc: return design.adhocWifi ? G_Wifi : G_Network;
         case Frame::Sharing: return design.sharingWifi ? G_Wifi : G_InternetSharing;
         case Frame::Offline: return 0xF476;
+        case Frame::Connected: return G_Network;
         case Frame::Unknown: return 0;
         }
         return 0;
