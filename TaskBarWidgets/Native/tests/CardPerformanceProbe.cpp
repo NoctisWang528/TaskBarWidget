@@ -279,7 +279,7 @@ void MeasureCardHost(const wchar_t* outputPath, bool resident, bool naturalExpir
     const auto before = ReadSample();
     Cards::CardHost host;
     const auto started = Clock::now();
-    Require(host.Start(nullptr, GetModuleHandleW(nullptr), true), "Start isolated card host");
+    Require(host.Start(nullptr, GetModuleHandleW(nullptr), Cards::CardHost::Mode::Offscreen), "Start isolated card host");
     const double startMs = Milliseconds(started);
     const auto ready = ReadSample();
     const auto hosts = ProbeWindows(L"TaskBarWidgetsCardHost");

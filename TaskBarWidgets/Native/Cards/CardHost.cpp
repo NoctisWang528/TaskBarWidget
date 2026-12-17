@@ -64,6 +64,8 @@ namespace Cards
         constexpr UINT_PTR WarmupTimer = 0xCD04;
         constexpr UINT_PTR AiUsageTimer = 0xCD05;
         constexpr UINT_PTR BackdropIdleTimer = 0xCD06;
+        constexpr UINT_PTR DiscoveryTimer = 0xCD07;
+        constexpr UINT DiscoveryMilliseconds = 3000;
         constexpr UINT BackdropIdleMilliseconds = 30 * 1000;
         constexpr UINT IdleMilliseconds = 10 * 60 * 1000;
         constexpr UINT WarmupMilliseconds = 250;
@@ -125,9 +127,16 @@ namespace Cards
         Snapshot snapshot;
         Config& config{ snapshot.config };
         Client client;
-        std::atomic<bool> visible{ false };
+        std::atomic<bool> visible{ false }; // Includes an outstanding open request.
+        std::atomic<ULONGLONG> discoveryDeadline{};
+        void CancelDiscovery()
+        {
+            if (discoveryDeadline.exchange(0) && window) KillTimer(window, DiscoveryTimer);
+        }
         bool started{ false };
-        bool diagnosticOffscreen{ false };
+        Mode mode{ Mode::Desktop };
+        bool Offscreen() const { return mode != Mode::Desktop; }
+        bool UsesPipe() const { return mode != Mode::Offscreen; }
         std::atomic<HHOOK> mouseHook{};
         std::thread hookThread;
         DWORD hookThreadId{};
@@ -479,14 +488,9 @@ namespace Cards
         if (config.IsEnabled(Kind::Traffic) &&
             (config.OnDemand() || snapshot.traffic.revision < 0 || !snapshot.traffic.maxWeeksBack))
             RequestTraffic();
-        if (config.OnDemand())
-        {
-            client.Request(L"getAudio", {}, L"audio");
-            client.Request(L"weatherCommand", "{\"operation\":\"status\"}", L"weather");
-        }
+        // getState includes the update and peripheral snapshots. The group visibility
+        // subscription starts discovery and refreshes enabled audio/weather lanes.
         client.Request(L"getState", "{\"artworkDelta\":true}", L"state");
-        client.Request(L"getUpdateState", {}, L"update");
-        client.Request(L"getPeripheralBatteries", {}, L"peripheral");
         if (config.IsEnabled(Kind::AiUsage)) client.Request(L"getAiUsage", {}, L"aiUsage");
         client.Request(L"subscribeCardLyrics", "{\"visible\":true,\"session\":1}", L"lyrics");
     }
@@ -515,7 +519,7 @@ namespace Cards
     CardEnvironment CardHost::Impl::BuildEnvironment()
     {
         CardEnvironment environment;
-        environment.allowLiveCapture = !diagnosticOffscreen;
+        environment.allowLiveCapture = !Offscreen();
         environment.graphics = &graphics;
         environment.compositor = compositor;
         environment.device = device;
@@ -645,7 +649,7 @@ namespace Cards
                 static_cast<double>(graphics.LocalVideoMemoryUsage()) / (1024 * 1024),
                 backdrop.ResourcesRetained() ? L"retained" : L"released");
             OutputDebugStringW(message);
-            if (!diagnosticOffscreen) AppendBackdropLog(message);
+            if (!Offscreen()) AppendBackdropLog(message);
         }
         if (resetRetry)
         {
@@ -685,7 +689,7 @@ namespace Cards
                 static_cast<unsigned long long>(backdropRenderedFrames),
                 backdropBlocked ? 1 : 0, backdrop.Running() ? 1 : 0);
             OutputDebugStringW(message);
-            if (!diagnosticOffscreen) AppendBackdropLog(message);
+            if (!Offscreen()) AppendBackdropLog(message);
         }
         std::lock_guard lock(backdropMutex);
         backdropDiagnostics.stage = backdropStage;
@@ -746,12 +750,12 @@ namespace Cards
             return entry.second->Visible() && entry.second->HasLiquidGlass();
         });
         // An exit animation keeps the glass until StopGroupMotion hides the cards.
-        if ((!visible && !groupMoving) || diagnosticOffscreen || highContrast || shuttingDown ||
+        if ((!visible && !groupMoving) || Offscreen() || highContrast || shuttingDown ||
             !graphics.Ready() || !device || (!cardGlass && !popupGlass))
         {
             const auto& material = previewMica ? previewMaterial : config.material;
             StopBackdrop(false, false, material.kind != MaterialKind::LiquidGlass || highContrast ||
-                diagnosticOffscreen || shuttingDown || !graphics.Ready() || !device);
+                Offscreen() || shuttingDown || !graphics.Ready() || !device);
             return;
         }
 
@@ -1199,9 +1203,15 @@ namespace Cards
 
     void CardHost::Impl::PlaceGroup(bool animate, bool showAll, bool reflow)
     {
+        const auto pending = discoveryDeadline.load();
+        if (pending && GetTickCount64() >= pending)
+        {
+            HideAll(L"discovery-expired", false);
+            return;
+        }
         const bool continuing = groupMoving && groupReflowFrom.empty();
         StopGroupMotion(false);
-        const bool resize = reflow && visible && !animate && !continuing && !reducedMotion && !highContrast;
+        const bool resize = !pending && reflow && visible && !animate && !continuing && !reducedMotion && !highContrast;
         const auto environment = BuildEnvironment();
 
         std::map<Kind, float> heights;
@@ -1220,13 +1230,21 @@ namespace Cards
         {
             if (visible && placement.diagnostic == L"no visible card")
             {
-                HideAll(L"no-selected-cards", false);
                 groupRestBounds.clear();
+                // A cold on-demand backend cannot discover devices until it sees
+                // the opening subscription. A refresh must not extend this grace period.
+                if (pending && config.IsEnabled(Kind::PeripheralBattery)) return;
+                HideAll(L"no-selected-cards", false);
                 return;
             }
             StopGroupMotion(true);
             Status(placement.diagnostic.c_str());
             return;
+        }
+        if (pending)
+        {
+            CancelDiscovery();
+            animate = showAll = true;
         }
         lastInteraction = std::chrono::steady_clock::now();
         groupRestBounds.clear();
@@ -1248,7 +1266,7 @@ namespace Cards
             if (!card) continue;
             if (slot.kind == Kind::Update && !updateVisible) continue;
             RECT bounds = slot.bounds;
-            if (diagnosticOffscreen) OffsetRect(&bounds,
+            if (Offscreen()) OffsetRect(&bounds,
                 GetSystemMetrics(SM_XVIRTUALSCREEN) - groupBounds.right - 1000,
                 GetSystemMetrics(SM_YVIRTUALSCREEN) - groupBounds.bottom - 1000);
             groupRestBounds[slot.kind] = bounds;
@@ -1302,6 +1320,7 @@ namespace Cards
     {
         UNREFERENCED_PARAMETER(reason);
         visible = false;
+        CancelDiscovery();
         UninstallHooks();
         for (auto& [kind, card] : cards)
         {
@@ -1367,7 +1386,7 @@ namespace Cards
     void CardHost::Impl::ScheduleWarmup()
     {
         if (!window || visible || (config.OnDemand() && !startupWarmup) || shuttingDown || groupMoving || warmupPending) return;
-        if (!warmupConfigReady || (!diagnosticOffscreen && !warmupSnapshotReady)) return;
+        if (!warmupConfigReady || (UsesPipe() && !warmupSnapshotReady)) return;
         // Coalesce incoming snapshots without postponing work on every update.
         // A hidden group has no animation or continuous frame timer.
         warmupPending = SetTimer(window, WarmupTimer, WarmupMilliseconds, nullptr) != 0;
@@ -1377,13 +1396,13 @@ namespace Cards
     {
         CancelWarmup();
         if (visible || (config.OnDemand() && !startupWarmup) || shuttingDown || groupMoving) return;
-        if (!warmupConfigReady || (!diagnosticOffscreen && !warmupSnapshotReady)) return;
+        if (!warmupConfigReady || (UsesPipe() && !warmupSnapshotReady)) return;
         if (startupWarmup && !startupDataRequested)
         {
             startupDataRequested = true;
             startupWarmupDeadline = GetTickCount64() + 10000;
             // Read-only cache preparation: never mark hidden cards visible or refresh weather.
-            if (!diagnosticOffscreen)
+            if (UsesPipe())
             {
                 if (config.IsEnabled(Kind::Traffic))
                 {
@@ -1391,9 +1410,14 @@ namespace Cards
                     if (!history.empty()) startupRequests.push_back(std::move(history));
                 }
                 if (config.OnDemand())
-                    for (auto id : { client.Request(L"getAudio", {}, L"audio"),
-                        client.Request(L"weatherCommand", "{\"operation\":\"status\"}", L"weather") })
-                        if (!id.empty()) startupRequests.push_back(std::move(id));
+                {
+                    if (config.IsEnabled(Kind::Device))
+                        if (auto id = client.Request(L"getAudio", {}, L"audio"); !id.empty())
+                            startupRequests.push_back(std::move(id));
+                    if (config.IsEnabled(Kind::Weather))
+                        if (auto id = client.Request(L"weatherCommand", "{\"operation\":\"status\"}", L"weather"); !id.empty())
+                            startupRequests.push_back(std::move(id));
+                }
             }
         }
         if (!EnsureGraphics()) return;
@@ -1453,10 +1477,15 @@ namespace Cards
         visible = true;
         UpdateIdleTimer();
         CreateCards();
+        if (cards.empty() && UsesPipe() && config.IsEnabled(Kind::PeripheralBattery) && !discoveryDeadline)
+        {
+            discoveryDeadline = GetTickCount64() + DiscoveryMilliseconds;
+            if (!SetTimer(window, DiscoveryTimer, DiscoveryMilliseconds, nullptr)) discoveryDeadline = 0;
+        }
         PlaceGroup(true, true);
-        visible = std::any_of(cards.begin(), cards.end(), [](const auto& entry) { return entry.second->Visible(); });
+        visible = discoveryDeadline || std::any_of(cards.begin(), cards.end(), [](const auto& entry) { return entry.second->Visible(); });
         if (!visible) { StopBackdrop(); UpdateIdleTimer(); return; }
-        if (!diagnosticOffscreen)
+        if (!Offscreen())
             if (auto* card = Card(Kind::Media); card && card->Visible()) SetForegroundWindow(card->Handle());
         InstallHooks();
         UpdateIdleTimer();
@@ -1466,7 +1495,7 @@ namespace Cards
     void CardHost::Impl::ConfigurationChanged()
     {
         warmupConfigReady = true;
-        if (!diagnosticOffscreen && !startupWarmup && (visible || !config.OnDemand()) &&
+        if (UsesPipe() && !startupWarmup && (visible || !config.OnDemand()) &&
             config.IsEnabled(Kind::Traffic) && !snapshot.traffic.maxWeeksBack) RequestTraffic();
         if (config.OnDemand() && !startupWarmup) CancelWarmup();
         UpdateIdleTimer();
@@ -1820,7 +1849,7 @@ namespace Cards
 
     void CardHost::Impl::InstallHooks()
     {
-        if (diagnosticOffscreen || hookThread.joinable()) return;
+        if (Offscreen() || hookThread.joinable()) return;
         PublishHookBounds();
         std::promise<void> ready;
         auto initialized = ready.get_future();
@@ -2217,7 +2246,7 @@ namespace Cards
         });
         popupMenu = menu;
         popupAnchor = anchor;
-        popup->Show(menu, items, anchor, diagnosticOffscreen);
+        popup->Show(menu, items, anchor, Offscreen());
         ConfigureBackdrop();
     }
 
@@ -2343,6 +2372,13 @@ namespace Cards
                         !self->visible && !self->groupMoving && !self->backdrop.Running())
                         self->StopBackdrop(false, false, true);
                 }
+                else if (keys == DiscoveryTimer)
+                {
+                    const auto deadline = self->discoveryDeadline.load();
+                    const auto now = GetTickCount64();
+                    if (deadline && (now >= deadline || !SetTimer(window, DiscoveryTimer, static_cast<UINT>(deadline - now), nullptr)))
+                        self->HideAll(L"discovery-expired", false);
+                }
                 else if (keys == WarmupTimer) self->WarmHiddenCards();
                 else if (keys == AiUsageTimer)
                 {
@@ -2373,7 +2409,7 @@ namespace Cards
         // window. Device creation stays on this STA, off the taskbar's path.
         ready.set_value(true);
 
-        if (!diagnosticOffscreen)
+        if (UsesPipe())
         {
             client.Start(window);
             SendSnapshotRequest();
@@ -2445,9 +2481,9 @@ namespace Cards
     CardHost::CardHost() : impl(std::make_shared<Impl>()) {}
     CardHost::~CardHost() { Stop(); }
 
-    bool CardHost::Start(HWND owner, HINSTANCE instance, bool diagnosticOffscreen)
+    bool CardHost::Start(HWND owner, HINSTANCE instance, Mode mode)
     {
-        impl->diagnosticOffscreen = diagnosticOffscreen;
+        impl->mode = mode;
         return impl->Start(owner, instance);
     }
 
@@ -2477,7 +2513,7 @@ namespace Cards
         impl->Post(std::move(command));
     }
 
-    bool CardHost::Visible() const { return impl->visible; }
+    bool CardHost::Visible() const { return impl->visible && !impl->discoveryDeadline; }
 
     BackdropDiagnostics CardHost::BackdropStatus() const
     {

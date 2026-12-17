@@ -43,9 +43,10 @@ namespace Cards
         // Success means the STA can accept commands. Device initialization
         // proceeds on the STA and an early toggle is queued behind it. The
         // taskbar window is used only for monitor and DPI queries.
-        // Diagnostic mode uses the real show/hide path offscreen, without a
-        // backend connection, global hooks or foreground activation.
-        bool Start(HWND owner, HINSTANCE instance, bool diagnosticOffscreen = false);
+        // Offscreen hosts never install input hooks, capture the desktop or activate
+        // a foreground window. Only the pipe fixture has a synthetic backend.
+        enum class Mode { Desktop, Offscreen, OffscreenWithPipe };
+        bool Start(HWND owner, HINSTANCE instance, Mode mode = Mode::Desktop);
         void Stop();
 
         // Opens or closes the card group at the taskbar click point. Thread-safe:

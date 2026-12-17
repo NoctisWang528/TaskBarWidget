@@ -127,7 +127,7 @@ static void WaitForCards(Cards::CardHost& host, int count)
 }
 
 // A process-local fake backend exercises real IPC without starting Media or the product.
-static void CheckStartupPreloadData()
+static void CheckStartupPreloadData(bool trafficOnly = false)
 {
     using namespace winrt::Windows::Data::Json;
     const auto name = L"\\\\.\\pipe\\TaskBarWidgets.Cards." + std::to_wstring(GetCurrentProcessId());
@@ -141,7 +141,7 @@ static void CheckStartupPreloadData()
     Require(pipe.handle != INVALID_HANDLE_VALUE, "isolated preload pipe");
     ConnectNamedPipe(pipe.handle, nullptr);
     Cards::CardHost host;
-    Require(host.Start(nullptr, GetModuleHandleW(nullptr)), "hidden IPC preload host");
+    Require(host.Start(nullptr, GetModuleHandleW(nullptr), Cards::CardHost::Mode::OffscreenWithPipe), "hidden IPC preload host");
     Cards::Config config;
     Require(Cards::ReadCardConfiguration(JsonObject::Parse(
         LR"({"type":"initialize","quickCards":{"revision":1,"resourceMode":"Resident","enabled":{"weather":true}}})"),
@@ -156,9 +156,16 @@ static void CheckStartupPreloadData()
         Require(WriteFile(pipe.handle, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) &&
             written == bytes.size(), "send fake backend frame");
     };
-    send(JsonObject::Parse(LR"({"version":1,"type":"command","action":"cardSnapshot","payload":{"quickCards":{"revision":2,"resourceMode":"OnDemand","enabled":{"weather":true}}}})"));
-    WaitForHiddenCards(4);
+    auto initial = JsonObject::Parse(LR"({"version":1,"type":"command","action":"cardSnapshot","payload":{"quickCards":{"revision":2,"resourceMode":"OnDemand","enabled":{"weather":true}}}})");
+    if (trafficOnly)
+        initial.GetNamedObject(L"payload").GetNamedObject(L"quickCards").SetNamedValue(L"enabled",
+            JsonObject::Parse(LR"({"traffic":true,"device":false,"weather":false,"media":false,"peripheralBattery":false,"aiUsage":false})"));
+    send(initial);
+    WaitForHiddenCards(trafficOnly ? 1 : 4);
     std::map<std::wstring, std::wstring> requests;
+    bool checkingStartup = true;
+    std::vector<bool> subscriptions;
+    std::map<std::wstring, int> openRequests;
     std::string incoming;
     const auto drain = [&]
     {
@@ -177,6 +184,13 @@ static void CheckStartupPreloadData()
                     range.GetNamedNumber(L"weeksBack") == 0 && !range.GetNamedBoolean(L"browse"),
                     "preload negotiates the live traffic window");
             }
+            if (!checkingStartup)
+            {
+                ++openRequests[action];
+                if (action == L"subscribeCardLyrics")
+                    subscriptions.push_back(body.GetNamedObject(L"payload").GetNamedBoolean(L"visible"));
+                continue;
+            }
             Require(action != L"subscribeCardLyrics", "preload must not subscribe visible lyrics");
             if (action == L"weatherCommand")
                 Require(body.GetNamedObject(L"payload").GetNamedString(L"operation") == L"status",
@@ -186,6 +200,16 @@ static void CheckStartupPreloadData()
         }
     };
     const auto deadline = GetTickCount64() + 3000;
+    if (trafficOnly)
+    {
+        while (GetTickCount64() < deadline && !requests.contains(L"getTrafficHistory")) { PumpFor(20); drain(); }
+        PumpFor(150);
+        drain();
+        Require(requests.contains(L"getTrafficHistory") && !requests.contains(L"weatherCommand") && !requests.contains(L"getAudio"),
+            "disabled audio and weather were queried during a traffic-only warmup");
+        host.Stop();
+        return;
+    }
     while (GetTickCount64() < deadline &&
         !(requests.contains(L"getAudio") && requests.contains(L"getTrafficHistory") && requests.contains(L"weatherCommand")))
     { PumpFor(20); drain(); }
@@ -217,8 +241,62 @@ static void CheckStartupPreloadData()
     PostMessageW(hosts.front(), WM_TIMER, 0xCD03, 0);
     PumpFor(100);
     WaitForHiddenCards(4);
+    // Start with no readings, no other enabled cards and no taskbar selection.
+    // The service only discovers a device after a visibility request.
+    checkingStartup = false;
+    // The preceding Resident transition negotiates a new traffic viewport.
+    // Account for that request before measuring the next, peripheral-only open.
+    drain();
+    Require(subscriptions.empty(), "switching to resident mode started a visible subscription");
+    openRequests.clear();
+    for (auto& [key, enabled] : config.enabled) enabled = key == L"peripheralBattery";
+    config.resourceMode = L"OnDemand";
+    config.revision = 4;
+    host.ApplyConfig(config);
+    const auto waitSubscription = [&](size_t count, bool value) {
+        const auto until = GetTickCount64() + 5000;
+        while (GetTickCount64() < until && subscriptions.size() < count) { PumpFor(20); drain(); }
+        Require(subscriptions.size() == count && subscriptions.back() == value,
+            value ? "peripheral-only open did not start discovery" : "peripheral discovery subscription leaked");
+    };
+    const auto reading = [&](int revision, bool found) {
+        auto message = JsonObject::Parse(LR"({"version":1,"type":"command","action":"cardSnapshot","payload":{"peripheralBattery":{"version":1,"mode":"compact","devices":[]}}})");
+        auto state = message.GetNamedObject(L"payload").GetNamedObject(L"peripheralBattery");
+        state.SetNamedValue(L"revision", JsonValue::CreateNumberValue(revision));
+        if (found) state.GetNamedArray(L"devices").Append(JsonObject::Parse(
+            LR"({"id":"mouse","name":"Probe","kind":"mouse","state":"online","canRead":true,"showInCard":true,"batteries":[{"role":"main","percentage":0}]})"));
+        send(message);
+    };
+    host.Show({100, 100});
+    waitSubscription(1, true);
+    Require(VisibleProbeCards() == 0, "discovery must not invent a placeholder device");
+    reading(21, true);
+    WaitForCards(host, 1);
+    drain();
+    Require(openRequests.size() == 2 && openRequests[L"getState"] == 1 && openRequests[L"subscribeCardLyrics"] == 1,
+        "peripheral-only open must only request the merged state and the visibility subscription");
+    host.Toggle({100, 100});
+    waitSubscription(2, false);
+    WaitForCards(host, 0);
+    reading(22, false);
+    PumpFor(120);
+    host.Show({100, 100});
+    waitSubscription(3, true);
+    host.Toggle({100, 100});
+    waitSubscription(4, false);
+    reading(23, true);
+    PumpFor(250);
+    Require(!host.Visible() && VisibleProbeCards() == 0, "late discovery reopened dismissed cards");
+    reading(24, false);
+    PumpFor(100);
+    host.Show({100, 100});
+    waitSubscription(5, true);
+    waitSubscription(6, false);
+    reading(25, true);
+    PumpFor(180);
+    Require(!host.Visible() && VisibleProbeCards() == 0, "expired discovery reopened the group");
     host.Stop();
-    std::cout << "Startup preload waits for snapshots, reads data once and stays hidden on late/error replies.\n";
+    std::cout << "Startup preload, peripheral-only discovery, cancellation, timeout and disabled request guards passed.\n";
 }
 
 using GroupBounds = std::map<HWND, RECT>;
@@ -1303,12 +1381,13 @@ int wmain(int argc, wchar_t** argv)
                 Require(!state.CanDisplay(Kind::PeripheralBattery) && !state.CanDisplay(Kind::AiUsage),
                     "disabled optional cards stay hidden");
             }
+            CheckStartupPreloadData(true);
             CheckStartupPreloadData();
             // Start returns as soon as the STA can take work. Exercise both
             // commands before any hidden preparation timer can fire.
             {
                 Cards::CardHost early;
-                Require(early.Start(nullptr, GetModuleHandleW(nullptr), true), "early toggle STA");
+                Require(early.Start(nullptr, GetModuleHandleW(nullptr), Cards::CardHost::Mode::Offscreen), "early toggle STA");
                 Cards::Config config;
                 config.enabled[L"weather"] = true;
                 early.ApplyConfig(config);
@@ -1319,13 +1398,13 @@ int wmain(int argc, wchar_t** argv)
             }
             {
                 Cards::CardHost aborted;
-                Require(aborted.Start(nullptr, GetModuleHandleW(nullptr), true), "early shutdown STA");
+                Require(aborted.Start(nullptr, GetModuleHandleW(nullptr), Cards::CardHost::Mode::Offscreen), "early shutdown STA");
                 aborted.Stop();
                 Require(ProbeWindows(L"TaskBarWidgetsCardHost").empty(), "shutdown during startup");
             }
             {
                 Cards::CardHost motion;
-                Require(motion.Start(nullptr, GetModuleHandleW(nullptr), true), "group motion STA");
+                Require(motion.Start(nullptr, GetModuleHandleW(nullptr), Cards::CardHost::Mode::Offscreen), "group motion STA");
                 Cards::Config config;
                 config.enabled[L"weather"] = true;
                 const POINT anchor{GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)};
@@ -1822,7 +1901,7 @@ int wmain(int argc, wchar_t** argv)
         {
             Cards::CardHost host;
             std::cout << "Checking the card host toggle path...\n";
-            Require(host.Start(nullptr, GetModuleHandleW(nullptr), true), "card STA bootstrap");
+            Require(host.Start(nullptr, GetModuleHandleW(nullptr), Cards::CardHost::Mode::Offscreen), "card STA bootstrap");
             Cards::Config config;
             config.resourceMode = L"OnDemand";
             for (auto& [id, enabled] : config.enabled) enabled = true;
@@ -1878,14 +1957,14 @@ int wmain(int argc, wchar_t** argv)
             host.Stop();
             Require(VisibleProbeCards() == 0, "host shutdown must destroy the card windows");
             Cards::CardHost reopenedHost;
-            Require(reopenedHost.Start(nullptr, GetModuleHandleW(nullptr), true), "second card STA after full teardown");
+            Require(reopenedHost.Start(nullptr, GetModuleHandleW(nullptr), Cards::CardHost::Mode::Offscreen), "second card STA after full teardown");
             reopenedHost.ApplyConfig(config);
             reopenedHost.Toggle(anchor);
             WaitForCards(reopenedHost, 4);
             reopenedHost.Stop();
 
             Cards::CardHost cancelledHost;
-            Require(cancelledHost.Start(nullptr, GetModuleHandleW(nullptr), true), "cancelled preload host bootstrap");
+            Require(cancelledHost.Start(nullptr, GetModuleHandleW(nullptr), Cards::CardHost::Mode::Offscreen), "cancelled preload host bootstrap");
             config.resourceMode = L"OnDemand";
             config.enabled[L"weather"] = false;
             cancelledHost.ApplyConfig(config);
@@ -1893,7 +1972,7 @@ int wmain(int argc, wchar_t** argv)
             cancelledHost.Stop();
             Require(ProbeWindows(L"TaskBarWidgetsCardWindow").empty(), "preload shutdown releases hidden windows");
             Cards::CardHost pendingHost;
-            Require(pendingHost.Start(nullptr, GetModuleHandleW(nullptr), true), "pending preload host bootstrap");
+            Require(pendingHost.Start(nullptr, GetModuleHandleW(nullptr), Cards::CardHost::Mode::Offscreen), "pending preload host bootstrap");
             pendingHost.ApplyConfig(config);
             pendingHost.Stop();
             Require(ProbeWindows(L"TaskBarWidgetsCardWindow").empty(), "shutdown cancels pending warmup timer");

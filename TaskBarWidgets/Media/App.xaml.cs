@@ -132,10 +132,13 @@ public partial class App : System.Windows.Application
                     Error = "更新服务初始化失败：" + error.Message, Message = "媒体功能可继续使用。请检查目录权限，或手动下载更新后重启。" };
             }
             _media.CardFrameReady += _ui.PublishCardLyrics;
-            _media.CardFrameReady += _ => _cards?.PublishSnapshot();
+            _media.CardFrameReady += _ =>
+            {
+                if (CardConsumers.PresentMedia) _cards?.PublishSnapshot();
+            };
             _media.CardStateChanged += () =>
             {
-                if (KeepCardsWarm && _cards?.CardLyricsVisible != true) _cards?.PublishSnapshot();
+                if (CardConsumers.KeepMediaWarm) _cards?.PublishSnapshot();
             };
             _pipe.Start();
             var peripheralCatalog = new WindowsPeripheralCatalog();
@@ -146,6 +149,7 @@ public partial class App : System.Windows.Application
                 Path.Combine(AppDataPaths.RootDirectory, "cache", "peripheral-batteries.json"));
             _peripherals.Changed += QueuePeripheralSnapshot;
             ApplyPeripheralDemand();
+            ApplyCardSchedule();
             _peripherals.Start();
             _media.Start();
             _updates?.Start();
@@ -345,32 +349,37 @@ public partial class App : System.Windows.Application
     // pushing a captured boolean from the pipe thread, makes the last state win.
     private void ApplyCardLyricsVisibility()
     {
-        ApplyPeripheralDemand();
-        _media?.SetCardVisible(_cards?.CardLyricsVisible == true || _ui?.CardLyricsVisible == true);
+        if (_shutdownRequested) return;
+        ApplyCardSchedule();
         var visible = _cards?.CardLyricsVisible == true;
-        if (visible && !_cardWasVisible)
-        {
-            _nextCardAudio = _nextCardWeather = _nextCardTraffic = DateTimeOffset.MinValue;
-            TaskObserver.Observe(RefreshCardsAsync(), "card initial refresh");
-        }
+        if (visible == _cardWasVisible) return;
         _cardWasVisible = visible;
+        ApplyPeripheralDemand();
+        if (!visible) return;
+        _nextCardAudio = _nextCardWeather = _nextCardTraffic = DateTimeOffset.MinValue;
+        TaskObserver.Observe(RefreshCardsAsync(), "card initial refresh");
     }
 
-    private bool KeepCardsWarm => Settings.QuickCardResourceMode == QuickCardResourceMode.Resident &&
-        Settings.QuickCardEnabled.Values.Any(enabled => enabled);
+    private CardDemand CardConsumers => new(Settings, _cards?.CardLyricsVisible == true);
 
-    private bool ShouldRefreshCard(string id) => _cards?.Connected == true &&
-        (_cards.CardLyricsVisible || KeepCardsWarm) && Settings.QuickCardEnabled.GetValueOrDefault(id);
+    private void ApplyCardSchedule()
+    {
+        var demand = CardConsumers;
+        if (_cardTimer is not null) _cardTimer.IsEnabled = !_shutdownRequested && demand.NeedsTimer;
+        _media?.SetCardVisible(demand.NeedsFrames(_ui?.CardLyricsVisible == true));
+    }
+
+    private bool ShouldRefreshCard(string id) => _cards?.Connected == true && CardConsumers.Refresh(id);
 
     // Resident data stays fresh without pretending the cards are visible.
     // Only real visible cards use presentation ticks; hidden media is published
     // by authoritative state changes. Audio/weather/history keep separate lanes.
     private async Task RefreshCardsAsync()
     {
-        if (_shutdownRequested || _cards?.Connected != true || (!_cards.CardLyricsVisible && !KeepCardsWarm)) return;
+        if (_shutdownRequested || _cards?.Connected != true || !CardConsumers.NeedsTimer) return;
         // Each lane has its own in-flight guard. Slow audio must not delay a
         // traffic retry or the media controls/position snapshot either.
-        if (_cards.CardLyricsVisible) _cards.PublishSnapshot();
+        if (CardConsumers.PresentMedia) _cards.PublishSnapshot();
         TaskObserver.Observe(RefreshCardWeatherAsync(), "card weather refresh");
         TaskObserver.Observe(RefreshCardTrafficAsync(), "card traffic refresh");
         if (_cardRefreshRunning || !ShouldRefreshCard("device")) return;
@@ -754,6 +763,7 @@ public partial class App : System.Windows.Application
         NativeWindowTheme.SetMode(Settings.ToolWindowTheme);
         _media?.ApplySettings(Settings);
         _media?.ApplyTuning(Settings.SpectrumTuning);
+        ApplyCardSchedule();
         _cardSnapshot.SetConfiguration(Settings);
         PublishCardConfiguration();
         _cards?.PublishSnapshot();

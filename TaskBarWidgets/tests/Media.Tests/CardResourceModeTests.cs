@@ -12,6 +12,31 @@ public sealed class CardResourceModeTests : IDisposable
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory();
     private string SettingsPath => Path.Combine(_directory.FullName, "media-settings.json");
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void OnlyRealCardConsumersStartPresentationOrTheRefreshTimer(bool resident, bool groupVisible)
+    {
+        var settings = new AppSettings {
+            QuickCardResourceMode = resident ? QuickCardResourceMode.Resident : QuickCardResourceMode.OnDemand
+        };
+        foreach (var id in new[] { "media", "device", "weather", "traffic", "peripheralBattery", "aiUsage", "" })
+        {
+            settings.QuickCardEnabled.Clear();
+            if (id.Length > 0) settings.QuickCardEnabled[id] = true;
+            var demand = new CardDemand(settings, groupVisible);
+            Assert.Equal(id == "media" && groupVisible, demand.NeedsFrames(false));
+            Assert.True(demand.NeedsFrames(true));
+            Assert.Equal(id == "media" && !groupVisible && resident, demand.KeepMediaWarm);
+            foreach (var lane in new[] { "device", "weather", "traffic" })
+                Assert.Equal(id == lane && (groupVisible || resident), demand.Refresh(lane));
+            Assert.Equal(id == "media" ? groupVisible :
+                (id is "device" or "weather" or "traffic") && (groupVisible || resident), demand.NeedsTimer);
+        }
+    }
+
     [Fact]
     public void SwitchingBothWaysPersistsAndSendsTheSelectedMode()
     {
