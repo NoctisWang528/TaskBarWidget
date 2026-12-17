@@ -45,7 +45,7 @@ public:
      * @param   is_main_window 如果为true则为主窗口，否则为任务栏窗口
      * @return  示例文本
      */
-    CString GetItemValueSampleText(bool is_main_window) const;
+    CString GetItemValueSampleText(bool is_main_window, int usage_sample = 100) const;
 
     //是否在任务栏中独占双行
     bool IsDoubleLineExclusive() const;

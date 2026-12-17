@@ -30,6 +30,7 @@ if ($resizeBody.IndexOf('DXGI_ERROR_INVALID_CALL') -lt 0 -or $resizeBody.IndexOf
 Write-Host 'Native composition resize detach order and swap-chain rebuild guard passed.'
 
 & $fixture TaskbarRowLayoutTests
+& $fixture TaskbarStatusRingTests -Options /MD -Sources 'TrafficMonitor\TaskbarStatusRing.cpp'
 $offscreenOutput = Join-Path $output 'Offscreen'
 $painter = 'TrafficMonitor\NativeMediaPainter.cpp'
 & $fixture NativeMediaOffscreenTests -Options /MD -Sources $painter -Arguments $offscreenOutput

@@ -196,6 +196,7 @@ void CTrafficMonitorApp::LoadConfig()
     m_taskbar_data.hide_percent = ini.GetBool(_T("task_bar"), _T("task_bar_hide_percent"), false);
     m_taskbar_data.value_right_align = ini.GetBool(_T("task_bar"), _T("value_right_align"), true);
     m_taskbar_data.horizontal_arrange = ini.GetBool(_T("task_bar"), _T("horizontal_arrange"), false);
+    m_taskbar_data.status_ring = ini.GetBool(L"task_bar", L"status_ring", false);
     m_taskbar_data.show_status_bar = ini.GetBool(_T("task_bar"), _T("show_status_bar"), true);
     m_taskbar_data.separate_value_unit_with_space = ini.GetBool(_T("task_bar"), _T("separate_value_unit_with_space"), true);
     m_taskbar_data.show_tool_tip = false; // Taskbar hover details are disabled in the integrated product.
@@ -380,6 +381,7 @@ bool CTrafficMonitorApp::SaveConfig()
     ini.WriteBool(L"task_bar", L"task_bar_hide_percent", m_taskbar_data.hide_percent);
     ini.WriteBool(L"task_bar", L"value_right_align", m_taskbar_data.value_right_align);
     ini.WriteBool(L"task_bar", L"horizontal_arrange", m_taskbar_data.horizontal_arrange);
+    ini.WriteBool(L"task_bar", L"status_ring", m_taskbar_data.status_ring);
     ini.WriteBool(L"task_bar", L"show_status_bar", m_taskbar_data.show_status_bar);
     ini.WriteBool(L"task_bar", L"separate_value_unit_with_space", m_taskbar_data.separate_value_unit_with_space);
     ini.WriteBool(L"task_bar", L"show_tool_tip", m_taskbar_data.show_tool_tip);

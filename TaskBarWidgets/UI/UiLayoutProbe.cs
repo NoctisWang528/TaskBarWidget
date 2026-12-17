@@ -55,6 +55,25 @@ internal static class UiLayoutProbe
             checks.Add(new { kind = "settingsTaskbarLayout", requestedPhysicalWidth = width, actualWidth = content.ActualWidth, titleBar, viewport, advancedFields = advancedKeys.Length, previewWidth = preview.ActualWidth, previewHeight = preview.ActualHeight, previewColumns, columns, boxes, png = top, systemBackdropCaptured = false });
 
             if (width == 1920) {
+                var toggle = VisualTree.Walk(content).OfType<ToggleSwitch>().Single(t => AutomationProperties.GetAutomationId(t) == "setting-taskbar.status_ring");
+                Image? RingPreview() => VisualTree.Walk(content).OfType<Image>().SingleOrDefault(image => Equals(image.Tag, "TaskbarStatusRing"));
+                if (toggle.IsOn || RingPreview() is not null) throw new InvalidOperationException("Default layout reserved room for a ring.");
+                toggle.IsOn = true;
+                await SettleAsync(content);
+                var ring = RingPreview() ?? throw new InvalidOperationException("Enabling the ring did not update the preview.");
+                var shifted = PreviewColumns(content, rightAligned: true);
+                if (ring.Source is not Microsoft.UI.Xaml.Media.Imaging.BitmapImage { PixelWidth: > 0 } ||
+                    Grid.GetColumn(ring) != 0 || Grid.GetRowSpan(ring) != 2 || ring.ActualHeight < 32 ||
+                    Math.Abs(ring.ActualWidth - ring.ActualHeight) > 1 ||
+                    !shifted.Select(cell => (cell.Id, cell.Column - 1, cell.Row, cell.RowSpan))
+                        .SequenceEqual(previewColumns.Select(cell => (cell.Id, cell.Column, cell.Row, cell.RowSpan))))
+                    throw new InvalidOperationException("Ring preview lost its asset, full-height leading column or module pairing.");
+                var ringPng = Path.Combine(outputDirectory, "settings-ring.png");
+                await CaptureAsync(content, ringPng);
+                checks.Add(new { kind = "taskbarStatusRing", height = ring.ActualHeight, png = ringPng });
+                toggle.IsOn = false;
+                await SettleAsync(content);
+                if (RingPreview() is not null) throw new InvalidOperationException("Disabling the ring left a placeholder.");
                 var drawer = await AssertOverlayDrawerAsync(window, content, pageScroll);
                 var before = VisualTree.Walk(content).OfType<Grid>().Single(grid => Equals(grid.Tag, "TaskbarPreviewColumns")).ActualWidth;
                 var fontSize = VisualTree.Walk(content).OfType<NumberBox>().Single(box => AutomationProperties.GetAutomationId(box) == "setting-taskbar.fontSize");

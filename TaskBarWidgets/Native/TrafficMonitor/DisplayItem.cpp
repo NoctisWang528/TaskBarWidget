@@ -281,7 +281,7 @@ CString CommonDisplayItem::GetItemValueText(bool is_main_window) const
     }
 }
 
-CString CommonDisplayItem::GetItemValueSampleText(bool is_main_window) const
+CString CommonDisplayItem::GetItemValueSampleText(bool is_main_window, int usage_sample) const
 {
     if (is_plugin)
     {
@@ -362,7 +362,7 @@ CString CommonDisplayItem::GetItemValueSampleText(bool is_main_window) const
         case TDI_GPU_USAGE:
         case TDI_HDD_USAGE:
         {
-            sample_str = _T("100");
+            sample_str.Format(_T("%d"), usage_sample);
             if (!theApp.m_taskbar_data.hide_percent)
             {
                 if (theApp.m_taskbar_data.separate_value_unit_with_space)

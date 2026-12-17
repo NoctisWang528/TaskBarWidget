@@ -44,6 +44,13 @@
         "group": "doubleClick"
       },
       {
+        "key": "taskbar.status_ring",
+        "label": "状态环",
+        "type": "boolean",
+        "value": false,
+        "group": "placement"
+      },
+      {
         "key": "taskbar.horizontal_arrange",
         "label": "水平单行排列",
         "type": "boolean",
@@ -222,7 +229,7 @@
         "group": "items",
         "itemId": "native_2",
         "itemName": "CPU 使用率",
-        "sampleValue": "100%",
+        "sampleValue": "37%",
         "doubleLineExclusive": false
       },
       {
@@ -233,7 +240,7 @@
         "group": "items",
         "itemId": "native_2",
         "itemName": "CPU 使用率",
-        "sampleValue": "100%",
+        "sampleValue": "37%",
         "doubleLineExclusive": false
       },
       {
@@ -244,7 +251,7 @@
         "group": "items",
         "itemId": "native_2",
         "itemName": "CPU 使用率",
-        "sampleValue": "100%",
+        "sampleValue": "37%",
         "doubleLineExclusive": false
       },
       {
@@ -255,7 +262,7 @@
         "group": "items",
         "itemId": "native_2",
         "itemName": "CPU 使用率",
-        "sampleValue": "100%",
+        "sampleValue": "37%",
         "doubleLineExclusive": false
       },
       {
@@ -266,7 +273,7 @@
         "group": "items",
         "itemId": "native_2",
         "itemName": "CPU 使用率",
-        "sampleValue": "100%",
+        "sampleValue": "37%",
         "doubleLineExclusive": false
       },
       {
@@ -277,7 +284,7 @@
         "group": "items",
         "itemId": "native_2",
         "itemName": "CPU 使用率",
-        "sampleValue": "100%",
+        "sampleValue": "37%",
         "doubleLineExclusive": false
       },
       {
@@ -288,7 +295,7 @@
         "group": "items",
         "itemId": "native_3",
         "itemName": "内存使用率",
-        "sampleValue": "62%",
+        "sampleValue": "72%",
         "doubleLineExclusive": false
       },
       {
@@ -299,7 +306,7 @@
         "group": "items",
         "itemId": "native_3",
         "itemName": "内存使用率",
-        "sampleValue": "62%",
+        "sampleValue": "72%",
         "doubleLineExclusive": false
       },
       {
@@ -310,7 +317,7 @@
         "group": "items",
         "itemId": "native_3",
         "itemName": "内存使用率",
-        "sampleValue": "62%",
+        "sampleValue": "72%",
         "doubleLineExclusive": false
       },
       {
@@ -321,7 +328,7 @@
         "group": "items",
         "itemId": "native_3",
         "itemName": "内存使用率",
-        "sampleValue": "62%",
+        "sampleValue": "72%",
         "doubleLineExclusive": false
       },
       {
@@ -332,7 +339,7 @@
         "group": "items",
         "itemId": "native_3",
         "itemName": "内存使用率",
-        "sampleValue": "62%",
+        "sampleValue": "72%",
         "doubleLineExclusive": false
       },
       {
@@ -343,7 +350,7 @@
         "group": "items",
         "itemId": "native_3",
         "itemName": "内存使用率",
-        "sampleValue": "62%",
+        "sampleValue": "72%",
         "doubleLineExclusive": false
       },
       {

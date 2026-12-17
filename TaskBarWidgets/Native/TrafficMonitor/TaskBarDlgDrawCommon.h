@@ -413,6 +413,7 @@ public:
     CTaskBarDlgDrawCommonSupport& m_ref_task_bar_dlg_draw_common_support;
     D2D1_SIZE_U m_size{0, 0};
     CD2D1DeviceContextHelper m_d2d1_device_context_helper;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> m_pixel_surface;
     DrawCommonHelper::RenderType m_render_type{DrawCommonHelper::RenderType::D2D1};
     bool m_is_initialized{false};
     VariantStorage m_impl_storage;
@@ -490,6 +491,7 @@ public:
         -> CD2D1DeviceContextWindowSupport*;
     auto GetRawForeSolidColorBruch() noexcept
         -> ID2D1SolidColorBrush*;
+    ID2D1Bitmap* UploadPixels(CSize size, const std::uint32_t* pixels);
     auto GetCachedBitmap(HBITMAP hbitmap)
         -> Microsoft::WRL::ComPtr<ID2D1Bitmap>;
     void RequestD3D10Device1Recreate();
@@ -1021,6 +1023,7 @@ public:
     // 需要重新设置绘图剪辑区域，否则图片外的区域会无法绘制）
     void DrawBitmap(HBITMAP hbitmap, CPoint start_point, CSize size, StretchMode stretch_mode = StretchMode::STRETCH, BYTE alpha = 255) override;
     void DrawIcon(HICON hIcon, CPoint start_point, CSize size) override;
+    void DrawPixels(CPoint origin, CSize size, const std::uint32_t* pixels) override;
     virtual CDC* GetDC() override;
     virtual void GetTextExtent(const wchar_t* lpszString, int& w, int& h) override;
 

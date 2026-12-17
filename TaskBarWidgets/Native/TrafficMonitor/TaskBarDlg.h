@@ -7,6 +7,7 @@
 #include "IniHelper.h"
 #include "CommonData.h"
 #include "TaskbarItemOrderHelper.h"
+#include "TaskbarStatusRing.h"
 #include "SupportedRenderEnums.h"
 #include <list>
 #include "NativeMediaHost.h"
@@ -112,6 +113,12 @@ protected:
         CTaskBarDlgDrawCommonSupport&>
         m_d2d1_device_context_support{[]() -> std::tuple<CTaskBarDlgDrawCommonSupport&>
                                       { return {theApp.m_d2d_taskbar_draw_common_support.Get()}; }};
+
+    TaskbarStatusRing::Placement m_ring_position;
+    TaskbarStatusRing::Image m_ring_image;
+    bool m_ring_high_contrast{};
+    void RefreshRingContrast();
+    void DrawStatusRing(IDrawCommon& drawer);
 
     //任务栏各个部分的宽度
     struct ItemWidth

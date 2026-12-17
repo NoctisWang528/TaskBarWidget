@@ -1097,6 +1097,7 @@ auto CD2D1DeviceContextWindowSupport::Resize(const D2D1_SIZE_U size)
 
     if (m_size.width != size.width || m_size.height != size.height || force_refresh)
     {
+        m_pixel_surface.Reset();
         m_d2d1_device_context_helper.Reset();
         auto nullable_p_render_target_surface =
             Dispatch<Microsoft::WRL::ComPtr<IDXGISurface>>(
@@ -1162,6 +1163,25 @@ auto CD2D1DeviceContextWindowSupport::GetCachedBitmap(HBITMAP hbitmap)
     -> Microsoft::WRL::ComPtr<ID2D1Bitmap>
 {
     return m_d2d1_device_context_helper.GetCachedBitmap(hbitmap);
+}
+
+// The draw wrapper is short-lived. Keep a single upload surface with its
+// device context and invalidate it in Resize on target/device replacement.
+ID2D1Bitmap* CD2D1DeviceContextWindowSupport::UploadPixels(CSize size, const std::uint32_t* pixels)
+{
+    if (!pixels || size.cx <= 0 || size.cy <= 0) return nullptr;
+    const auto next = D2D1::SizeU(size.cx, size.cy);
+    const auto current = m_pixel_surface ? m_pixel_surface->GetPixelSize() : D2D1::SizeU();
+    if (current.width != next.width || current.height != next.height)
+    {
+        const auto properties = D2D1::BitmapProperties(
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        const auto context = m_d2d1_device_context_helper.GetDeviceContext();
+        if (FAILED(context->CreateBitmap(next, pixels, size.cx * 4, &properties,
+            m_pixel_surface.ReleaseAndGetAddressOf()))) return nullptr;
+    }
+    else if (FAILED(m_pixel_surface->CopyFromMemory(nullptr, pixels, size.cx * 4))) return nullptr;
+    return m_pixel_surface.Get();
 }
 
 void CD2D1DeviceContextWindowSupport::RequestD3D10Device1Recreate()
@@ -1836,6 +1856,12 @@ void CTaskBarDlgDrawCommon::DrawBitmap(HBITMAP hbitmap, CPoint start_point, CSiz
     draw_rect_f.right = draw_rect_f.left + size.cx;
     draw_rect_f.bottom = draw_rect_f.top + size.cy;
     m_p_device_context->DrawBitmap(p_d2d1_bitmap.Get(), draw_rect_f, opacity);
+}
+
+void CTaskBarDlgDrawCommon::DrawPixels(CPoint origin, CSize size, const std::uint32_t* pixels)
+{
+    if (auto* bitmap = m_p_d2d1_device_context_support->UploadPixels(size, pixels))
+        m_p_device_context->DrawBitmap(bitmap, Convert(CRect(origin, size)), 1.f);
 }
 
 void CTaskBarDlgDrawCommon::DrawIcon(HICON hIcon, CPoint start_point, CSize size)

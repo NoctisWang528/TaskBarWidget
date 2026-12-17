@@ -1,5 +1,16 @@
 ﻿#include "stdafx.h"
 #include "IDrawCommon.h"
+#include <gdiplus.h>
+
+void IDrawCommon::DrawPixels(CPoint origin, CSize size, const std::uint32_t* pixels)
+{
+    auto* dc = GetDC();
+    if (!dc || !dc->GetSafeHdc() || !pixels || size.cx <= 0 || size.cy <= 0) return;
+    Gdiplus::Bitmap image(size.cx, size.cy, size.cx * 4, PixelFormat32bppPARGB,
+        reinterpret_cast<BYTE*>(const_cast<std::uint32_t*>(pixels)));
+    Gdiplus::Graphics target(dc->GetSafeHdc());
+    target.DrawImage(&image, Gdiplus::Rect(origin.x, origin.y, size.cx, size.cy));
+}
 
 int IDrawCommon::GetAPIVersion()
 {

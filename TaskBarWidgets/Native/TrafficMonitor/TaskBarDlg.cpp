@@ -196,6 +196,7 @@ void CTaskBarDlg::ShowInfo(CDC* pDC)
         hover_rect.DeflateRect(1, 1);
         draw.DrawRectOutLine(hover_rect, theApp.GetThemeColor(), 1, false, 128, DPI(4));
     }
+    if (m_ring_position.side > 0) DrawStatusRing(draw);
     // 绘制任务栏项目
     for (auto iter = m_item_widths.begin(); iter != m_item_widths.end(); ++iter)
     {
@@ -215,6 +216,34 @@ void CTaskBarDlg::ShowInfo(CDC* pDC)
         p_dxgi_analysis->EndCapture();
     }
 #endif
+}
+
+void CTaskBarDlg::RefreshRingContrast()
+{
+    HIGHCONTRASTW contrast{ sizeof(contrast) };
+    m_ring_high_contrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+        (contrast.dwFlags & HCF_HIGHCONTRASTON);
+}
+
+void CTaskBarDlg::DrawStatusRing(IDrawCommon& drawer)
+{
+    const auto& settings = theApp.m_taskbar_data;
+    const auto bg = settings.back_color;
+    const bool light = settings.IsTaskbarTransparent() || settings.backgroundOpacity < 50
+        ? CWindowsSettingHelper::IsWindows10LightTheme()
+        : GetRValue(bg) * 299 + GetGValue(bg) * 587 + GetBValue(bg) * 114 > 145000;
+    auto palette = TaskbarStatusRing::Colors(light);
+    if (m_ring_high_contrast)
+    {
+        const auto ink = ::GetSysColor(COLOR_WINDOWTEXT);
+        const auto argb = 0xff000000u | (GetRValue(ink) << 16) | (GetGValue(ink) << 8) | GetBValue(ink);
+        palette = {argb, argb, argb, true};
+    }
+    const auto sample = TaskbarStatusRing::Sample(theApp.m_cpu_usage, theApp.m_memory_usage,
+        theApp.m_in_speed, theApp.m_out_speed);
+    const auto& pos = m_ring_position;
+    if (m_ring_image.Update(pos.side, sample, palette))
+        drawer.DrawPixels(CPoint(pos.x, pos.y), CSize(pos.side, pos.side), m_ring_image.Pixels());
 }
 
 void CTaskBarDlg::DrawDisplayItem(IDrawCommon& drawer, DisplayItem type, CRect rect, int label_width, bool vertical)
@@ -809,7 +838,8 @@ void CTaskBarDlg::ApplySettings()
 void CTaskBarDlg::CalculateWindowSize()
 {
     bool horizontal_arrange = theApp.m_taskbar_data.horizontal_arrange && m_taskbar_on_top_or_bottom;
-    if (theApp.m_taskbar_data.display_item.IsEmpty() && theApp.m_taskbar_data.plugin_display_item.data().empty())
+    if (!theApp.m_taskbar_data.status_ring && theApp.m_taskbar_data.display_item.IsEmpty() &&
+        theApp.m_taskbar_data.plugin_display_item.data().empty())
         theApp.m_taskbar_data.display_item.Add(TDI_UP);        //至少显示一项
 
     m_item_widths.clear();
@@ -1026,6 +1056,27 @@ void CTaskBarDlg::CalculateWindowSize()
         }
     }
 
+    // Reserve one leading square without renumbering modules or disturbing
+    // upper/lower pairing. A vertical taskbar puts the indicator at the top.
+    const bool horizontal = IsTasksbarOnTopOrBottom();
+    const int side = horizontal ? m_window_height : TASKBAR_WND_HEIGHT;
+    const int available = horizontal ? m_window_width : (std::min)(static_cast<int>(m_rcTaskbar.Width()) - DPI(2),
+        (std::max)(m_window_width, side));
+    // Paired rows already leave a gap before the first label.
+    const int gap = m_item_rects.empty() || (horizontal && !horizontal_arrange)
+        ? 0 : DPI(theApp.m_taskbar_data.item_space);
+    m_ring_position = TaskbarStatusRing::Place(theApp.m_taskbar_data.status_ring, horizontal, side, gap, available);
+    if (m_ring_position.side > 0)
+    {
+        for (auto& entry : m_item_rects)
+            entry.second.OffsetRect(m_ring_position.offsetX, m_ring_position.offsetY);
+        if (!horizontal) m_window_width = (std::max)(m_window_width, m_ring_position.side);
+        if (horizontal && m_item_rects.empty()) m_window_width = 0;
+        m_window_width += m_ring_position.offsetX;
+        m_window_height += m_ring_position.offsetY;
+    }
+    else m_ring_image.Clear();
+
     // 如果窗口尺寸发生变化，则重新调整任务栏窗口位置
     if (last_window_width != m_window_width || last_window_height != m_window_height) {
         WidthChanged();
@@ -1073,6 +1124,7 @@ bool CTaskBarDlg::IsTaskbarCloseToIconEnable(bool taskbar_wnd_on_left)
 BOOL CTaskBarDlg::OnInitDialog()
 {
     CDialogEx::OnInitDialog();
+    RefreshRingContrast();
 
     // TODO:  在此添加额外的初始化
     SetWindowText(TASKBAR_WINDOW_NAME);
@@ -1274,6 +1326,7 @@ LRESULT CTaskBarDlg::WindowProc(UINT message, WPARAM wParam, LPARAM lParam)
         (message == WM_SETTINGCHANGE && (wParam == SPI_SETCLIENTAREAANIMATION ||
             wParam == SPI_SETHIGHCONTRAST)))
     {
+        RefreshRingContrast();
         if (m_media_host) m_media_host->AppearanceChanged();
     }
     // Both queued pointer input and synchronous capture/cancel notifications use this path.

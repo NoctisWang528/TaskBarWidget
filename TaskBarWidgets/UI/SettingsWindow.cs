@@ -678,7 +678,7 @@ public sealed partial class SettingsWindow : Window
     private void UpdateSaveStatus()
     {
         var pending = _native.Pending.Count + _media.Pending.Count > 0;
-        var empty = _loaded && _layout is not null && !_layout.Modules.Any(module => _layout.Enabled(module.Id));
+        var empty = _loaded && _layout is not null && !_native.Bool("taskbar.status_ring") && !_layout.Modules.Any(module => _layout.Enabled(module.Id));
         _retrySync.Visibility = _syncFailed ? Visibility.Visible : Visibility.Collapsed;
         _retrySync.IsEnabled = !_busy && !_aiUsageMutating && _weatherPage is not { Committing: true };
         if (_busy || _aiUsageMutating || _weatherPage?.Committing == true) SetHeaderStatus("正在同步…", "\uE895");
@@ -747,7 +747,7 @@ public sealed partial class SettingsWindow : Window
     {
         var groups = ((_schema["groups"] as JsonArray)?.OfType<JsonObject>() ?? []).Where(group => Text(group["page"]) == page && Text(group["id"]) != "items").OrderBy(group => Text(group["id"]) == "appearance" ? 0 : 1);
         foreach (var group in groups) {
-            var fields = NativeFields().Where(field => Text(field["group"]) == Text(group["id"]) && Text(field["key"]) != "taskbar.horizontal_arrange").ToList();
+            var fields = NativeFields().Where(field => Text(field["group"]) == Text(group["id"]) && Text(field["key"]) is not ("taskbar.horizontal_arrange" or "taskbar.status_ring")).ToList();
             if (fields.Count == 0) continue;
             if (Text(group["id"]) == "network") { RenderNetworkGroup(fields); continue; }
             if (Text(group["id"]) == "appearance") { RenderAppearanceGroup(fields); continue; }

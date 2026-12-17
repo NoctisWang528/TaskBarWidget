@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using System.Text.Json.Nodes;
 using Windows.System;
 using Windows.UI;
@@ -47,6 +48,13 @@ public sealed partial class SettingsWindow
             var descriptor = (JsonObject)mode.DeepClone();
             descriptor["label"] = "单行显示";
             descriptor["description"] = "关闭后分两行显示，上下按列对齐。";
+            combinations.Children.Add(FieldEditor(descriptor, _native));
+        }
+        if (NativeFields().FirstOrDefault(field => Text(field["key"]) == "taskbar.status_ring") is { } ring)
+        {
+            var descriptor = (JsonObject)ring.DeepClone();
+            descriptor["label"] = "左侧状态环";
+            descriptor["description"] = "左弧和数字显示 CPU 使用率，右弧显示内存使用率，底部圆点显示网速。";
             combinations.Children.Add(FieldEditor(descriptor, _native));
         }
         var lanes = new StackPanel { Spacing = 10 };
@@ -527,17 +535,33 @@ public sealed partial class SettingsWindow
             cell.Children.Add(label); cell.Children.Add(value);
             Grid.SetColumn(cell, column); Grid.SetRow(cell, row); columns.Children.Add(cell);
         }
-        var layoutColumns = _layout.Columns();
-        for (var column = 0; column < layoutColumns.Count; column++) {
+        if (_native.Bool("taskbar.status_ring"))
+        {
+            // The native leading square occupies its own column, outside the reorderable pairs.
+            var surface = background.A < 128 ? PreviewBackdrop() : background;
+            var light = surface.R * 299 + surface.G * 587 + surface.B * 114 > 145000;
+            var file = light ? "StatusRingLight.png" : "StatusRingDark.png";
+            var side = _layout.SingleRow ? 21 : 40;
+            var ring = new Image {
+                Tag = "TaskbarStatusRing", Width = side, Height = side, VerticalAlignment = VerticalAlignment.Center,
+                Source = new BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", file)))
+            };
+            AutomationProperties.SetName(ring, "状态环示例，CPU 37%，内存 72%，网速 1 MB/s");
+            Grid.SetRowSpan(ring, columns.RowDefinitions.Count);
             columns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var items = layoutColumns[column];
+            columns.Children.Add(ring);
+        }
+        var layoutColumns = _layout.Columns();
+        foreach (var items in layoutColumns) {
+            var column = columns.ColumnDefinitions.Count;
+            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             if (items.FullHeight is { } exclusive) AddCell(exclusive, column, 0, true);
             else {
                 if (items.Upper is { } upper) AddCell(upper, column, 0, false);
                 if (items.Lower is { } lower) AddCell(lower, column, 1, false);
             }
         }
-        if (layoutColumns.Count == 0) columns.Children.Add(new TextBlock { Text = "未启用显示模块", Foreground = new SolidColorBrush(PreviewBackdrop().R > 128 ? Colors.Black : Colors.White) });
+        if (columns.Children.Count == 0) columns.Children.Add(new TextBlock { Text = "未启用显示模块", Foreground = new SolidColorBrush(PreviewBackdrop().R > 128 ? Colors.Black : Colors.White) });
         _preview.Children.Add(columns);
     }
     private Color PreviewBackdrop()

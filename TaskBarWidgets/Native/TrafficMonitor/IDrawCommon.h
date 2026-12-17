@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "CommonData.h"
 #include "PluginInterface.h"
+#include <cstdint>
 
 class IDrawBuffer
 {
@@ -31,6 +32,8 @@ public:
     // 绘制一个位图
     virtual void DrawBitmap(HBITMAP hbitmap, CPoint start_point, CSize size, StretchMode stretch_mode = StretchMode::STRETCH, BYTE alpha = 255) = 0;
     virtual void DrawIcon(HICON hIcon, CPoint start_point, CSize size) = 0;
+    // Top-down premultiplied BGRA pixels. No handle cache for changing data.
+    virtual void DrawPixels(CPoint origin, CSize size, const std::uint32_t* pixels);
     virtual ~IDrawCommon() = default;
 
     //获取绘图上下文句柄。
