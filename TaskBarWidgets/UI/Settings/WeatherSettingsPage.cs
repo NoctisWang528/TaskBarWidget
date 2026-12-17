@@ -22,6 +22,8 @@ public sealed partial class SettingsWindow
         internal readonly TextBlock CityName = Copy("正在读取已保存城市…", 14);
         internal readonly Button SaveCity = new() { Content = "重试城市保存", IsEnabled = false, Visibility = Visibility.Collapsed };
         internal readonly Button Refresh = new() { Content = "立即刷新已保存城市" };
+        internal readonly CheckBox ShowAlerts = new() { Content = "显示天气预警", MinHeight = 32 };
+        internal readonly CheckBox HefengAlerts = new() { Content = "和风天气来源启用预警查询", MinHeight = 32 };
         internal readonly Button SwitchProvider = new() { Content = "重试切换来源", Visibility = Visibility.Collapsed };
         internal readonly TextBlock Active = Copy("正在读取当前生效来源和城市…", 14);
         internal readonly TextBlock Draft = Copy("");
@@ -128,7 +130,6 @@ public sealed partial class SettingsWindow
             UpdateWeatherSelection(page); UpdateSaveStatus();
         };
         body.Loaded += async (_, _) => { if (IsWeatherCurrent(page) && _connection.IsConnected) await ReadWeatherStatusAsync(page); };
-        UpdateWeatherButtons(page);
 
         var update = Section("天气更新", "天气卡与任务栏温度共用此频率。");
         var updateFrequency = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 32 };
@@ -155,34 +156,31 @@ public sealed partial class SettingsWindow
         var alerts = Section("天气预警", "显示当前城市的官方预警；多条预警每 4 秒轮换。");
         const string AlertsKey = "builtins.weatherpro.dll.config.show_weather_alerts";
         const string HefengAlertsKey = "builtins.weatherpro.dll.hfw.show_weather_alert";
-        var showAlerts = new CheckBox {
-            Content = "显示天气预警", MinHeight = 32,
-            IsChecked = _native.Bool(AlertsKey, true)
-        };
-        AutomationProperties.SetAutomationId(showAlerts, "weather-show-alerts");
-        alerts.Children.Add(showAlerts);
-        var hefengAlerts = new CheckBox {
-            Content = "和风天气来源启用预警查询", MinHeight = 32,
-            IsChecked = _native.Bool(HefengAlertsKey, true), IsEnabled = showAlerts.IsChecked == true
-        };
-        AutomationProperties.SetAutomationId(hefengAlerts, "weather-hefeng-alerts");
+        page.ShowAlerts.IsChecked = _native.Bool(AlertsKey, true);
+        AutomationProperties.SetAutomationId(page.ShowAlerts, "weather-show-alerts");
+        alerts.Children.Add(page.ShowAlerts);
+        page.HefengAlerts.IsChecked = _native.Bool(HefengAlertsKey, true);
+        AutomationProperties.SetAutomationId(page.HefengAlerts, "weather-hefeng-alerts");
+        alerts.Children.Add(page.HefengAlerts);
         RoutedEventHandler changeAlerts = (_, _) => {
             if (_refreshingControls) return;
-            _native.Set(AlertsKey, showAlerts.IsChecked == true);
-            hefengAlerts.IsEnabled = showAlerts.IsChecked == true;
+            _native.Set(AlertsKey, page.ShowAlerts.IsChecked == true);
             Changed();
         };
-        showAlerts.Checked += changeAlerts;
-        showAlerts.Unchecked += changeAlerts;
-        RoutedEventHandler changeHefengAlerts = (_, _) => { if (_refreshingControls) return; _native.Set(HefengAlertsKey, hefengAlerts.IsChecked == true); Changed(); };
-        hefengAlerts.Checked += changeHefengAlerts;
-        hefengAlerts.Unchecked += changeHefengAlerts;
-        alerts.Children.Add(hefengAlerts);
-        RegisterSettingReadback(showAlerts, _native, AlertsKey, () => {
-            showAlerts.IsChecked = _native.Bool(AlertsKey, true);
-            hefengAlerts.IsEnabled = showAlerts.IsChecked == true;
+        page.ShowAlerts.Checked += changeAlerts;
+        page.ShowAlerts.Unchecked += changeAlerts;
+        RoutedEventHandler changeHefengAlerts = (_, _) => { if (_refreshingControls) return; _native.Set(HefengAlertsKey, page.HefengAlerts.IsChecked == true); Changed(); };
+        page.HefengAlerts.Checked += changeHefengAlerts;
+        page.HefengAlerts.Unchecked += changeHefengAlerts;
+        RegisterSettingReadback(page.ShowAlerts, _native, AlertsKey, () => {
+            page.ShowAlerts.IsChecked = _native.Bool(AlertsKey, true);
+            UpdateWeatherAlertAvailability(page);
         });
-        RegisterSettingReadback(hefengAlerts, _native, HefengAlertsKey, () => hefengAlerts.IsChecked = _native.Bool(HefengAlertsKey, true));
+        RegisterSettingReadback(page.HefengAlerts, _native, HefengAlertsKey, () => {
+            page.HefengAlerts.IsChecked = _native.Bool(HefengAlertsKey, true);
+            UpdateWeatherAlertAvailability(page);
+        });
+        UpdateWeatherButtons(page);
     }
 
     private static void WeatherMessage(WeatherEditor page, string text, InfoBarSeverity severity)
@@ -201,6 +199,8 @@ public sealed partial class SettingsWindow
 
     private static string WeatherCityLabel(JsonObject city) => string.Join(" · ", new[] { Text(city["name"]), Text(city["region"]), Text(city["id"]) }.Where(part => part.Length > 0));
     private static string WeatherProviderLabel(int provider) => provider == 1 ? "和风天气" : "中国天气网";
+    private static void UpdateWeatherAlertAvailability(WeatherEditor page) =>
+        page.HefengAlerts.IsEnabled = page.Provider.SelectedIndex == 1 && page.ShowAlerts.IsChecked == true;
     private static bool WeatherCredentialsPending(WeatherEditor page) =>
         page.Provider.SelectedIndex == 1 && (!string.IsNullOrWhiteSpace(page.ApiKey.Password) ||
         (!string.IsNullOrWhiteSpace(page.ApiHost.Text) && page.ApiHost.Text.Trim() != page.SavedHost));
@@ -222,6 +222,7 @@ public sealed partial class SettingsWindow
     {
         if (!IsWeatherCurrent(page)) return;
         var available = !_busy && !page.Committing && !page.LoadingStatus;
+        var qweather = page.Provider.SelectedIndex == 1;
         page.Provider.IsEnabled = available;
         page.Search.IsEnabled = available;
         page.Search.Content = page.Searching ? "重新搜索" : "搜索";
@@ -239,11 +240,12 @@ public sealed partial class SettingsWindow
                 : "请搜索并选择此来源的城市。"
             : page.SelectedCity is not null ? "等待自动保存城市…"
             : WeatherCredentialsPending(page) ? "请验证连接。" : "";
-        page.Credentials.Visibility = page.Provider.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-        page.SaveCredentials.IsEnabled = available;
-        page.ClearKey.IsEnabled = available && page.HasStatus;
-        page.ApiHost.IsEnabled = available;
-        page.ApiKey.IsEnabled = available;
+        page.Credentials.Visibility = qweather ? Visibility.Visible : Visibility.Collapsed;
+        page.SaveCredentials.IsEnabled = available && qweather;
+        page.ClearKey.IsEnabled = available && qweather && page.HasStatus;
+        page.ApiHost.IsEnabled = available && qweather;
+        page.ApiKey.IsEnabled = available && qweather;
+        UpdateWeatherAlertAvailability(page);
     }
 
     private void ApplyWeatherStatus(WeatherEditor page, JsonObject status)
@@ -413,7 +415,7 @@ public sealed partial class SettingsWindow
 
     private async Task SaveWeatherCredentialsAsync(WeatherEditor page, bool clear)
     {
-        if (!IsWeatherCurrent(page) || _busy || page.Committing || page.LoadingStatus) return;
+        if (!IsWeatherCurrent(page) || _busy || page.Committing || page.LoadingStatus || page.Provider.SelectedIndex != 1) return;
         var payload = new JsonObject { ["operation"] = "configure", ["credentialsOnly"] = true, ["clearApiKey"] = clear };
         if (!clear) payload["apiHost"] = page.ApiHost.Text.Trim();
         if (!clear && !string.IsNullOrWhiteSpace(page.ApiKey.Password)) payload["apiKey"] = page.ApiKey.Password;

@@ -42,7 +42,7 @@ public sealed partial class SettingsWindow
                 var line = await reader.ReadLineAsync(timeout.Token);
                 if (line is null) return;
                 var request = JsonNode.Parse(line)!.AsObject();
-                if (Text(request["action"]) != "weatherCommand") throw new InvalidOperationException("Weather UI invoked an unrelated backend action.");
+                if (Text(request["action"]) != "weatherCommand") throw new InvalidOperationException("Unexpected action in the weather fixture: " + Text(request["action"]));
                 var payload = request["payload"]!.AsObject();
                 var operation = Text(payload["operation"]);
                 JsonObject reply;
@@ -107,6 +107,8 @@ public sealed partial class SettingsWindow
 
         var backend = BackendAsync();
         var window = new SettingsWindow(connection);
+        CheckBox WeatherAlertToggle(string id) => VisualTree.Walk(window._page).OfType<CheckBox>()
+            .Single(box => AutomationProperties.GetAutomationId(box) == id);
         var activated = false;
         UiTemplateProbe.PreventProbeActivation(window);
         window.Activated += (_, args) => { if (args.WindowActivationState != WindowActivationState.Deactivated) activated = true; };
@@ -125,16 +127,64 @@ public sealed partial class SettingsWindow
             window.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(-30000, -30000, 900, 1000)); window.AppWindow.Show(false);
             while (window._weatherPage?.HasStatus != true || window._weatherPage.LoadingStatus || statusReads < 2 || window._weatherPage.Status.Text.Contains("正在更新")) await Task.Delay(10, timeout.Token);
             var page = window._weatherPage ?? throw new InvalidOperationException("Weather settings were not created.");
-            var alertsToggle = VisualTree.Walk(window._page).OfType<CheckBox>().Single(box => AutomationProperties.GetAutomationId(box) == "weather-show-alerts");
-            var hefengAlertsToggle = VisualTree.Walk(window._page).OfType<CheckBox>().Single(box => AutomationProperties.GetAutomationId(box) == "weather-hefeng-alerts");
+            var alertsToggle = WeatherAlertToggle("weather-show-alerts");
+            var hefengAlertsToggle = WeatherAlertToggle("weather-hefeng-alerts");
+            const string AlertsKey = "builtins.weatherpro.dll.config.show_weather_alerts";
+            const string HefengAlertsKey = "builtins.weatherpro.dll.hfw.show_weather_alert";
+            if (page.Provider.SelectedIndex != 0 || alertsToggle.IsChecked != true || hefengAlertsToggle.IsChecked != true || hefengAlertsToggle.IsEnabled)
+                throw new InvalidOperationException("China Weather source enabled the QWeather alert option or lost its saved preference.");
+            if (page.Credentials.Visibility != Visibility.Collapsed || page.ApiHost.IsEnabled || page.ApiKey.IsEnabled ||
+                page.SaveCredentials.IsEnabled || page.ClearKey.IsEnabled)
+                throw new InvalidOperationException("China Weather source left QWeather connection controls usable.");
             alertsToggle.IsChecked = false;
-            if (window._native.Bool("builtins.weatherpro.dll.config.show_weather_alerts", true) || hefengAlertsToggle.IsEnabled || !window.CanSaveSettings)
+            if (window._native.Bool(AlertsKey, true) || hefengAlertsToggle.IsEnabled || !window.CanSaveSettings)
                 throw new InvalidOperationException("Weather alert switch did not draft the native setting or gate the provider option.");
             alertsToggle.IsChecked = true;
+            if (!window._native.Bool(AlertsKey, false) || hefengAlertsToggle.IsEnabled)
+                throw new InvalidOperationException("Re-enabling the master alert switch enabled the QWeather option for China Weather.");
+            page.Provider.SelectedIndex = 1;
+            if (!hefengAlertsToggle.IsEnabled || page.Credentials.Visibility != Visibility.Visible ||
+                !page.ApiHost.IsEnabled || !page.ApiKey.IsEnabled || !page.SaveCredentials.IsEnabled || !page.ClearKey.IsEnabled)
+                throw new InvalidOperationException("QWeather provider draft did not enable QWeather-only controls.");
+            alertsToggle.IsChecked = false;
+            if (hefengAlertsToggle.IsEnabled)
+                throw new InvalidOperationException("Master alert switch did not disable the QWeather option for QWeather.");
+            alertsToggle.IsChecked = true;
+            if (!hefengAlertsToggle.IsEnabled)
+                throw new InvalidOperationException("Master alert switch did not re-enable the QWeather option for QWeather.");
             hefengAlertsToggle.IsChecked = false;
-            if (window._native.Bool("builtins.weatherpro.dll.hfw.show_weather_alert", true) || !hefengAlertsToggle.IsEnabled)
+            if (window._native.Bool(HefengAlertsKey, true) || !hefengAlertsToggle.IsEnabled || !window.CanSaveSettings)
                 throw new InvalidOperationException("QWeather alert option did not preserve its independent draft.");
+            page.Provider.SelectedIndex = 0;
+            if (hefengAlertsToggle.IsEnabled || hefengAlertsToggle.IsChecked != false || window._native.Bool(HefengAlertsKey, true) ||
+                !window._native.Pending.ContainsKey(HefengAlertsKey) || page.Credentials.Visibility != Visibility.Collapsed || page.ApiHost.IsEnabled)
+                throw new InvalidOperationException("China Weather source enabled QWeather-only controls or discarded their draft.");
+            page.Provider.SelectedIndex = 1;
+            if (!hefengAlertsToggle.IsEnabled || hefengAlertsToggle.IsChecked != false)
+                throw new InvalidOperationException("Returning to QWeather lost the alert draft or left the option disabled.");
             hefengAlertsToggle.IsChecked = true;
+            if (!window._native.Bool(HefengAlertsKey, false) || window._native.Pending.ContainsKey(HefengAlertsKey))
+                throw new InvalidOperationException("Restoring the QWeather alert preference left a stale draft.");
+            page.Provider.SelectedIndex = 0;
+            window._native.Set(AlertsKey, false);
+            window._native.Set(HefengAlertsKey, false);
+            window.RefreshSettingControls();
+            if (alertsToggle.IsChecked != false || hefengAlertsToggle.IsChecked != false || hefengAlertsToggle.IsEnabled)
+                throw new InvalidOperationException("Native alert readback did not update the master and QWeather controls.");
+            window._native.Set(AlertsKey, true);
+            window._native.Set(HefengAlertsKey, true);
+            window.RefreshSettingControls();
+            if (alertsToggle.IsChecked != true || hefengAlertsToggle.IsChecked != true || hefengAlertsToggle.IsEnabled)
+                throw new InvalidOperationException("Native alert readback did not preserve the disabled China Weather option.");
+            page.ProviderEdited = false;
+            provider = 1;
+            window.ApplyWeatherStatus(page, Status());
+            if (page.Provider.SelectedIndex != 1 || !hefengAlertsToggle.IsEnabled || page.Credentials.Visibility != Visibility.Visible)
+                throw new InvalidOperationException("Status readback did not enable QWeather controls for the QWeather source.");
+            provider = 0;
+            window.ApplyWeatherStatus(page, Status());
+            if (page.Provider.SelectedIndex != 0 || hefengAlertsToggle.IsEnabled || page.Credentials.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Status readback did not disable QWeather controls for China Weather.");
             var updateFrequency = VisualTree.Walk(window._page).OfType<ComboBox>().FirstOrDefault(box => AutomationProperties.GetAutomationId(box) == "weather-update-frequency")
                 ?? throw new InvalidOperationException("Weather update frequency control is missing.");
             updateFrequency.SelectedItem = updateFrequency.Items.OfType<ComboBoxItem>().First(item => item.Tag is int value && value == 3);
@@ -253,10 +303,10 @@ public sealed partial class SettingsWindow
             await window.RefreshWeatherAsync(page).WaitAsync(timeout.Token);
             if (page.Message.Severity != InfoBarSeverity.Success || page.Status.Text.Contains("模拟错误")) throw new InvalidOperationException("Refresh could not recover after failure.");
             var pending = window.SearchWeatherCityAsync(page);
-            window.ShowPage("general"); await pending.WaitAsync(timeout.Token);
+            window.ShowPage("hardware"); await pending.WaitAsync(timeout.Token);
             if (window._weatherPage is not null || activated) throw new InvalidOperationException("Leaving the weather page retained it or probe activated a window.");
             if (backend.IsFaulted) await backend;
-            return new { typedCitySearch = true, explicitSelectionAndSave = true, staleProviderResultsDiscarded = true, writeOnlyPassword = true, blankKeyPreserved = true, explicitClear = true, refreshErrorAndRecovery = true, airQualityWarning = true, connectionDraftPreserved = true, initialUpdatingStatusPolled = true, globalSaveMutualExclusion = true, pageCancellation = true, realWeatherOrCredentialsTouched = false };
+            return new { typedCitySearch = true, explicitSelectionAndSave = true, staleProviderResultsDiscarded = true, writeOnlyPassword = true, blankKeyPreserved = true, explicitClear = true, refreshErrorAndRecovery = true, airQualityWarning = true, connectionDraftPreserved = true, initialUpdatingStatusPolled = true, globalSaveMutualExclusion = true, pageCancellation = true, qweatherAlertToggleGated = true, qweatherConnectionGated = true, alertReadback = true, realWeatherOrCredentialsTouched = false };
         }
         finally
         {
