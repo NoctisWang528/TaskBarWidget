@@ -220,6 +220,7 @@ public sealed partial class SettingsWindow : Window
             DeactivateCardMicaPreview();
             _settingsSyncTimer?.Stop();
             _settingReadbacks.Clear();
+            _conditionalFields.Clear();
             _storageStatus = null;
             LeaveAiUsagePage();
             LeavePeripheralBatteryPage();
@@ -702,7 +703,7 @@ public sealed partial class SettingsWindow : Window
         _syncFailed = false;
         UpdateSaveStatus();
         if (layoutChanged) RefreshSettingControls();
-        else RenderPreview();
+        else { RefreshConditionalFields(); RenderPreview(); }
         QueueSettingsSync();
     }
     private void RenderPage()
@@ -721,6 +722,7 @@ public sealed partial class SettingsWindow : Window
         }
         PageRenderCount++;
         _settingReadbacks.Clear();
+        _conditionalFields.Clear();
         _storageStatus = null;
         CancelReorder();
         if (_currentPage != "quickCardsWeather") CancelWeatherPage();
@@ -765,7 +767,7 @@ public sealed partial class SettingsWindow : Window
             var description = Text(field["description"]); if (field["restartRequired"]?.ToString() == "true") description += " 重启后生效";
             var toggle = SettingsToggle.Compact(draft.Bool(key), label, "setting-" + key, changed: value => Change(value));
             RegisterSettingReadback(toggle, draft, key, () => toggle.IsOn = draft.Bool(key));
-            return SettingsToggle.WithLabel(label, description.Length > 0 ? description : null, toggle);
+            return ConditionalField(key, SettingsToggle.WithLabel(label, description.Length > 0 ? description : null, toggle));
         }
         var row = new Grid { ColumnSpacing = 16, RowSpacing = 6, MinHeight = 40, Margin = new Thickness(0, 2, 0, 2) };
         var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -817,7 +819,7 @@ public sealed partial class SettingsWindow : Window
         }
         AutomationProperties.SetName(control, label); AutomationProperties.SetAutomationId(control, "setting-" + key);
         ArrangeField(row, labels, control);
-        return row;
+        return ConditionalField(key, row);
     }
     private static bool SameChoice(JsonNode? first, JsonNode? second) => JsonNode.DeepEquals(first, second) || Text(first) == Text(second);
     private StackPanel Section(string title, string? description = null)

@@ -118,6 +118,7 @@ public sealed partial class SettingsWindow
                 binding.Refresh();
                 binding.LastValue = value;
             }
+            RefreshConditionalFields();
             if (_peripheralPage is { } peripheral)
             {
                 UpdatePeripheralControls(peripheral);

@@ -176,7 +176,76 @@ internal static class UiLayoutProbe
         }
         checks.Add(await window.ProbePeripheralModulesAsync());
         checks.Add(await window.ProbeNetworkGroupAsync());
+        checks.Add(await CheckConditionalFieldsAsync(window, content, fixture));
         return checks;
+    }
+
+    private static async Task<object> CheckConditionalFieldsAsync(SettingsWindow window, FrameworkElement content, JsonObject fixture)
+    {
+        var native = (JsonObject)fixture["native"]!.DeepClone();
+        var media = (JsonObject)fixture["media"]!.DeepClone();
+        media["foregroundColorMode"] = "System";
+        media["foregroundColor"] = "#FF445566";
+        foreach (var key in new[] { "show_status_bar", "show_netspeed_figure", "cm_graph_type", "graph_color_following_system",
+            "auto_adapt_light_theme", "auto_save_taskbar_color_settings_to_preset" })
+            native["fields"]!.AsArray().Add(new JsonObject {
+                ["key"] = "taskbar." + key, ["group"] = "placement", ["label"] = key, ["type"] = "boolean", ["value"] = false
+            });
+
+        T Field<T>(string key) where T : FrameworkElement => VisualTree.Walk(content).OfType<T>()
+            .Single(item => AutomationProperties.GetAutomationId(item) == "setting-" + key);
+        void Expect(string key, bool visible)
+        {
+            DependencyObject? current = Field<FrameworkElement>(key);
+            while (current is UIElement { Visibility: Visibility.Visible }) current = VisualTreeHelper.GetParent(current);
+            if ((current is not UIElement { Visibility: Visibility.Collapsed }) != visible)
+                throw new InvalidOperationException($"Unexpected visibility for setting {key}, expected {visible}.");
+        }
+
+        window.LoadValidationData(native, media);
+        window.ShowPage("taskbar");
+        await SettleAsync(content);
+        Expect("taskbar.tbar_wnd_snap", false);
+        Field<ToggleSwitch>("taskbar.tbar_wnd_on_left").IsOn = true;
+        Expect("taskbar.tbar_wnd_snap", true);
+        var alpha = Field<NumberBox>("taskbar.backgroundOpacity");
+        alpha.Value = 71;
+        var transparent = Field<ToggleSwitch>("taskbar.transparent");
+        transparent.IsOn = true;
+        Expect("taskbar.back_color", false);
+        Expect("taskbar.backgroundOpacity", false);
+        transparent.IsOn = false;
+        Expect("taskbar.backgroundOpacity", true);
+        if (!ReferenceEquals(alpha, Field<NumberBox>("taskbar.backgroundOpacity")) || alpha.Value != 71)
+            throw new InvalidOperationException("Toggling transparency reset the draft or rebuilt the editor.");
+        Expect("taskbar.cm_graph_type", false);
+        Field<ToggleSwitch>("taskbar.show_netspeed_figure").IsOn = true;
+        Expect("taskbar.cm_graph_type", true);
+        Field<ToggleSwitch>("taskbar.show_status_bar").IsOn = true;
+        Field<ToggleSwitch>("taskbar.show_netspeed_figure").IsOn = false;
+        Expect("taskbar.cm_graph_type", true);
+        Expect("taskbar.auto_save_taskbar_color_settings_to_preset", false);
+        Field<ToggleSwitch>("taskbar.auto_adapt_light_theme").IsOn = true;
+        Expect("taskbar.auto_save_taskbar_color_settings_to_preset", true);
+        Field<ToggleSwitch>("taskbar.horizontal_arrange").IsOn = true;
+        await SettleAsync(content);
+        Expect("taskbar.vertical_margin", false);
+        if (Field<NumberBox>("taskbar.backgroundOpacity").Value != 71)
+            throw new InvalidOperationException("Layout change discarded a background draft.");
+        window.ShowPage("displayArea");
+        await SettleAsync(content);
+        var cover = Field<ToggleSwitch>("showCover");
+        cover.IsOn = false;
+        Expect("coverSize", false);
+        Expect("coverGap", false);
+        Expect("lyricsTextAlignment", true);
+        cover.IsOn = true;
+        Expect("coverSize", true);
+        Expect("foregroundColor", false);
+        Field<ComboBox>("foregroundColorMode").SelectedIndex = 2;
+        Expect("foregroundColor", true);
+        window.LoadValidationData(fixture["native"]!.AsObject(), fixture["media"]!.AsObject());
+        return new { kind = "conditionalSettings", draftPreserved = true, graphSources = 2, inPlace = true };
     }
 
     private sealed record PreviewCell(string Id, int Column, int Row, int RowSpan, double X, double Width, double Height, double NaturalWidth, string ValueAlignment);

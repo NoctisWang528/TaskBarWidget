@@ -365,7 +365,7 @@ public sealed partial class SettingsWindow
     private void RenderLyricsAppearance()
     {
         var style = Section("歌词样式", "共用字体、字号、背景色与透明度在任务栏与布局中设置。");
-        style.Children.Add(MediaEditor("foregroundColorMode", "歌词文字颜色", "select", choices: ["Dark", "Light", "Custom", "System"], labels: ["深色", "浅色", "自定义", "跟随系统"]));
+        style.Children.Add(MediaEditor("foregroundColorMode", "任务栏歌词颜色", "select", choices: ["Dark", "Light", "Custom", "System"], labels: ["深色", "浅色", "自定义", "跟随系统"]));
         style.Children.Add(MediaEditor("foregroundColor", "自定义文字颜色", "color"));
         style.Children.Add(MediaEditor("showTextShadow", "文字阴影"));
         style.Children.Add(MediaEditor("showBorder", "显示歌词边框"));
@@ -521,7 +521,7 @@ public sealed partial class SettingsWindow
         local.Children.Add(MediaEditor("enableLocalLyrics", "使用本地歌词与封面"));
         var folders = new TextBox { Header = "本地音乐目录（每行一个）", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90, Text = string.Join(Environment.NewLine, (_media.Get("localMusicFolders") as JsonArray)?.Select(item => Text(item)) ?? []) };
         RegisterSettingReadback(folders, _media, "localMusicFolders", () => folders.Text = string.Join(Environment.NewLine, (_media.Get("localMusicFolders") as JsonArray)?.Select(item => Text(item)) ?? []));
-        folders.TextChanged += (_, _) => { _media.Set("localMusicFolders", folders.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)); Changed(); }; local.Children.Add(folders);
+        folders.TextChanged += (_, _) => { _media.Set("localMusicFolders", folders.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)); Changed(); }; local.Children.Add(ConditionalField("localMusicFolders", folders));
     }
     private static Grid ReorderDots()
     {
