@@ -208,10 +208,16 @@ public:
         Boolean(L"network.autoSelect",L"自动选择活动网卡",L"network",config.m_auto_select); Boolean(L"network.selectAll",L"统计全部网卡",L"network",config.m_select_all);
         Boolean(L"general.show_all_interface",L"列出全部网络接口",L"network",general.show_all_interface);
         std::vector<NetWorkConection> adapters; CAdapterCommon::GetAdapterInfo(adapters);
-        std::vector<std::wstring> adapter_names{CCommon::StrToUnicode(config.m_connection_name.c_str())};
+        // Use the exact same filtered counter identities as the tray selection.
+        // Adapter filters below continue to use the original INI descriptions.
+        std::vector<std::wstring> adapter_names;
+        if (auto* dialog = CTrafficMonitorDlg::Instance())
+            for (const auto& name : dialog->NetworkSelectionNames())
+                adapter_names.push_back(CCommon::StrToUnicode(name.c_str()));
+        if (adapter_names.empty()) adapter_names.emplace_back();
         for(size_t index=0;index<adapters.size();++index)
         {
-            std::wstring name=CCommon::StrToUnicode(adapters[index].description.c_str()); if(std::find(adapter_names.begin(),adapter_names.end(),name)==adapter_names.end()) adapter_names.push_back(name);
+            const auto name=CCommon::StrToUnicode(adapters[index].description.c_str());
             Add(L"network.adapter."+std::to_wstring(index),name+L" · 列出",L"network",L"boolean",JsonValue::CreateBooleanValue(!general.connections_hide.Contains(name)),[this,name](const IJsonValue& input)
             {if(input.ValueType()!=JsonValueType::Boolean) Invalid(); general.connections_hide.SetStrContained(name,!input.GetBoolean());});
         }

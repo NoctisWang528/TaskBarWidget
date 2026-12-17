@@ -131,6 +131,14 @@ public sealed partial class SettingsWindow
             if (!ReferenceEquals(StrategyCombo().SelectedItem, StrategyItem("auto")) || AdapterHost().Visibility != Visibility.Collapsed)
                 throw new InvalidOperationException("Readback did not refresh the strategy selector in place.");
 
+            var originalPicker = AdapterCombo();
+            SetNativeReadback(Schema(false, false, true, "虚拟网络", new[] { "虚拟网络" }, false));
+            RefreshSettingControls();
+            if (!ReferenceEquals(originalPicker, AdapterCombo()) || originalPicker.Items.Count != 1 ||
+                originalPicker.SelectedItem is not ComboBoxItem counter || Text(counter.Tag as JsonNode) != "虚拟网络" ||
+                AdapterHost().Visibility != Visibility.Visible || _native.Pending.Count != 0)
+                throw new InvalidOperationException("Changing interface filters did not refresh the actual counter list in place.");
+
             // Legacy schema: select-all had been saved while all interfaces were listed.
             SetNativeReadback(Schema(false, true, true, "", new[] { "以太网" }, false));
             ShowPage("hardware");
@@ -167,6 +175,7 @@ public sealed partial class SettingsWindow
                 showAllDisablesSelectAll = true,
                 showAllDisablesPerAdapter = true,
                 inPlaceReadback = true,
+                counterOptionsRefreshed = true,
                 legacySelectAllCoerced = true,
                 emptyAdaptersHandled = true,
                 unknownFieldsPreserved = true

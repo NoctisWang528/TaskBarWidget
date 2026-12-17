@@ -18,18 +18,16 @@ public sealed partial class SettingsWindow
     private void RenderNetworkGroup(List<JsonObject> fields)
     {
         var syncing = false;
+        long schemaVersion = -1;
         var section = Section("网络连接");
-        var selected = fields.FirstOrDefault(field => Text(field["key"]) == NetworkSelectedKey);
         var showAll = fields.FirstOrDefault(field => Text(field["key"]) == NetworkShowAllKey);
         var adapters = fields.Where(field => Text(field["key"]).StartsWith(NetworkAdapterPrefix, StringComparison.Ordinal)).ToList();
-        var choices = (selected?["options"] as JsonArray)?.OfType<JsonObject>()
-            .Where(option => Text(option["value"]).Length > 0).ToArray() ?? [];
         var strategy = new ComboBox { Header = "统计方式", HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(strategy, "网络统计方式");
         AutomationProperties.SetAutomationId(strategy, "setting-network.strategy");
         var auto = new ComboBoxItem { Content = "自动选择活动网卡", Tag = "auto" };
         var all = new ComboBoxItem { Content = "合计已列出的网卡", Tag = "selectAll" };
-        var one = new ComboBoxItem { Content = "指定网卡", Tag = "specific", IsEnabled = choices.Length > 0 };
+        var one = new ComboBoxItem { Content = "指定网卡", Tag = "specific" };
         strategy.Items.Add(auto);
         strategy.Items.Add(all);
         strategy.Items.Add(one);
@@ -37,12 +35,15 @@ public sealed partial class SettingsWindow
 
         var picker = new StackPanel();
         AutomationProperties.SetAutomationId(picker, "network-adapter-host");
-        if (selected is not null)
+        var adapter = new ComboBox { Header = "选定网卡", HorizontalAlignment = HorizontalAlignment.Stretch };
+        AutomationProperties.SetAutomationId(adapter, "setting-" + NetworkSelectedKey);
+        picker.Children.Add(adapter);
+        adapter.SelectionChanged += (_, _) =>
         {
-            var descriptor = (JsonObject)selected.DeepClone();
-            descriptor["options"] = new JsonArray(choices.Select(option => option.DeepClone()).ToArray());
-            picker.Children.Add(FieldEditor(descriptor, _native));
-        }
+            if (syncing || _refreshingControls || adapter.SelectedItem is not ComboBoxItem { Tag: JsonNode value }) return;
+            _native.SetNode(NetworkSelectedKey, value);
+            Changed();
+        };
         section.Children.Add(picker);
         var hint = Copy("");
         var switches = new StackPanel { Spacing = 6 };
@@ -60,6 +61,8 @@ public sealed partial class SettingsWindow
             if (Text(field["key"]) is not (NetworkAutoSelectKey or NetworkSelectAllKey or NetworkSelectedKey or NetworkShowAllKey))
                 section.Children.Add(FieldEditor(field, _native));
 
+        // Changing the filters can change the available counters on the next readback.
+        // Keep the picker alive so the keyboard focus and the enclosing page stay put.
         void Refresh()
         {
             var listAll = _native.Bool(NetworkShowAllKey);
@@ -67,12 +70,26 @@ public sealed partial class SettingsWindow
             syncing = true;
             try
             {
+                if (schemaVersion != _nativeSchemaVersion)
+                {
+                    schemaVersion = _nativeSchemaVersion;
+                    var selected = NativeFields().FirstOrDefault(field => Text(field["key"]) == NetworkSelectedKey);
+                    var choices = (selected?["options"] as JsonArray)?.OfType<JsonObject>()
+                        .Where(option => Text(option["value"]).Length > 0).ToArray() ?? [];
+                    adapter.Items.Clear();
+                    foreach (var choice in choices)
+                        adapter.Items.Add(new ComboBoxItem { Content = Text(choice["label"]), Tag = choice["value"]?.DeepClone() });
+                    one.IsEnabled = adapter.Items.Count > 0;
+                }
+                adapter.SelectedItem = adapter.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => Text(item.Tag as JsonNode) == _native.Text(NetworkSelectedKey));
                 all.IsEnabled = !listAll;
-                strategy.SelectedItem = sum && !listAll ? all : sum || _native.Bool(NetworkAutoSelectKey) || !one.IsEnabled ? auto : one;
+                var automatic = sum || _native.Bool(NetworkAutoSelectKey) || !one.IsEnabled;
+                strategy.SelectedItem = sum && !listAll ? all : automatic ? auto : one;
                 picker.Visibility = ReferenceEquals(strategy.SelectedItem, one) ? Visibility.Visible : Visibility.Collapsed;
                 switches.Visibility = listAll ? Visibility.Collapsed : Visibility.Visible;
                 hint.Text = listAll ? "包含虚拟接口时无法合计流量，避免重复统计。" :
-                    choices.Length == 0 ? "当前没有可指定的网卡。" : "只列出需要监测的网卡。";
+                    !one.IsEnabled ? "当前没有可指定的网卡。" : "只列出需要监测的网卡。";
             }
             finally { syncing = false; }
         }
@@ -81,11 +98,10 @@ public sealed partial class SettingsWindow
         {
             _native.Set(NetworkAutoSelectKey, item == auto);
             _native.Set(NetworkSelectAllKey, item == all);
-            if (item == one && _native.Text(NetworkSelectedKey).Length == 0)
-                _native.SetNode(NetworkSelectedKey, choices[0]["value"]);
+            if (item == one && adapter.SelectedItem is null && adapter.Items.FirstOrDefault() is ComboBoxItem first)
+                _native.SetNode(NetworkSelectedKey, first.Tag as JsonNode);
             Refresh();
             Changed();
-            RefreshSettingControls();
         }
 
         Refresh();
@@ -95,7 +111,7 @@ public sealed partial class SettingsWindow
                 ChangeStrategy(item);
         };
         RegisterReadback(strategy,
-            () => $"{_native.Bool(NetworkAutoSelectKey)}|{_native.Bool(NetworkSelectAllKey)}|{_native.Bool(NetworkShowAllKey)}",
+            () => $"{_nativeSchemaVersion}|{_native.Bool(NetworkAutoSelectKey)}|{_native.Bool(NetworkSelectAllKey)}|{_native.Bool(NetworkShowAllKey)}|{_native.Text(NetworkSelectedKey)}",
             Refresh);
     }
 }

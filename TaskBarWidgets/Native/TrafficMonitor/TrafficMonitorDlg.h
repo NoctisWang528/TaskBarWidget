@@ -39,6 +39,7 @@ public:
         bool* applied = nullptr, std::wstring* error = nullptr);
 
     static CTrafficMonitorDlg* Instance();
+    std::vector<std::string> NetworkSelectionNames() const;
     TrafficHistorySnapshot::Page GetTrafficHistorySnapshot(std::chrono::sys_days today,
         std::optional<TrafficHistorySnapshot::Window> window) const;
 
@@ -62,6 +63,9 @@ protected:
     CTaskBarDlg* m_tBarDlg{};     //任务栏窗口的指针
 
     vector<NetWorkConection> m_connections; //保存获取到的要显示到“选择网卡”菜单项中的所有网络连接
+    // Settings must not enumerate the acquisition thread's live connection vector.
+    mutable std::mutex m_network_names_mutex;
+    std::vector<std::string> m_network_names;
     MIB_IFTABLE* m_pIfTable;
     DWORD m_dwSize{};	//m_pIfTable的大小
     int m_connection_selected{ 0 }; //要显示流量的连接的序号

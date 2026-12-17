@@ -6,6 +6,7 @@
 #include "TrafficMonitor.h"
 #include "../Builtins/BuiltinFeatures.h"
 #include "TrafficMonitorDlg.h"
+#include "NetworkSelection.h"
 #include "afxdialogex.h"
 #include "Test.h"
 #include "SetItemOrderDlg.h"
@@ -294,6 +295,12 @@ void CTrafficMonitorDlg::AutoSelect()
     m_connection_change_flag = true;
 }
 
+std::vector<std::string> CTrafficMonitorDlg::NetworkSelectionNames() const
+{
+    std::lock_guard lock(m_network_names_mutex);
+    return m_network_names;
+}
+
 void CTrafficMonitorDlg::IniConnection()
 {
     //为m_pIfTable开辟所需大小的内存
@@ -375,17 +382,17 @@ void CTrafficMonitorDlg::IniConnection()
     }
     else        //查找网络名为上次选择的连接
     {
-        m_connection_selected = 0;
-        for (size_t i{}; i < m_connections.size(); i++)
-        {
-            if (m_connections[i].description_2 == m_connection_name_preferd)
-                m_connection_selected = i;
-        }
+        m_connection_selected = NetworkSelection::Preferred(m_connections, m_connection_name_preferd);
     }
     if (m_connection_selected < 0 || m_connection_selected >= m_connections.size())
         m_connection_selected = 0;
     theApp.m_cfg_data.m_connection_name = GetConnection(m_connection_selected).description_2;
 
+    {
+        auto names = NetworkSelection::Names(m_connections);
+        std::lock_guard lock(m_network_names_mutex);
+        m_network_names.swap(names);
+    }
     //根据已获取到的连接在菜单中添加相应项目
     IniConnectionMenu(theApp.m_main_menu.GetSubMenu(0)->GetSubMenu(0));      //向“选择网络连接”子菜单项添加项目
     IniConnectionMenu(theApp.m_main_menu_plugin.GetSubMenu(0)->GetSubMenu(0));      //向“选择网络连接”子菜单项添加项目

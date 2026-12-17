@@ -1,4 +1,5 @@
 #include "../TrafficMonitor/NativeSettingsValidation.h"
+#include "../TrafficMonitor/NetworkSelection.h"
 #include "../TrafficMonitor/DisplayItemSet.h"
 #include "../TrafficMonitor/MediaDisplayState.h"
 #include "../TrafficMonitor/TrafficHistorySnapshot.h"
@@ -120,6 +121,18 @@ void TestDisplayItemPolicy()
 
 int main()
 {
+    // The adapter and the counter can expose different descriptions. A canonical
+    // selection wins even if an earlier adapter advertises the same legacy label.
+    struct Connection { std::string description, description_2; };
+    const std::vector<Connection> links{{"wireless-1", "counter-a"}, {"Ethernet", "wireless-1"},
+        {"Wi-Fi", "counter-wifi"}, {"duplicate", "counter-wifi"}, {"missing", ""}};
+    const auto names = NetworkSelection::Names(links);
+    assert((names == std::vector<std::string>{"counter-a", "wireless-1", "counter-wifi"}));
+    assert(NetworkSelection::Preferred(links, names[1]) == 1);
+    assert(NetworkSelection::Preferred(links, "Wi-Fi") == 2);
+    assert(NetworkSelection::Preferred(links, names[2]) == 2);
+    assert(NetworkSelection::Preferred(links, "absent") == 0);
+    assert(NetworkSelection::Names(std::vector<Connection>{}).empty());
     TestDisplayItemPolicy();
     using namespace NativeSettingsValidation;
     assert(Integer(200, 200, 30000) && Integer(30000, 200, 30000));
