@@ -1,0 +1,101 @@
+using System.Text.Json.Nodes;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+
+namespace TaskBarWidgets.UI;
+
+public sealed partial class SettingsWindow
+{
+    private const string NetworkAutoSelectKey = "network.autoSelect";
+    private const string NetworkSelectAllKey = "network.selectAll";
+    private const string NetworkSelectedKey = "network.selected";
+    private const string NetworkShowAllKey = "general.show_all_interface";
+    private const string NetworkAdapterPrefix = "network.adapter.";
+
+    // Both the tray menu and the native settings bridge use this pair of flags.
+    // Opening the page or receiving a readback must never write either flag.
+    private void RenderNetworkGroup(List<JsonObject> fields)
+    {
+        var syncing = false;
+        var section = Section("网络连接");
+        var selected = fields.FirstOrDefault(field => Text(field["key"]) == NetworkSelectedKey);
+        var showAll = fields.FirstOrDefault(field => Text(field["key"]) == NetworkShowAllKey);
+        var adapters = fields.Where(field => Text(field["key"]).StartsWith(NetworkAdapterPrefix, StringComparison.Ordinal)).ToList();
+        var choices = (selected?["options"] as JsonArray)?.OfType<JsonObject>()
+            .Where(option => Text(option["value"]).Length > 0).ToArray() ?? [];
+        var strategy = new ComboBox { Header = "统计方式", HorizontalAlignment = HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(strategy, "网络统计方式");
+        AutomationProperties.SetAutomationId(strategy, "setting-network.strategy");
+        var auto = new ComboBoxItem { Content = "自动选择活动网卡", Tag = "auto" };
+        var all = new ComboBoxItem { Content = "合计已列出的网卡", Tag = "selectAll" };
+        var one = new ComboBoxItem { Content = "指定网卡", Tag = "specific", IsEnabled = choices.Length > 0 };
+        strategy.Items.Add(auto);
+        strategy.Items.Add(all);
+        strategy.Items.Add(one);
+        section.Children.Add(strategy);
+
+        var picker = new StackPanel();
+        AutomationProperties.SetAutomationId(picker, "network-adapter-host");
+        if (selected is not null)
+        {
+            var descriptor = (JsonObject)selected.DeepClone();
+            descriptor["options"] = new JsonArray(choices.Select(option => option.DeepClone()).ToArray());
+            picker.Children.Add(FieldEditor(descriptor, _native));
+        }
+        section.Children.Add(picker);
+        var hint = Copy("");
+        var switches = new StackPanel { Spacing = 6 };
+        AutomationProperties.SetAutomationId(switches, "network-included-adapters");
+        if (showAll is not null)
+            section.Children.Add(FieldEditor(showAll, _native, () =>
+            {
+                if (_native.Bool(NetworkShowAllKey) && _native.Bool(NetworkSelectAllKey)) ChangeStrategy(auto);
+                else Refresh();
+            }));
+        section.Children.Add(hint);
+        foreach (var field in adapters) switches.Children.Add(FieldEditor(field, _native));
+        section.Children.Add(switches);
+        foreach (var field in fields.Except(adapters))
+            if (Text(field["key"]) is not (NetworkAutoSelectKey or NetworkSelectAllKey or NetworkSelectedKey or NetworkShowAllKey))
+                section.Children.Add(FieldEditor(field, _native));
+
+        void Refresh()
+        {
+            var listAll = _native.Bool(NetworkShowAllKey);
+            var sum = _native.Bool(NetworkSelectAllKey);
+            syncing = true;
+            try
+            {
+                all.IsEnabled = !listAll;
+                strategy.SelectedItem = sum && !listAll ? all : sum || _native.Bool(NetworkAutoSelectKey) || !one.IsEnabled ? auto : one;
+                picker.Visibility = ReferenceEquals(strategy.SelectedItem, one) ? Visibility.Visible : Visibility.Collapsed;
+                switches.Visibility = listAll ? Visibility.Collapsed : Visibility.Visible;
+                hint.Text = listAll ? "包含虚拟接口时无法合计流量，避免重复统计。" :
+                    choices.Length == 0 ? "当前没有可指定的网卡。" : "只列出需要监测的网卡。";
+            }
+            finally { syncing = false; }
+        }
+
+        void ChangeStrategy(ComboBoxItem item)
+        {
+            _native.Set(NetworkAutoSelectKey, item == auto);
+            _native.Set(NetworkSelectAllKey, item == all);
+            if (item == one && _native.Text(NetworkSelectedKey).Length == 0)
+                _native.SetNode(NetworkSelectedKey, choices[0]["value"]);
+            Refresh();
+            Changed();
+            RefreshSettingControls();
+        }
+
+        Refresh();
+        strategy.SelectionChanged += (_, _) =>
+        {
+            if (!syncing && !_refreshingControls && strategy.SelectedItem is ComboBoxItem { IsEnabled: true } item)
+                ChangeStrategy(item);
+        };
+        RegisterReadback(strategy,
+            () => $"{_native.Bool(NetworkAutoSelectKey)}|{_native.Bool(NetworkSelectAllKey)}|{_native.Bool(NetworkShowAllKey)}",
+            Refresh);
+    }
+}

@@ -749,6 +749,7 @@ public sealed partial class SettingsWindow : Window
         foreach (var group in groups) {
             var fields = NativeFields().Where(field => Text(field["group"]) == Text(group["id"]) && Text(field["key"]) != "taskbar.horizontal_arrange").ToList();
             if (fields.Count == 0) continue;
+            if (Text(group["id"]) == "network") { RenderNetworkGroup(fields); continue; }
             if (Text(group["id"]) == "appearance") { RenderAppearanceGroup(fields); continue; }
             if (Text(group["id"]) == "doubleClick") { RenderTaskbarDoubleClick(fields); continue; }
             var content = Section(Text(group["label"]));

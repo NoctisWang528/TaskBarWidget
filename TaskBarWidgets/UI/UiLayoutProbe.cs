@@ -156,6 +156,7 @@ internal static class UiLayoutProbe
             checks.Add(new { kind = "settingsQuickCardsGrid", requestedPhysicalWidth = width, cells = cells.Count, columns = cardColumns.Length, cellHeight = cells[0].ActualHeight, rowStyle });
         }
         checks.Add(await window.ProbePeripheralModulesAsync());
+        checks.Add(await window.ProbeNetworkGroupAsync());
         return checks;
     }
 
