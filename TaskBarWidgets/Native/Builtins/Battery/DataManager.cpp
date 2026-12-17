@@ -111,40 +111,16 @@ HICON BatteryCDataManager::GetIcon(UINT id)
 }
 
 
-bool BatteryCDataManager::IsAcOnline() const
+std::wstring BatteryCDataManager::GetBatteryString(const SYSTEM_POWER_STATUS& status) const
 {
-    return m_sysPowerStatus.ACLineStatus == 1;
+    return BatteryReadings::PercentageText(status, m_setting_data.show_percent);
 }
 
-bool BatteryCDataManager::IsCharging() const
+COLORREF BatteryCDataManager::GetBatteryColor(BYTE percentage) const
 {
-    return m_sysPowerStatus.BatteryFlag == 8;
-}
-
-std::wstring BatteryCDataManager::GetBatteryString() const
-{
-    if (m_sysPowerStatus.BatteryFlag == 128)
-    {
-        return L"N/A";
-    }
-    else
-    {
-        std::wstring str = std::to_wstring(m_sysPowerStatus.BatteryLifePercent);
-        if (m_setting_data.show_percent)
-        {
-            if (m_sysPowerStatus.BatteryLifePercent < 100)
-                str.push_back(L' ');
-            str.push_back(L'%');
-        }
-        return str;
-    }
-}
-
-COLORREF BatteryCDataManager::GetBatteryColor() const
-{
-    if (m_sysPowerStatus.BatteryLifePercent < 20)
+    if (percentage < 20)
         return BATTERY_COLOR_CRITICAL;
-    else if (m_sysPowerStatus.BatteryLifePercent < 60)
+    else if (percentage < 60)
         return BATTERY_COLOR_LOW;
     else
         return BATTERY_COLOR_HIGH;

@@ -25,4 +25,6 @@ foreach ($path in $inputs) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Run a full Release build first. Missing $path" }
 }
 $link = '/LTCG','/SUBSYSTEM:CONSOLE','Shlwapi.lib','Comctl32.lib','windowsapp.lib'
-& "$PSScriptRoot/Invoke-NativeFixture.ps1" BuiltinStartupTests -Mfc -Options /utf-8 -Sources $inputs -LinkOptions $link
+$inputs += Join-Path $PSScriptRoot 'BuiltinBatteryFormatting.cpp'
+$options = @('/utf-8', ('/I"{0}"' -f (Join-Path $nativeRoot 'include')))
+& "$PSScriptRoot/Invoke-NativeFixture.ps1" BuiltinStartupTests -Mfc -Options $options -Sources $inputs -LinkOptions $link

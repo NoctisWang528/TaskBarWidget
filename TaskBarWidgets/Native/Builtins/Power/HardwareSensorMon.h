@@ -32,31 +32,6 @@ public:
 
 
 
-	bool IsCustomDraw() const override {
-		return false;
-	};
-	virtual int GetItemWidthEx(void* hDC) const override {
-		//绘图句柄
-		CDC* pDC = CDC::FromHandle((HDC)hDC);
-		//TODO: 如果插件需要自绘，则在此修改显示区域的宽度
-		return 40;
-	};
-	virtual void DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mode) override {
-		//绘图句柄
-		CDC* pDC = CDC::FromHandle((HDC)hDC);
-		//矩形区域
-		CRect rect(CPoint(x, y), CSize(w, h));
-
-		std::wstring current{ GetItemLableText(),GetItemValueText() };
-		pDC->DrawText(current.c_str(), rect, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-
-		//TODO: 在此添加绘图代码
-	};
-
-	int OnMouseEvent(MouseEventType type, int x, int y, void* hWnd, int flag) {
-		return 0;
-	};
-
 	virtual const wchar_t* GetItemValueSampleText() const override {
 		return GetItemValueText();
 	};
@@ -114,32 +89,15 @@ public:
 };
 
 
-class SmartPowerMeterMonItem :public BatteryGrpMonBaseCLS {
-
-protected:
-
-	InterOpLibreHWMon::HardwareSensorDataProvider* _lpHWSensorDP = nullptr;
+class SmartPowerMeterMonItem : public HardwareSensorMonBase {
+    BatteryInfoHandler* _lpBatteryInfoHandler = nullptr;
 public:
-
-	bool ReadyToPrint() const {
-		return _lpBatteryInfoHandler && _lpFormatHandler && _lpHWSensorDP;
-	}
-
-	bool SetDataSource(
-		ValueUnitStringFormatter* lpFormatHandler,
-		BatteryInfoHandler* lpBateryInfoHandler,
-		InterOpLibreHWMon::HardwareSensorDataProvider* lpHWSensorDP
-
-	) {
-		BatteryGrpMonBaseCLS::SetDataSource(lpFormatHandler, lpBateryInfoHandler);
-
-		if (lpHWSensorDP) {
-			_lpHWSensorDP = lpHWSensorDP;
-
-		}
-		return ReadyToPrint();
-	}
-
+    bool SetDataSource(ValueUnitStringFormatter* format, BatteryInfoHandler* battery,
+        InterOpLibreHWMon::HardwareSensorDataProvider* sensors)
+    {
+        _lpBatteryInfoHandler = battery;
+        return battery && HardwareSensorMonBase::SetDataSource(format, sensors);
+    }
 
 	virtual const wchar_t* GetItemName() const override {
 		return g_data.StringRes(IDS_PLUGIN_SMART_POWER_METER_ITEM_NAME);

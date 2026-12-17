@@ -24,8 +24,8 @@ const wchar_t* CBatteryItem::GetItemLableText() const
 
 const wchar_t* CBatteryItem::GetItemValueText() const
 {
-    static std::wstring battery_str;
-    battery_str = g_data.GetBatteryString();
+    thread_local std::wstring battery_str;
+    battery_str = g_data.GetBatteryString(g_data.m_sysPowerStatus.load());
     return battery_str.c_str();
 }
 
@@ -76,8 +76,10 @@ void CBatteryItem::DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mod
     //矩形区域
     CRect rect(CPoint(x, y), CSize(w, h));
     //绘制电池图标
+    const auto status = g_data.m_sysPowerStatus.load();
+    const bool pluggedIn = status.ACLineStatus == AC_LINE_ONLINE;
     HICON hIcon;
-    if (g_data.IsAcOnline())
+    if (pluggedIn)
         hIcon = (dark_mode ? g_data.GetIcon(IDI_BATTERY_LIGHT_CHARGE) : g_data.GetIcon(IDI_BATTERY_DARK_CHARGE));
     else
         hIcon = (dark_mode ? g_data.GetIcon(IDI_BATTERY_LIGHT) : g_data.GetIcon(IDI_BATTERY_DARK));
@@ -87,33 +89,33 @@ void CBatteryItem::DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mod
     icon_point.y = rect.top + (rect.Height() - icon_size) / 2;
     ::DrawIconEx(pDC->GetSafeHdc(), icon_point.x, icon_point.y, hIcon, icon_size, icon_size, 0, NULL, DI_NORMAL);
     //填充电量指示
-    if (g_data.m_sysPowerStatus.BatteryFlag != 128 && g_data.m_sysPowerStatus.BatteryLifePercent > 0 && g_data.m_sysPowerStatus.BatteryLifePercent <= 100)
+    if (BatteryReadings::HasPercent(status) && status.BatteryLifePercent > 0)
     {
         //计算电量指示矩形区域
         Gdiplus::RectF rc_indicater;
         rc_indicater.X = icon_point.x + g_data.DPIF(1);
         rc_indicater.Y = icon_point.y + g_data.DPIF(6);
-        double percent = g_data.m_sysPowerStatus.BatteryLifePercent;
+        double percent = status.BatteryLifePercent;
         //显示充电动画
-        if (g_data.m_setting_data.show_charging_animation && g_data.IsAcOnline() && g_data.m_sysPowerStatus.BatteryLifePercent < 100)
+        if (g_data.m_setting_data.show_charging_animation && (status.BatteryFlag & BATTERY_FLAG_CHARGING) && status.BatteryLifePercent < 100)
         {
-            percent = g_data.m_sysPowerStatus.BatteryLifePercent + (static_cast<double>((GetTickCount64() / 200 * 4) % 104) / 100 * (100 - g_data.m_sysPowerStatus.BatteryLifePercent));
+            percent = status.BatteryLifePercent + (static_cast<double>((GetTickCount64() / 200 * 4) % 104) / 100 * (100 - status.BatteryLifePercent));
         }
         float indicater_width = static_cast<float>(g_data.DPIF(11.7f) * percent / 100);
         rc_indicater.Width = indicater_width;
         rc_indicater.Height = g_data.DPIF(3.7f);
         //充电状态下的电量指示使用图标
-        if (g_data.IsAcOnline())
+        if (pluggedIn)
         {
             HICON hFill;
-            if (g_data.m_sysPowerStatus.BatteryLifePercent < 20)
+            if (status.BatteryLifePercent < 20)
                 hFill = g_data.GetIcon(IDI_FILL_CRITICAL);
-            else if (g_data.m_sysPowerStatus.BatteryLifePercent < 60)
+            else if (status.BatteryLifePercent < 60)
                 hFill = g_data.GetIcon(IDI_FILL_LOW);
             else
                 hFill = g_data.GetIcon(IDI_FILL_HIGH);
             //设置剪辑区域
-            if (g_data.m_sysPowerStatus.BatteryLifePercent < 100)
+            if (status.BatteryLifePercent < 100)
             {
                 CRgn rgn;
                 rgn.CreateRectRgn(static_cast<int>(rc_indicater.GetLeft()), static_cast<int>(rc_indicater.GetTop())
@@ -123,7 +125,7 @@ void CBatteryItem::DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mod
             //绘制电量指示
             ::DrawIconEx(pDC->GetSafeHdc(), icon_point.x, icon_point.y, hFill, icon_size, icon_size, 0, NULL, DI_NORMAL);
             //恢复剪辑区域
-            if (g_data.m_sysPowerStatus.BatteryLifePercent < 100)
+            if (status.BatteryLifePercent < 100)
             {
                 pDC->SelectClipRgn(NULL);
             }
@@ -133,7 +135,7 @@ void CBatteryItem::DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mod
         {
             BatteryCDrawCommon drawer;
             drawer.Create(pDC);
-            drawer.DrawRoundRect(rc_indicater, BatteryCGdiPlusTool::COLORREFToGdiplusColor(g_data.GetBatteryColor()), g_data.DPI(1));
+            drawer.DrawRoundRect(rc_indicater, BatteryCGdiPlusTool::COLORREFToGdiplusColor(g_data.GetBatteryColor(status.BatteryLifePercent)), g_data.DPI(1));
         }
     }
     //绘制电池数值
@@ -141,7 +143,7 @@ void CBatteryItem::DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mod
     {
         CRect rc_text{ rect };
         rc_text.left = rect.left + icon_size + g_data.DPI(4);
-        std::wstring battery_str{ g_data.GetBatteryString() };
+        std::wstring battery_str{ g_data.GetBatteryString(status) };
         pDC->DrawText(battery_str.c_str(), rc_text, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
 }

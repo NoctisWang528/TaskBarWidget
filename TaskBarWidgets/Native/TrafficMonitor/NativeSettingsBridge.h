@@ -75,7 +75,7 @@ class NativeSettingsBridge
           if(!NativeSettingsValidation::Integer(number,minimum,maximum)) Invalid(); value=static_cast<int>(number); });
         field.descriptor.SetNamedValue(L"min",JsonValue::CreateNumberValue(minimum)); field.descriptor.SetNamedValue(L"max",JsonValue::CreateNumberValue(maximum));
     }
-    void String(const std::wstring& key, const std::wstring& label, const wchar_t* group, const std::wstring& value,
+    Field& String(const std::wstring& key, const std::wstring& label, const wchar_t* group, const std::wstring& value,
         std::function<void(const std::wstring&)> setter, const std::vector<std::wstring>& options={})
     {
         auto& field=Add(key,label,group,options.empty()?L"text":L"select",Text(value),[setter,options](const IJsonValue& input)
@@ -87,9 +87,10 @@ class NativeSettingsBridge
             JsonArray list; for(const auto& option:options) { JsonObject entry; entry.SetNamedValue(L"value",Text(option)); entry.SetNamedValue(L"label",Text(option.empty()?L"自动 / 平均":option)); list.Append(entry); }
             field.descriptor.SetNamedValue(L"options",list);
         }
+        return field;
     }
-    void String(const std::wstring& key, const std::wstring& label, const wchar_t* group, std::wstring& value, const std::vector<std::wstring>& options={})
-    { String(key,label,group,value,[&value](const std::wstring& input){value=input;},options); }
+    Field& String(const std::wstring& key, const std::wstring& label, const wchar_t* group, std::wstring& value, const std::vector<std::wstring>& options={})
+    { return String(key,label,group,value,[&value](const std::wstring& input){value=input;},options); }
     template<typename T> void Choice(const std::wstring& key, const std::wstring& label, const wchar_t* group, T& value, std::initializer_list<const wchar_t*> labels)
     {
         JsonArray options; int index=0;
@@ -179,8 +180,7 @@ public:
         String(L"taskbar.double_click_exe", L"应用程序路径", L"doubleClick", taskbar.double_click_exe,
             [this](const std::wstring& value) { taskbar.double_click_exe = TaskbarDoubleClick::NormalizeApplicationPath(value); });
         for(const auto& item:theApp.m_plugins.AllDisplayItemsWithPlugins()) items.push_back(item);
-        SYSTEM_POWER_STATUS power{};
-        const bool batteryPresent = GetSystemPowerStatus(&power) && BatteryReadings::Present(power);
+        const bool batteryPresent = BatteryReadings::Present(BatteryReadings::ReadSystem());
         ranks.resize(items.size());
         const auto& order=taskbar.item_order.GetItemOrderConst();
         int legacy_row=0;
@@ -205,11 +205,11 @@ public:
                 taskbar.item_rows[item.StableId()]=static_cast<int>(input.GetNumber()); taskbar.explicit_item_rows=true;
             });
             row.descriptor.SetNamedValue(L"min",JsonValue::CreateNumberValue(0));row.descriptor.SetNamedValue(L"max",JsonValue::CreateNumberValue(1));
-            String(prefix+L".label",label+L" · 标签",L"items",taskbar.disp_str.Get(item));
+            auto& labelField = String(prefix+L".label",label+L" · 标签",L"items",taskbar.disp_str.Get(item));
             if (const auto source = item.IsPlugin() ? BatteryReadings::SourceName(item.PluginItem()->GetItemId()) : nullptr)
             {
-                fields.back().descriptor.SetNamedValue(L"batterySource", Text(source));
-                fields.back().descriptor.SetNamedValue(L"batteryPresent", JsonValue::CreateBooleanValue(batteryPresent));
+                labelField.descriptor.SetNamedValue(L"batterySource", Text(source));
+                labelField.descriptor.SetNamedValue(L"batteryPresent", JsonValue::CreateBooleanValue(batteryPresent));
             }
             Color(prefix+L".labelColor",label+L" · 标签颜色",L"items",taskbar.text_colors[item].label); Color(prefix+L".valueColor",label+L" · 数值颜色",L"items",taskbar.text_colors[item].value);
         }

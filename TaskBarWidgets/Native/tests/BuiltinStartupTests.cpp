@@ -12,6 +12,8 @@
 CWinApp testApplication;
 double BuiltinHardwarePower(bool, bool, bool) { return NAN; }
 
+void CheckBuiltinBatteryFormatting();
+
 int wmain()
 {
     if (!AfxWinInit(GetModuleHandleW(nullptr), nullptr, GetCommandLineW(), SW_HIDE)) return 1;
@@ -74,6 +76,7 @@ int wmain()
     if (BatteryReadings::Present(simulated)) return 16;
     simulated.BatteryFlag = BATTERY_FLAG_UNKNOWN;
     if (BatteryReadings::Present(simulated)) return 17;
+    CheckBuiltinBatteryFormatting();
     // Also prove the generated timestamp resource no longer resolves to the
     // legacy placeholder or drops its last character.
     HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_COMPILE_TIME), L"TEXT");

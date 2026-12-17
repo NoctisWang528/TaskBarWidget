@@ -26,6 +26,5 @@ namespace InterOpLibreHWMon
         double GetGPUTotalPower(bool = false) const { return m_gpuPower; }
         double GetSmartCaculatePowerMeter() const
         { return m_smartPower; }
-        std::wstring GetPowerSummaryStr(const ValueUnitStringFormatter&) const { return {}; }
     };
 }

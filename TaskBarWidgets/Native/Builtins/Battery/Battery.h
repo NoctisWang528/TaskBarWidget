@@ -20,10 +20,7 @@ public:
     virtual void* GetPluginIcon() override;
 
 private:
-
-private:
     CBatteryItem m_item;
-    std::wstring m_tooltop_info;
 };
 
 #ifdef __cplusplus

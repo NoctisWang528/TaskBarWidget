@@ -9,9 +9,6 @@
 
 #define UNIT_STR_MAXLEN 12
 
-#define GBS_HASBATTERY 0x1
-#define GBS_ONBATTERY  0x2
-
 // 添加要在此处预编译的标头
 #include "framework.h"
 #include <batclass.h>
@@ -44,7 +41,6 @@
 #define PrintValueStrBufferSize 32
 #endif
 
-#define MAX_UINT32 4294967295U
 
 #ifdef MAX_PATH
 #undef MAX_PATH
@@ -53,7 +49,6 @@
 
 
 
-#define ENABLE_DEBUG_POP_WINDOWS false
 
 
 #define WINRT_USE_FLAG 1

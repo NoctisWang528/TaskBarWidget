@@ -8,10 +8,6 @@
 #include <winnt.h>
 
 
-std::wstring GenerateRepeatString(const std::wstring& str, const int& x);
-
-
-
 class ValueUnitStringFormatter
 {
 protected:
@@ -98,63 +94,7 @@ public:
 		int maximal_adaptive_decimal_places = -1,
 		int fixed_decimal_places = -1,
 		int value_unit_space = -1
-	) const {
-		if (false)
-		{
-			const wchar_t* format_str = nullptr;
-
-			if (value_unit_space < 0) {
-				value_unit_space = _default_value_unit_space;
-			}
-
-			if (fabs(value) < 1e-5) {
-				if (zero_value_alternative) {
-					swprintf_s(out_val_text, safe_length, L"%s", zero_value_alternative);
-				}
-				else {
-
-					swprintf_s(out_val_text, safe_length, L"0%s", unit_str);
-				}
-				return 0;
-			}
-
-			// Build format string based on decimal places and force_sign flag
-
-			int decimal_places = ((fixed_decimal_places < 0) ?
-				max(maximal_adaptive_decimal_places - floor(log10(fabs(value))), 0) : fixed_decimal_places);
-
-			const int format_buffer_size = 24, extended_unit_size = UNIT_STR_MAXLEN + 4;
-			static wchar_t value_unit_str_pre_format[extended_unit_size] = L"";
-			static wchar_t format_buffer[format_buffer_size] = L"";
-
-			//Pre-format string with space interval
-			swprintf_s(value_unit_str_pre_format, extended_unit_size, L"%s%s", GenerateRepeatString(L" ",
-				value_unit_space).c_str(), unit_str);
-
-
-			if (force_sign) {
-				swprintf_s(format_buffer, format_buffer_size, L"%%+.%dlf%%s", decimal_places);
-			}
-			else {
-				swprintf_s(format_buffer, format_buffer_size, L"%%.%dlf%%s", decimal_places);
-			}
-			format_str = format_buffer;
-
-
-
-			//OutputDebugString(format_buffer);
-			// Format the output string
-			swprintf_s(out_val_text, safe_length, format_str, value, value_unit_str_pre_format);
-		}
-		else {
-
-			auto result = FormatRealValue(value, unit_str, zero_value_alternative,
-				force_sign, maximal_adaptive_decimal_places, fixed_decimal_places, value_unit_space);
-			swprintf_s(out_val_text, safe_length, L"%s", result.c_str());
-		}
-
-		return 0;
-	}
+	) const;
 
 	int FormatPercentageString(wchar_t* out_val_text, int safe_length,
 		double value,
@@ -183,7 +123,7 @@ public:
 		return CFPRT_FormatRealValue(out_val_text, safe_length,
 			mili_watts_value / 1000.0f, GetPowerUnitString(), zero_value_alternative,
 			force_sign, maximal_adaptive_decimal_places,
-			fixed_decimal_places);
+			fixed_decimal_places, value_unit_space);
 
 	}
 	int FormatPowerWattsString(wchar_t* out_val_text, int safe_length,
@@ -197,11 +137,11 @@ public:
 		return CFPRT_FormatRealValue(out_val_text, safe_length,
 			watts_value, GetPowerUnitString(), zero_value_alternative,
 			force_sign, maximal_adaptive_decimal_places,
-			fixed_decimal_places);
+			fixed_decimal_places, value_unit_space);
 
 	}
 	int FormatEnergyWattsHourStringFromMili(wchar_t* out_val_text, int safe_length,
-		int value,
+		ULONG value,
 		const wchar_t* zero_value_alternative = nullptr,
 		bool force_sign = false,
 		int maximal_adaptive_decimal_places = 2,
@@ -210,12 +150,12 @@ public:
 	) const {
 		return CFPRT_FormatRealValue(out_val_text, safe_length,
 			value / 1000.f, GetPowerCapacityString(), zero_value_alternative,
-			force_sign, maximal_adaptive_decimal_places, fixed_decimal_places);
+			force_sign, maximal_adaptive_decimal_places, fixed_decimal_places, value_unit_space);
 
 	}
 
 	int FormatElectricVoltageStringFromMili(wchar_t* out_val_text, int safe_length,
-		int value,
+		ULONG value,
 		const wchar_t* zero_value_alternative = nullptr,
 		bool force_sign = false,
 		int maximal_adaptive_decimal_places = 3,
@@ -225,7 +165,7 @@ public:
 
 		return CFPRT_FormatRealValue(out_val_text, safe_length,
 			value / 1000.0f, GetVoltageString(), zero_value_alternative,
-			force_sign, maximal_adaptive_decimal_places, fixed_decimal_places);
+			force_sign, maximal_adaptive_decimal_places, fixed_decimal_places, value_unit_space);
 	}
 
 	int FormatTimerStringFromSeconds(wchar_t* out_val_text,
@@ -237,14 +177,6 @@ public:
 			(seconds / 60) % 60, minute_unit_str);
 
 	}
-
-	ValueUnitStringFormatter(bool auto_load = true) {
-		if (auto_load) {
-			LoadFromSettings(g_data.m_setting_data);
-		}
-	}
-
-
 
 	const wchar_t* GetPowerUnitString()const {
 		return pwr_unit_str;
@@ -308,7 +240,7 @@ public:
 	}
 
 
-	int LoadFromSettings(const PowerSettingData setting_data) {
+	int LoadFromSettings(const PowerSettingData& setting_data) {
 
 		SetPowerUnitStr(setting_data.pwr_unit_str);
 		SetElectricCapacityUnitStr(setting_data.electric_capacity_unit_str);
@@ -317,8 +249,8 @@ public:
 		SetMinuteUnitStr(setting_data.minute_unit_str);
 		SetNaNStr(setting_data.nan_str);
 
-		SetDefaultUnitStrSpaceCount(setting_data.default_value_unit_space);
-		SetDefaultAdaptiveDecimalPlaces(setting_data.default_max_adaptive_decimal_places);
+		SetDefaultUnitStrSpaceCount(static_cast<int>(std::clamp<INT64>(setting_data.default_value_unit_space, 0, 4)));
+		SetDefaultAdaptiveDecimalPlaces(static_cast<int>(std::clamp<INT64>(setting_data.default_max_adaptive_decimal_places, 0, 6)));
 
 
 

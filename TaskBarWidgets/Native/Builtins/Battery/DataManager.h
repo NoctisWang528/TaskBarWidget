@@ -1,6 +1,8 @@
 ﻿#pragma once
 #include <string>
 #include <map>
+#include <atomic>
+#include "../BatteryReadings.h"
 #include "resource.h"
 
 #define g_data BatteryCDataManager::Instance()
@@ -42,14 +44,11 @@ public:
     float DPIF(float pixel);
     int RDPI(int pixel);
     HICON GetIcon(UINT id);
-    bool IsAcOnline() const;        //电源是否已接通
-    bool IsCharging() const;        //是否正在充电
-
-    std::wstring GetBatteryString() const;
-    COLORREF GetBatteryColor() const;
+    std::wstring GetBatteryString(const SYSTEM_POWER_STATUS& status) const;
+    COLORREF GetBatteryColor(BYTE percentage) const;
 
     BatterySettingData m_setting_data;
-    SYSTEM_POWER_STATUS m_sysPowerStatus{};   // 系统电量信息
+    std::atomic<SYSTEM_POWER_STATUS> m_sysPowerStatus{ BatteryReadings::UnknownStatus };   // 系统电量信息
     ULONG_PTR m_gdiplusToken;
 
 private:

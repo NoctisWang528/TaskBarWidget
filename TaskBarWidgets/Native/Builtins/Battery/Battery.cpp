@@ -32,28 +32,24 @@ IPluginItem* CBattery::GetItem(int index)
 
 const wchar_t* CBattery::GetTooltipInfo()
 {
-    if (g_data.m_setting_data.show_battery_in_tooltip)
-        return m_tooltop_info.c_str();
-    else
-        return L"";
+    if (!g_data.m_setting_data.show_battery_in_tooltip) return L"";
+    const auto status = g_data.m_sysPowerStatus.load();
+    thread_local std::wstring text;
+    std::wstringstream wss;
+    wss << g_data.StringRes(IDS_BATTERY).GetString() << L": " << g_data.GetBatteryString(status);
+    if (BatteryReadings::Present(status) && (status.BatteryFlag & BATTERY_FLAG_CHARGING))
+        wss << L" " << g_data.StringRes(IDS_CHARGING).GetString();
+    if (BatteryReadings::Present(status) && status.BatteryLifeTime != BATTERY_LIFE_UNKNOWN)
+        wss << std::endl << g_data.StringRes(IDS_BATTERY_LIFE_TIME).GetString() << L": " << BatteryCCommon::TimeFormat(status.BatteryLifeTime);
+    if (BatteryReadings::Present(status) && status.BatteryFullLifeTime != BATTERY_LIFE_UNKNOWN)
+        wss << std::endl << g_data.StringRes(IDS_BATTERY_FULL_LIFE_TIME).GetString() << L": " << BatteryCCommon::TimeFormat(status.BatteryFullLifeTime);
+    text = wss.str();
+    return text.c_str();
 }
 
 void CBattery::DataRequired()
 {
-    //获取系统电量
-    GetSystemPowerStatus(&g_data.m_sysPowerStatus);
-    //g_data.m_sysPowerStatus.BatteryFlag = 1;
-    //g_data.m_sysPowerStatus.BatteryLifePercent = 80;
-    //生成鼠标提示信息
-    std::wstringstream wss;
-    wss << g_data.StringRes(IDS_BATTERY).GetString() << L": " << g_data.GetBatteryString();
-    if (g_data.IsAcOnline())
-        wss << L" " << g_data.StringRes(IDS_CHARGING).GetString();
-    if (g_data.m_sysPowerStatus.BatteryLifeTime != -1)
-        wss << std::endl << g_data.StringRes(IDS_BATTERY_LIFE_TIME).GetString() << L": " << BatteryCCommon::TimeFormat(g_data.m_sysPowerStatus.BatteryLifeTime);
-    if (g_data.m_sysPowerStatus.BatteryFullLifeTime != -1)
-        wss << std::endl << g_data.StringRes(IDS_BATTERY_FULL_LIFE_TIME).GetString() << L": " << BatteryCCommon::TimeFormat(g_data.m_sysPowerStatus.BatteryFullLifeTime);
-    m_tooltop_info = wss.str();
+    g_data.m_sysPowerStatus.store(BatteryReadings::ReadSystem());
 }
 
 ITMPlugin::OptionReturn CBattery::ShowOptionsDialog(void* hParent)
