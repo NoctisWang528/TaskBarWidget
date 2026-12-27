@@ -286,7 +286,9 @@ std::optional<Reading> DecodeBattery(const Candidate& c,Bytes b,unsigned command
     }
     if(p=="eightbitdo_input")
     {
-        if(b.empty()||b.size()>64||!EightBitDoInput(c,b[0])||!MatchesInput(c,b,b[0],15))return {};
+        // The declared report is at most 64 bytes. Windows can pad it to
+        // this collection's longer input size. MatchesInput checks every pad byte.
+        if(b.empty()||!EightBitDoInput(c,b[0])||!MatchesInput(c,b,b[0],15))return {};
         const unsigned level=b[14]&127;
         if(!level||level>100)return {};
         return Value(level,(b[14]&128)!=0&&level<100);
@@ -314,7 +316,13 @@ std::optional<Reading> DecodeBattery(const Candidate& c,Bytes b,unsigned command
         return Value(band*10,(b[24]&0x10)!=0,true);
     }
     if(p=="nintendo_bt")
-    {if(!Bluetooth(c)||b.size()!=49||(b[0]!=0x21&&b[0]!=0x30)||(b[0]==0x21&&(b[13]!=0x82||b[14]!=2)))return {};unsigned band=(b[2]>>5)&7;if(band>4)return {};return Value(band*25,(b[2]&16)!=0,true);}
+    {
+        if(!Bluetooth(c)||b.size()!=49||(b[0]!=0x21&&b[0]!=0x30)||!c.layout.Has(Report::Input,b[0],49))return {};
+        if(b[0]==0x21&&(b[13]!=0x82||b[14]!=2))return {};
+        const unsigned band=(b[2]>>5)&7;
+        if(band>4)return {};
+        return Value(band*25,(b[2]&16)!=0,true);
+    }
     if(p=="flydigi_apex5"||p=="flydigi_vader5")
     {
         bool apex=p=="flydigi_apex5";
@@ -947,6 +955,18 @@ void OfflineSelfTests()
     c=eightbitdoTarget(0x6011);inputOnly(c,1,34);b=Packet(34,{1});b[14]=0x80|66;
     charging=DecodeBattery(c,b);check(charging&&charging->percentage==66&&charging->charging==true&&!charging->estimated,"8BitDo 6011 charging");
     check(Request(c).empty(),"8BitDo 6011 must be passive");
+    {
+        auto wide=c;
+        wide.input=65;wide.layout.bytes[{Report::Input,2}]=65;
+        check(Admit(wide),"8BitDo shared collection rejected");
+        auto padded=b;padded.resize(wide.input);
+        auto same=DecodeBattery(wide,padded);
+        check(same&&same->percentage==66&&same->charging==true,"8BitDo padding changed charge");
+        padded.back()=1;
+        check(!DecodeBattery(wide,padded),"8BitDo nonzero padding accepted");
+        padded.resize(64);
+        check(!DecodeBattery(wide,padded),"8BitDo short padded buffer accepted");
+    }
     b[14]=100;charging=DecodeBattery(c,b);check(charging&&charging->percentage==100&&charging->charging==false,"8BitDo full level stayed charging");
     b[14]=0;check(!DecodeBattery(c,b),"8BitDo zero level accepted");b[14]=101;check(!DecodeBattery(c,b),"8BitDo out-of-range level accepted");
     b[14]=66;auto wrongEight=b;wrongEight[0]=2;check(!DecodeBattery(c,wrongEight),"8BitDo wrong report accepted");
@@ -1039,6 +1059,19 @@ void OfflineSelfTests()
     foreign=c;foreign.layout.bytes.erase({Report::Output,3});foreign.layout.bytes[{Report::Feature,3}]=48;
     check(!Admit(foreign),"SInput command direction mismatch");
     c=candidate("nintendo_bt");b=Packet(49,{0x30,0,0x50});checkValue(c,b,50);b[2]=0xe0;check(!DecodeBattery(c,b),"Nintendo reserved band accepted");
+    {
+        auto mixed=c;
+        mixed.layout.bytes[{Report::Input,0x30}]=2;
+        check(Admit(mixed)&&!DecodeBattery(mixed,Packet(49,{0x30,0})),
+            "Nintendo short declared report treated padding as zero");
+        auto ack=Packet(49,{0x21,0,0x50});ack[13]=0x82;ack[14]=2;
+        checkValue(mixed,ack,50);
+        mixed.layout.bytes.erase({Report::Input,0x30});
+        check(!DecodeBattery(mixed,Packet(49,{0x30,0,0x50})),"Nintendo undeclared report accepted");
+        mixed=c;mixed.layout.bytes[{Report::Input,0x21}]=15;
+        check(Admit(mixed)&&!DecodeBattery(mixed,ack),"Nintendo short ACK declaration");
+        checkValue(mixed,Packet(49,{0x30,0,0}),0);
+    }
     c.path="usb#vid_057e";check(!Admit(c),"Nintendo USB admitted");
     c=candidate("flydigi_apex5");b=Packet(32,{4,0x5a,0xa5,1});b[6]=128;b[12]=2;auto bands=DecodeBattery(c,b);check(bands&&bands->levelText=="3/5"&&!bands->percentage,"Apex band semantics");b[6]=130;check(!DecodeBattery(c,b),"Vader model accepted as Apex");
     c=candidate("flydigi_vader5");b=Packet(64,{0x5a,0xa5,1});b[5]=130;b[11]=0x13;b[15]=0x71;b[16]=0x41;bands=DecodeBattery(c,b);check(bands&&bands->levelText=="4/5"&&bands->charging==true,"Vader firmware metadata used as battery gate");
