@@ -388,6 +388,10 @@ namespace Cards
 
         void Run(std::promise<bool> ready);
         const MaterialSettings& Material() const { return previewMica ? previewMaterial : config.material; }
+        bool HasDisplayableCard() const
+        {
+            return std::any_of(std::begin(AllKinds), std::end(AllKinds), [&](Kind k) { return snapshot.CanDisplay(k); });
+        }
         bool EnsureGraphics();
         void ReleaseCardGraphics();
         CardEnvironment BuildEnvironment();
@@ -1434,6 +1438,9 @@ namespace Cards
         // Coalesce incoming snapshots without postponing work on every update.
         // A hidden group has no animation or continuous frame timer.
         warmupPending = SetTimer(window, WarmupTimer, WarmupMilliseconds, nullptr) != 0;
+        // Don't retain a device indefinitely if only the control pipe connects.
+        // Overlap creation with the existing delay once the first snapshot arrives.
+        if (warmupPending && startupWarmup && !device && HasDisplayableCard()) EnsureGraphics();
     }
 
     void CardHost::Impl::WarmHiddenCards()
@@ -1464,12 +1471,16 @@ namespace Cards
                 }
             }
         }
-        if (!EnsureGraphics()) return;
-        RECT entry{};
-        if (owner && GetWindowRect(owner, &entry))
-            anchor = { entry.left + (entry.right - entry.left) / 2, entry.top };
-        CreateCards();
-        PlaceGroup(false, false);
+        // An empty on-demand startup still completes its normal data handshake.
+        if (device || !config.OnDemand() || HasDisplayableCard())
+        {
+            if (!EnsureGraphics()) return;
+            RECT entry{};
+            if (owner && GetWindowRect(owner, &entry))
+                anchor = { entry.left + (entry.right - entry.left) / 2, entry.top };
+            CreateCards();
+            PlaceGroup(false, false);
+        }
         if (startupWarmup)
         {
             if (startupRequests.empty() || GetTickCount64() >= startupWarmupDeadline)
@@ -1507,6 +1518,11 @@ namespace Cards
 
     void CardHost::Impl::ShowCards()
     {
+        // An empty click must neither rebuild graphics nor renew an existing lease.
+        // Peripheral discovery needs a real open even before the first reading.
+        if (!visible && !groupMoving && config.OnDemand() &&
+            !(UsesPipe() && config.IsEnabled(Kind::PeripheralBattery)) && !HasDisplayableCard()) return;
+
         // Reopening during an exit keeps a running capture; the reversed motion
         // continues refracting without a restart or a blur frame.
         if (!visible && !backdrop.Running()) StopBackdrop(true);
@@ -1540,7 +1556,6 @@ namespace Cards
     void CardHost::Impl::ConfigurationChanged()
     {
         warmupConfigReady = true;
-        if (startupWarmup && !device) EnsureGraphics();
         if (UsesPipe() && !startupWarmup && (visible || !config.OnDemand()) &&
             config.IsEnabled(Kind::Traffic) && !snapshot.traffic.maxWeeksBack) RequestTraffic();
         if (config.OnDemand() && !startupWarmup) CancelWarmup();
@@ -1765,8 +1780,7 @@ namespace Cards
                 // A cancelled press must not buy a fresh ten-minute lease. Leave
                 // both a warm group and its current expiry entirely untouched.
                 if (!device && !visible && !startupWarmup && !shuttingDown && config.OnDemand() &&
-                    std::any_of(std::begin(AllKinds), std::end(AllKinds), [&](Kind k) { return snapshot.CanDisplay(k); }) &&
-                    EnsureGraphics())
+                    HasDisplayableCard() && EnsureGraphics())
                 {
                     CreateCards();
                     UpdateIdleTimer(2000);
@@ -2423,6 +2437,16 @@ namespace Cards
                 if (self->visible) self->PlaceGroup(false, false);
                 else self->ScheduleWarmup();
                 return 0;
+            case WM_NULL:
+                if (self->Offscreen() && keys == ProbeIdleTimer)
+                {
+                    // A synchronous query can overtake posted commands. Retry once
+                    // the STA has drained them, without advancing the idle timer.
+                    std::lock_guard lock(self->queueGate);
+                    if (!self->queue.empty()) return 0;
+                    return self->device || self->graphics.Ready() || self->compositor ? 2 : 1;
+                }
+                return DefWindowProcW(window, message, keys, position);
             case WM_TIMER:
                 if (keys == IdleTimer)
                 {

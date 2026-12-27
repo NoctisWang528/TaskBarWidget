@@ -126,6 +126,21 @@ static void WaitForCards(Cards::CardHost& host, int count)
     throw std::runtime_error("host toggle did not show/hide the expected offscreen windows");
 }
 
+// Zero card HWNDs alone cannot distinguish a cold host from an idle D3D device.
+static bool ProbeHasDevice(HWND host)
+{
+    const auto deadline = GetTickCount64() + 3000;
+    do
+    {
+        DWORD_PTR state{};
+        Require(SendMessageTimeoutW(host, WM_NULL, Cards::CardHost::ProbeIdleTimer, 0,
+            SMTO_BLOCK, 3000, &state) != 0, "query offscreen graphics on the card STA");
+        if (state == 1 || state == 2) return state == 2;
+        PumpFor(10); // A sent query can arrive before the preceding posted commands.
+    } while (GetTickCount64() < deadline);
+    throw std::runtime_error("card host did not drain commands before graphics probe");
+}
+
 // A process-local fake backend exercises real IPC without starting Media or the product.
 static void CheckStartupPreloadData(bool trafficOnly = false)
 {
@@ -146,8 +161,12 @@ static void CheckStartupPreloadData(bool trafficOnly = false)
     Require(Cards::ReadCardConfiguration(JsonObject::Parse(
         LR"({"type":"initialize","quickCards":{"revision":1,"resourceMode":"Resident","enabled":{"weather":true}}})"),
         config), "read startup configuration");
+    if (trafficOnly) config.resourceMode = L"OnDemand";
     host.ApplyConfig(config);
     PumpFor(350);
+    const auto hosts = ProbeWindows(L"TaskBarWidgetsCardHost");
+    Require(hosts.size() == 1, "single hidden IPC host");
+    Require(!ProbeHasDevice(hosts.front()), "control configuration alone must not allocate graphics");
     Require(ProbeWindows(L"TaskBarWidgetsCardWindow").empty(), "preload must wait for its first snapshot");
     const auto send = [&](const JsonObject& message)
     {
@@ -162,6 +181,7 @@ static void CheckStartupPreloadData(bool trafficOnly = false)
             JsonObject::Parse(LR"({"traffic":true,"device":false,"weather":false,"media":false,"peripheralBattery":false,"aiUsage":false})"));
     send(initial);
     WaitForHiddenCards(trafficOnly ? 1 : 4);
+    Require(ProbeHasDevice(hosts.front()), "late initial snapshot must resume graphics warmup");
     std::map<std::wstring, std::wstring> requests;
     bool checkingStartup = true;
     std::vector<bool> subscriptions;
@@ -229,8 +249,6 @@ static void CheckStartupPreloadData(bool trafficOnly = false)
     }
     PumpFor(350);
     WaitForHiddenCards(4);
-    const auto hosts = ProbeWindows(L"TaskBarWidgetsCardHost");
-    Require(hosts.size() == 1, "single hidden IPC host");
     host.ApplyConfig(config); // Delayed older control message must not restore Resident.
     PostMessageW(hosts.front(), WM_TIMER, Cards::CardHost::ProbeIdleTimer, 0);
     WaitForHiddenCards(0);
@@ -239,7 +257,17 @@ static void CheckStartupPreloadData(bool trafficOnly = false)
     drain();
     WaitForHiddenCards(0);
     Require(!host.Visible(), "late snapshots cannot reopen released on-demand cards");
-    config.revision = 3;
+    Require(!ProbeHasDevice(hosts.front()), "idle release must drop the graphics device");
+    auto disabled = config;
+    disabled.resourceMode = L"OnDemand";
+    disabled.revision = 3;
+    for (auto& [id, enabled] : disabled.enabled) enabled = false;
+    host.ApplyConfig(disabled);
+    host.PrepareOpen();
+    host.Toggle({100, 100});
+    Require(!ProbeHasDevice(hosts.front()) && !host.Visible(), "disabled click must keep a cold host cold");
+    WaitForHiddenCards(0);
+    config.revision = 4;
     host.ApplyConfig(config);
     WaitForHiddenCards(4);
     PostMessageW(hosts.front(), WM_TIMER, Cards::CardHost::ProbeIdleTimer, 0);
@@ -255,8 +283,12 @@ static void CheckStartupPreloadData(bool trafficOnly = false)
     openRequests.clear();
     for (auto& [key, enabled] : config.enabled) enabled = key == L"peripheralBattery";
     config.resourceMode = L"OnDemand";
-    config.revision = 4;
+    config.revision = 5;
     host.ApplyConfig(config);
+    Require(PostMessageW(hosts.front(), WM_TIMER, Cards::CardHost::ProbeIdleTimer, 0) != FALSE,
+        "expire the previous group before peripheral discovery");
+    WaitForHiddenCards(0);
+    Require(!ProbeHasDevice(hosts.front()), "peripheral discovery must start cold");
     const auto waitSubscription = [&](size_t count, bool value) {
         const auto until = GetTickCount64() + 5000;
         while (GetTickCount64() < until && subscriptions.size() < count) { PumpFor(20); drain(); }
@@ -1453,6 +1485,8 @@ int wmain(int argc, wchar_t** argv)
                 state.config.enabled[L"peripheralBattery"] = state.config.enabled[L"aiUsage"] = false;
                 Require(!state.CanDisplay(Kind::PeripheralBattery) && !state.CanDisplay(Kind::AiUsage),
                     "disabled optional cards stay hidden");
+                for (auto& [id, enabled] : state.config.enabled) enabled = false;
+                Require(state.CanDisplay(Kind::Update), "an update remains independent of disabled ordinary cards");
             }
             CheckStartupPreloadData(true);
             CheckStartupPreloadData();
@@ -2052,7 +2086,15 @@ int wmain(int argc, wchar_t** argv)
             Require(!host.Visible(), "cancelled press never opens the group");
             host.ApplyConfig(config);
             host.PrepareOpen();
-            WaitForHiddenCards(0); // The short preparation expiry survives a duplicate press and config.
+            Require(ProbeHasDevice(hostWindows.front()), "duplicate press keeps prepared graphics");
+            auto disabled = config;
+            for (auto& [id, enabled] : disabled.enabled) enabled = false;
+            host.ApplyConfig(disabled);
+            host.Toggle(firstAnchor);
+            Require(ProbeHasDevice(hostWindows.front()) && !host.Visible(), "disabled release must leave prepared graphics alone");
+            WaitForHiddenCards(0); // A disabled release must not turn two seconds into ten minutes.
+            Require(!ProbeHasDevice(hostWindows.front()), "disabled release did not retire the prepared device");
+            host.ApplyConfig(config);
             host.PrepareOpen();
             WaitForHiddenCards(4);
             auto pressed = ProbeWindows(L"TaskBarWidgetsCardWindow");
