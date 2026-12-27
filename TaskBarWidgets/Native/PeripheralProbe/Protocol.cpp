@@ -63,6 +63,43 @@ Layout ParseDescriptor(const Bytes& descriptor)
     return result;
 }
 
+// USB HID Usage Tables, application collections only. Consumer controls,
+// phone handsets and vendor collections are not generic battery devices.
+static constexpr struct { unsigned page, usage; const char* kind; } standardUsages[] = {
+    {1, 2, "mouse"}, {1, 6, "keyboard"}, {1, 4, "gamepad"}, {1, 5, "gamepad"},
+    {0x0b, 5, "headset"}, {0x0c, 4, "microphone"}, {0x0c, 5, "headset"},
+    {0x0d, 2, "pen"}, {0x0d, 3, "pen"}, {0x0d, 5, "touchpad"}
+};
+
+const char* StandardKind(unsigned page, unsigned usage)
+{
+    for (const auto& entry : standardUsages)
+        if (page == entry.page && usage == entry.usage) return entry.kind;
+    return "unknown";
+}
+
+bool StandardCandidate(const std::string& ids)
+{
+    static const auto known = [] {
+        std::set<std::string> result{"hid_device_system_mouse", "hid_device_system_keyboard", "hid_device_system_game"};
+        for (const auto& entry : standardUsages)
+        {
+            char token[40]{};
+            std::snprintf(token, sizeof(token), "hid_device_up:%04x_u:%04x", entry.page, entry.usage);
+            result.emplace(token);
+        }
+        return result;
+    }();
+    for (auto at = ids.find_first_not_of(' '); at != std::string::npos;)
+    {
+        const auto end = ids.find(' ', at);
+        if (known.count(ids.substr(at, end - at))) return true;
+        if (end == std::string::npos) break;
+        at = ids.find_first_not_of(' ', end);
+    }
+    return false;
+}
+
 void AddStandardBattery(std::vector<StandardBattery>& fields, Report type,
     unsigned page, unsigned link, unsigned id, unsigned bits)
 {
@@ -288,8 +325,9 @@ Protocol Classify(Candidate& c)
     if (c.standard)
     {
         c.protocol = Protocol::Standard;
-        if (c.pointer) c.kind = "mouse";
-        else if (c.keyboard) c.kind = "keyboard";
+        // A sibling can emulate a mouse or keyboard. Use this collection's
+        // declared role, especially for pens and touchpads.
+        c.kind = StandardKind(c.page, c.usage);
     }
     return c.protocol;
 }

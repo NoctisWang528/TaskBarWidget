@@ -196,9 +196,7 @@ bool Metadata(Channel& ch, bool descriptor)
         ch.c.input = caps.InputReportByteLength; ch.c.output = caps.OutputReportByteLength; ch.c.feature = caps.FeatureReportByteLength;
         ch.c.pointer = ch.c.page == 1 && ch.c.usage == 2;
         ch.c.keyboard = ch.c.page == 1 && ch.c.usage == 6;
-        ch.c.kind = ch.c.pointer ? "mouse" : ch.c.keyboard ? "keyboard" :
-            ch.c.page == 1 && (ch.c.usage == 4 || ch.c.usage == 5) ? "gamepad" :
-            ch.c.page == 0x0b && ch.c.usage == 5 ? "headset" : "unknown";
+        ch.c.kind = StandardKind(ch.c.page, ch.c.usage);
         ch.batteries.clear();
         for (auto type : {HidP_Feature, HidP_Input})
         {
@@ -320,10 +318,11 @@ std::vector<Channel> Discover(yyjson_val* requestId, const std::set<std::string>
         if (!ParsePath(ch.c)) continue;
         if (Excluded(excluded, ch.c)) continue;
         Event(requestId, "progress", "hid-path:v1|" + ch.c.path);
-        auto compatible = Lower(Utf8(Property(list, info, SPDRP_COMPATIBLEIDS)));
-        bool standardCandidate = compatible.find("hid_device_system_mouse") != std::string::npos ||
-            compatible.find("hid_device_system_keyboard") != std::string::npos;
-        if (!KnownIdentity(ch.c.vid, ch.c.pid) && !standardCandidate) continue;
+        // HIDClass publishes collection usages as hardware IDs. Some drivers
+        // also expose a system alias in compatible IDs. Neither grants a vendor query.
+        const bool known = KnownIdentity(ch.c.vid, ch.c.pid);
+        if (!known && !StandardCandidate(Lower(Utf8(Property(list, info, SPDRP_HARDWAREID)))) &&
+            !StandardCandidate(Lower(Utf8(Property(list, info, SPDRP_COMPATIBLEIDS))))) continue;
         ch.c.physical = Container(list, info);
         if (ch.c.physical.empty()) continue; // No name/index identity fallback.
         ch.c.name = Utf8(Property(list, info, SPDRP_FRIENDLYNAME));
@@ -337,6 +336,8 @@ std::vector<Channel> Discover(yyjson_val* requestId, const std::set<std::string>
             if (old != previous.end()) ch.c = old->c;
             ch.c.presentUnreadable = true;
         }
+        // Generic interfaces without a declared battery are not inventory rows.
+        if (!known && !ch.c.standard) continue;
         channels.push_back(std::move(ch));
         if (channels.size() > MaxDevices) { SetupDiDestroyDeviceInfoList(list); throw std::runtime_error("too-many-hid-candidates"); }
     }

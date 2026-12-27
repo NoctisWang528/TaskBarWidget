@@ -81,6 +81,24 @@ void AtkNkFf05Tests()
 }
 void StandardReportTests()
 {
+    Check(StandardCandidate("hid_device_system_keyboard") && StandardCandidate("hid_device_system_game") &&
+        StandardCandidate("hid_device_other hid_device_up:000d_u:0005 hid_device"), "exact system or usage IDs");
+    for (const auto* invalid : {"xhid_device_system_mouse", "hid_device_system_gamepad", "hid_device_up:000d_u:00020",
+        "hid_device_up:000c_u:0001", "hid_device_up:000b_u:0004", "hid_device_up:ff00_u:0002", ""})
+        Check(!StandardCandidate(invalid), "unrelated hardware ID");
+    struct Usage { unsigned page, usage; const char* kind; };
+    for (auto entry : {Usage{1,2,"mouse"}, Usage{1,6,"keyboard"}, Usage{1,4,"gamepad"}, Usage{1,5,"gamepad"},
+        Usage{0xb,5,"headset"}, Usage{0xc,4,"microphone"}, Usage{0xc,5,"headset"},
+        Usage{0xd,2,"pen"}, Usage{0xd,3,"pen"}, Usage{0xd,5,"touchpad"}})
+    {
+        Candidate c;
+        c.vid=0xABCD; c.pid=0x1234; c.physical="fixture"; c.path="generic-collection";
+        c.page=entry.page; c.usage=entry.usage; c.pointer=c.keyboard=true;
+        Check(Classify(c)==Protocol::None, "a collection alone must not grant battery access");
+        c.standard=true;
+        Check(Classify(c)==Protocol::Standard && c.kind==entry.kind && BatteryQuery(c).packet.empty(),
+            "standard battery collection kind or vendor query");
+    }
     std::vector<StandardBattery> fields;
     for (unsigned link : {1u, 2u})
     {

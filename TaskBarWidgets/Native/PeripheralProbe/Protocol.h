@@ -47,6 +47,10 @@ struct Reading
     std::string role = "main";
     std::vector<Reading> components;
 };
+// A Windows ID only authorizes inspecting a standard battery descriptor.
+bool StandardCandidate(const std::string& lowerCaseIds);
+const char* StandardKind(unsigned page, unsigned usage);
+
 // Each standard battery usage may have a Feature view and an Input view.
 // Report ID 0 is a valid unnumbered report.
 struct StandardBattery
