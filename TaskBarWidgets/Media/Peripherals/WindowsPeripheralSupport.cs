@@ -19,18 +19,24 @@ internal static class WindowsPeripheralIdentity
             ? compact.ToLowerInvariant() : null;
     }
 
-    internal static string? Key(WindowsPeripheralNode node, IReadOnlyList<WindowsPeripheralNode> nodes)
+    // Missing containers have no address. A null entry means conflicting targets.
+    internal static Func<WindowsPeripheralNode, string?> KeySelector(IReadOnlyList<WindowsPeripheralNode> nodes)
     {
-        var address = Address(node.Address);
-        if (address is null && node.Container != Guid.Empty)
+        var addresses = new Dictionary<Guid, string?>();
+        foreach (var node in nodes)
         {
-            var addresses = nodes.Where(n => n.Container == node.Container).Select(n => Address(n.Address))
-                .Where(a => a is not null).Distinct(StringComparer.Ordinal).ToArray();
-            if (addresses.Length == 1) address = addresses[0];
-            else if (addresses.Length > 1) return null; // An unaddressed receiver node cannot identify one of several targets.
+            if (node.Container == Guid.Empty || Address(node.Address) is not { } address) continue;
+            if (!addresses.TryAdd(node.Container, address) && addresses[node.Container] != address)
+                addresses[node.Container] = null;
         }
-        return address is not null ? "bluetooth:" + address
-            : node.Container != Guid.Empty ? "container:" + node.Container.ToString("D") : null;
+        return node =>
+        {
+            var address = Address(node.Address);
+            if (address is null && node.Container != Guid.Empty &&
+                addresses.TryGetValue(node.Container, out address) && address is null) return null;
+            return address is not null ? "bluetooth:" + address
+                : node.Container != Guid.Empty ? "container:" + node.Container.ToString("D") : null;
+        };
     }
 
     internal static PeripheralIdentityEvidence Evidence(IReadOnlyList<WindowsPeripheralNode> group)

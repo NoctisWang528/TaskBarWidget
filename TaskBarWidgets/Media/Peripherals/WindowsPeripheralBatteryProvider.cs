@@ -132,10 +132,9 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
     internal static Dictionary<string, WindowsPeripheralNode[]> Groups(IReadOnlyList<WindowsPeripheralNode> nodes)
     {
         var phones = nodes.Where(n => n.Kind == "phone" && n.Container != Guid.Empty).Select(n => n.Container).ToHashSet();
-        return nodes.Select(n => (Node: n, Key: WindowsPeripheralIdentity.Key(n, nodes))).Where(n => n.Key is not null)
-            .GroupBy(n => PeripheralIdentity.FromKey(n.Key!), StringComparer.Ordinal)
-            .Where(g => !g.Any(n => n.Node.Kind == "phone" || phones.Contains(n.Node.Container)))
-            .ToDictionary(g => g.Key, g => g.Select(n => n.Node).ToArray(), StringComparer.Ordinal);
+        return nodes.GroupBy(WindowsPeripheralIdentity.KeySelector(nodes), StringComparer.Ordinal)
+            .Where(g => g.Key is not null && !g.Any(n => n.Kind == "phone" || phones.Contains(n.Container)))
+            .ToDictionary(g => PeripheralIdentity.FromKey(g.Key!), g => g.ToArray(), StringComparer.Ordinal);
     }
 
     private Dictionary<string, PeripheralDeviceSnapshot> Discover(Dictionary<string, WindowsPeripheralNode[]> candidates,
@@ -199,6 +198,7 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
                 RawGameController.RawGameControllerRemoved += ControllerChanged;
                 _controllersSubscribed = true;
             }
+            var found = new List<(WindowsPeripheralNode Node, RawGameController Controller)>();
             foreach (var controller in RawGameController.RawGameControllers.ToArray())
             {
                 token.ThrowIfCancellationRequested();
@@ -224,13 +224,16 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
                     catch (Exception ex) when (Recoverable(ex)) { }
                 }
                 if (node is null) continue;
-                var key = WindowsPeripheralIdentity.Key(node, nodes);
-                if (key is not null)
-                {
-                    result.TryAdd(PeripheralIdentity.FromKey(key), controller);
-                    if (!nodes.Contains(node)) nodes.Add(node with { Kind = "gamepad" });
-                }
+                if (node.Container == Guid.Empty && WindowsPeripheralIdentity.Address(node.Address) is null) continue;
+                if (!nodes.Contains(node)) nodes.Add(node with { Kind = "gamepad" });
+                found.Add((node, controller));
             }
+            if (found.Count == 0) return result;
+            // Resolve after all interfaces are present. A late second address
+            // can disqualify an unaddressed controller on the same receiver.
+            var keyFor = WindowsPeripheralIdentity.KeySelector(nodes);
+            foreach (var (device, controller) in found)
+                if (keyFor(device) is { } key) result.TryAdd(PeripheralIdentity.FromKey(key), controller);
         }
         catch (Exception ex) when (Recoverable(ex)) { }
         return result;

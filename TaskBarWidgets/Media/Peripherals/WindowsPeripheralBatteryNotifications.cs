@@ -72,7 +72,12 @@ internal sealed partial class WindowsPeripheralBatteryProvider
                 lock (_notificationSync)
                 {
                     if (_disposed || !_demand.Contains(id) || _leases.ContainsKey(id)) continue;
-                    state = new(id, node.Path, known with { Source = "bluetooth-bas", Compatibility = "implemented", State = "online" });
+                    // Keep history in _known. Only samples accepted by this lease can suppress fallback.
+                    state = new(id, node.Path, known with
+                    {
+                        Source = "bluetooth-bas", Compatibility = "implemented", State = "online",
+                        Batteries = [], UpdatedAt = null, Stale = false
+                    });
                     _leases.Add(id, state);
                 }
                 try

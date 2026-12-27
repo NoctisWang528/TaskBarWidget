@@ -49,11 +49,12 @@ public sealed class PeripheralWindowsTests
         var pnp = Node("pnp");
         var aep = Node("aep", address: "AA:BB:CC:DD:EE:FF") with { Bluetooth = true, BluetoothLE = true, Pnp = false };
         var nodes = new[] { pnp, aep };
-        Assert.Equal("bluetooth:aabbccddeeff", WindowsPeripheralIdentity.Key(pnp, nodes));
-        Assert.Equal(WindowsPeripheralIdentity.Key(aep, nodes), WindowsPeripheralIdentity.Key(pnp, nodes));
-        Assert.Null(WindowsPeripheralIdentity.Key(Node(container: Guid.Empty), []));
-        Assert.NotEqual(WindowsPeripheralIdentity.Key(pnp, [pnp]),
-            WindowsPeripheralIdentity.Key(pnp with { Container = Guid.NewGuid() }, []));
+        var key = WindowsPeripheralIdentity.KeySelector(nodes);
+        Assert.Equal("bluetooth:aabbccddeeff", key(pnp));
+        Assert.Equal(key(aep), key(pnp));
+        var withoutAddress = WindowsPeripheralIdentity.KeySelector([pnp]);
+        Assert.Null(withoutAddress(Node(container: Guid.Empty)));
+        Assert.NotEqual(withoutAddress(pnp), withoutAddress(pnp with { Container = Guid.NewGuid() }));
     }
 
     [Fact]
@@ -62,9 +63,10 @@ public sealed class PeripheralWindowsTests
         var pnp = Node();
         var nodes = new[] { pnp, Node("a", address: "112233445566"), Node("b", address: "aabbccddeeff") };
         // The shared receiver node cannot identify either target or form a third device.
-        Assert.Null(WindowsPeripheralIdentity.Key(pnp, nodes));
-        Assert.Equal("bluetooth:112233445566", WindowsPeripheralIdentity.Key(nodes[1], nodes));
-        Assert.Equal("bluetooth:aabbccddeeff", WindowsPeripheralIdentity.Key(nodes[2], nodes));
+        var key = WindowsPeripheralIdentity.KeySelector(nodes);
+        Assert.Null(key(pnp));
+        Assert.Equal("bluetooth:112233445566", key(nodes[1]));
+        Assert.Equal("bluetooth:aabbccddeeff", key(nodes[2]));
     }
 
     [Fact]

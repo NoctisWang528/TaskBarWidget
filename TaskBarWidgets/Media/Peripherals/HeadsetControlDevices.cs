@@ -79,6 +79,8 @@ internal static class HeadsetControlDevices
     internal static Dictionary<string, HeadsetControlDevice> Map(IReadOnlyList<WindowsPeripheralNode> nodes)
     {
         var result = new Dictionary<string, HeadsetControlDevice>(StringComparer.Ordinal);
+        var keyFor = WindowsPeripheralIdentity.KeySelector(nodes);
+        var members = nodes.ToLookup(n => n.Container);
         // Include every present matching node when checking ambiguity, including unknown containers.
         foreach (var pair in nodes.Where(n => n.Present).Select(n => (Node: n, Pair: Pair(n)))
             .Where(n => n.Pair is not null && Supported.ContainsKey(n.Pair)).GroupBy(n => n.Pair!))
@@ -87,10 +89,10 @@ internal static class HeadsetControlDevices
             var containers = pair.Select(n => n.Node.Container).Distinct().ToArray();
             if (containers.Length != 1) continue;
             var container = containers[0];
-            var all = nodes.Where(n => n.Container == container).ToArray();
+            var all = members[container];
             if (all.Any(n => n.BluetoothLE || WindowsPeripheralIdentity.Percentage(n.Battery).HasValue)) continue;
             if (all.Any(n => n.Present && Pair(n) is { } other && other != pair.Key && Supported.ContainsKey(other))) continue;
-            var key = WindowsPeripheralIdentity.Key(pair.First().Node, nodes);
+            var key = keyFor(pair.First().Node);
             if (key is null) continue;
             var id = PeripheralIdentity.FromKey(key);
             result[id] = new(id, all.Select(n => n.Name).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n)) ?? Supported[pair.Key].Family,
