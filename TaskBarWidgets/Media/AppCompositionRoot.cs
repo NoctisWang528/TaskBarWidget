@@ -7,6 +7,23 @@ namespace TaskbarLyrics.App;
 internal sealed class AppCompositionRoot : IDisposable
 {
     private readonly JsonResolvedLyricCache _resolvedLyricCache = JsonResolvedLyricCache.CreateDefault();
+    private long? _lastLyricActivity;
+
+    // Called by the existing state refresh. Never start a cleanup timer or
+    // block the dispatcher behind an in-progress lyric lookup or save.
+    internal void ObserveLyricActivity(bool usingLyrics, long now)
+    {
+        if (usingLyrics)
+        {
+            _lastLyricActivity = now;
+            return;
+        }
+
+        if (_lastLyricActivity is not { } last || now - last < 10 * 60 * 1000) return;
+        if (_resolvedLyricCache.TryReleaseMemory() && LyricPipelineCache.TryReleaseDefaultMemory())
+            _lastLyricActivity = null;
+    }
+
 
     private static (ILyricSource[] Sources, ILyricPayloadDecoder[] Decoders, ILyricPayloadParser[] Parsers,
         Func<TrackInfo, LyricSourceSelection> SelectSources) CreateLyricPipeline(AppSettings settings) =>

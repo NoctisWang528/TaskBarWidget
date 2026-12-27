@@ -451,7 +451,11 @@ internal sealed class MediaCoordinator : IDisposable
 
         // Start or advance lyric acquisition before cover I/O, while keeping
         // browser and other non-lyric media on a strict no-query path.
-        await lyricsService.GetDisplayFrameAsync(MediaSourcePolicy.LyricsInput(snapshot));
+        var lyricInput = MediaSourcePolicy.LyricsInput(snapshot);
+        // A newly selected track also starts acquisition when the player is paused.
+        Composition.ObserveLyricActivity(lyricInput.Track is not null &&
+            (lyricInput.IsPlaying || trackId != _frame.trackId), Environment.TickCount64);
+        await lyricsService.GetDisplayFrameAsync(lyricInput);
         if (_disposed ||
             stateVersion != Volatile.Read(ref _stateVersion) ||
             authorityVersion != Volatile.Read(ref _authorityVersion)) return false;

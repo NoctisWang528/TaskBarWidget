@@ -84,10 +84,31 @@ public sealed class LyricPipelineCache : ILyricPipelineCache, IVersionedLyricCac
             }
             finally
             {
-                ((JsonLyricCacheStore<RawLyricCacheEnvelope>)cache._rawStore).ResetMemory();
-                ((JsonLyricCacheStore<ParsedLyricCacheEnvelope>)cache._parsedStore).ResetMemory();
+                cache.ResetFileStores(persistedOnly: false);
             }
         });
+    }
+
+    // No database or cache creation for an idle player. Both file stores are
+    // owned by this existing default instance and share its generation gate.
+    public static bool TryReleaseDefaultMemory()
+    {
+        LyricPipelineCache? cache;
+        lock (DefaultGate) cache = _default?.Cache;
+        if (cache is null) return true;
+        if (!Monitor.TryEnter(cache.Generation.Gate)) return false;
+        try
+        {
+            cache.ResetFileStores(persistedOnly: true);
+            return true;
+        }
+        finally { Monitor.Exit(cache.Generation.Gate); }
+    }
+
+    private void ResetFileStores(bool persistedOnly)
+    {
+        ((JsonLyricCacheStore<RawLyricCacheEnvelope>)_rawStore).ResetMemory(persistedOnly);
+        ((JsonLyricCacheStore<ParsedLyricCacheEnvelope>)_parsedStore).ResetMemory(persistedOnly);
     }
 
     public bool TryGetRaw(

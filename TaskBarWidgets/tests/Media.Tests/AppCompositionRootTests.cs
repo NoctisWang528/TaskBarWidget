@@ -33,6 +33,34 @@ public sealed class AppCompositionRootTests : IDisposable
     }
 
     [Fact]
+    public void OnlyTenMinutesWithoutLyricPlaybackRetiresTheSharedStores()
+    {
+        using var composition = new AppCompositionRoot();
+        var cache = LyricPipelineCache.CreateDefault();
+        var provider = KnownLyricProviders.QQMusic;
+        var payload = new RawLyricPayload(provider, "idle", LyricPayloadFormat.Lrc,
+            "fixture", null, false, false, new Dictionary<string, string>());
+        cache.StoreRaw(payload, DateTimeOffset.UtcNow);
+
+        LyricAcquisitionKind Read()
+        {
+            Assert.True(cache.TryGetRaw(provider, "idle", out _, out var source));
+            return source;
+        }
+
+        composition.ObserveLyricActivity(true, 10);
+        composition.ObserveLyricActivity(false, 600009);
+        Assert.Equal(LyricAcquisitionKind.MemoryCache, Read());
+        composition.ObserveLyricActivity(true, 600009);
+        composition.ObserveLyricActivity(false, 600010);
+        Assert.Equal(LyricAcquisitionKind.MemoryCache, Read());
+        composition.ObserveLyricActivity(false, 1200009);
+        Assert.Equal(LyricAcquisitionKind.DiskCache, Read());
+        composition.ObserveLyricActivity(false, 2200000);
+        Assert.Equal(LyricAcquisitionKind.MemoryCache, Read());
+    }
+
+    [Fact]
     public async Task DiagnosticsUseCurrentPlayerPreferencesInConfiguredOrder()
     {
         using var composition = new AppCompositionRoot();

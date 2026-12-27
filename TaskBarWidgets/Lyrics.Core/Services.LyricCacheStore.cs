@@ -68,6 +68,7 @@ public sealed class JsonLyricCacheStore<TPayload> : ILyricCacheStore<TPayload>
     // disk hit, follow the same order in the memory and file-backed maps.
     private readonly object _diskGate;
     private Dictionary<string, TPayload>? _disk;
+    private bool _unsaved;
 
     public JsonLyricCacheStore(string filePath)
         : this(filePath, new object())
@@ -150,12 +151,32 @@ public sealed class JsonLyricCacheStore<TPayload> : ILyricCacheStore<TPayload>
         }
     }
 
-    internal void ResetMemory()
+    internal void ResetMemory(bool persistedOnly = false)
     {
         lock (_diskGate)
         {
+            // Never resurrect a failed deletion or drop a memory-only write.
+            if (persistedOnly && (_unsaved || _disk is not { Count: > 0 })) return;
             _memory.Clear();
             _disk = null;
+            _unsaved = false;
+        }
+    }
+
+    private Dictionary<string, TPayload>? ReadDisk()
+    {
+        using var stream = File.OpenRead(_filePath);
+        try
+        {
+            // The product writes UTF-8. Avoid a full-size UTF-16 copy on every cold read.
+            return JsonSerializer.Deserialize<Dictionary<string, TPayload>>(stream, SerializerOptions);
+        }
+        catch (JsonException)
+        {
+            // Historical files also accepted UTF-16/32 BOMs and replacement characters.
+            stream.Position = 0;
+            using var reader = new StreamReader(stream);
+            return JsonSerializer.Deserialize<Dictionary<string, TPayload>>(reader.ReadToEnd(), SerializerOptions);
         }
     }
 
@@ -168,9 +189,7 @@ public sealed class JsonLyricCacheStore<TPayload> : ILyricCacheStore<TPayload>
 
         try
         {
-            var loaded = File.Exists(_filePath)
-                ? JsonSerializer.Deserialize<Dictionary<string, TPayload>>(File.ReadAllText(_filePath), SerializerOptions)
-                : null;
+            var loaded = File.Exists(_filePath) ? ReadDisk() : null;
             _disk = new Dictionary<string, TPayload>(StringComparer.OrdinalIgnoreCase);
             if (loaded is not null)
             {
@@ -193,9 +212,11 @@ public sealed class JsonLyricCacheStore<TPayload> : ILyricCacheStore<TPayload>
         try
         {
             AtomicFile.Write(_filePath, stream => JsonSerializer.Serialize(stream, _disk, SerializerOptions));
+            _unsaved = false;
         }
         catch (Exception exception) when (IsCacheAccessFailure(exception))
         {
+            _unsaved = true;
             Log.Warn($"Failed to save lyric cache '{_filePath}': {exception.Message}");
         }
     }

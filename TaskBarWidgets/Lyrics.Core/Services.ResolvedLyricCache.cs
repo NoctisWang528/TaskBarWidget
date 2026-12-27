@@ -129,16 +129,24 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
                 return new(false, "歌词缓存当前不可用，请重启应用后重试。");
             }
 
-            var updatedEntries = new Dictionary<string, ResolvedLyricCacheEntry>(_entries!, StringComparer.Ordinal)
+            // The generation gate also protects readers. Roll back only the key
+            // being changed instead of copying every song before each save.
+            var existed = _entries!.TryGetValue(key, out var previous);
+            _entries[key] = entry;
+            var saved = false;
+            try
             {
-                [key] = entry
-            };
-            if (!PersistEntries(updatedEntries))
-            {
-                return new(false, "缓存文件写入失败，请检查用户数据目录和磁盘空间。");
+                saved = PersistEntries(_entries);
+                if (!saved) return new(false, "缓存文件写入失败，请检查用户数据目录和磁盘空间。");
             }
-
-            _entries = updatedEntries;
+            finally
+            {
+                if (!saved)
+                {
+                    if (existed) _entries[key] = previous!;
+                    else _entries.Remove(key);
+                }
+            }
             _diskEntries.Remove(key);
             return new(true, null);
         }
@@ -156,6 +164,25 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
             DeleteFile(_legacyFilePath, "legacy user lyric binding cache");
         }
     });
+
+    public bool TryReleaseMemory()
+    {
+        if (!Monitor.TryEnter(Generation.Gate)) return false;
+        try
+        {
+            // A failed read stays quarantined. An empty table may represent a
+            // clear whose file deletion failed, so it must not be reloaded.
+            if (_entries is { Count: > 0 })
+            {
+                _entries = null;
+                _diskEntries.Clear();
+                _diskEntries.TrimExcess();
+                _loadAttempted = false;
+            }
+            return true;
+        }
+        finally { Monitor.Exit(Generation.Gate); }
+    }
 
     public void Dispose()
     {
