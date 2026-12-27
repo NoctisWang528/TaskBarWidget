@@ -155,20 +155,20 @@ public sealed class MediaRenderSchedulerTests
     {
         var now = At(0);
         var calls = 0;
-        var cache = new ProcessFallbackDetectionCache(() => now);
-        ProcessFallbackObservation Detect()
+        var cache = new ProcessFallbackDetectionCache(Detect, () => now);
+        ProcessFallbackObservation Detect(CancellationToken _)
         {
             calls++;
             return new ProcessFallbackObservation("Netease", "Title", "Artist");
         }
 
-        Assert.Equal("Netease", cache.GetOrRefresh(Detect).Source);
+        Assert.Equal("Netease", cache.GetOrRefresh().Source);
         now = now.Add(TimeSpan.FromMilliseconds(999));
-        Assert.Equal("Netease", cache.GetOrRefresh(Detect).Source);
+        Assert.Equal("Netease", cache.GetOrRefresh().Source);
         Assert.Equal(1, calls);
 
         now = now.Add(TimeSpan.FromMilliseconds(1));
-        Assert.Equal("Netease", cache.GetOrRefresh(Detect).Source);
+        Assert.Equal("Netease", cache.GetOrRefresh().Source);
         Assert.Equal(2, calls);
     }
 
@@ -177,8 +177,8 @@ public sealed class MediaRenderSchedulerTests
     {
         var now = At(0);
         var calls = 0;
-        var cache = new ProcessFallbackDetectionCache(() => now);
-        ProcessFallbackObservation Detect()
+        var cache = new ProcessFallbackDetectionCache(Detect, () => now);
+        ProcessFallbackObservation Detect(CancellationToken _)
         {
             calls++;
             return new ProcessFallbackObservation(
@@ -188,13 +188,13 @@ public sealed class MediaRenderSchedulerTests
                 ProcessQuerySucceeded: false);
         }
 
-        Assert.False(cache.GetOrRefresh(Detect).ProcessQuerySucceeded);
+        Assert.False(cache.GetOrRefresh().ProcessQuerySucceeded);
         now = now.Add(TimeSpan.FromMilliseconds(999));
-        Assert.False(cache.GetOrRefresh(Detect).ProcessQuerySucceeded);
+        Assert.False(cache.GetOrRefresh().ProcessQuerySucceeded);
         Assert.Equal(1, calls);
 
         now = now.Add(TimeSpan.FromMilliseconds(1));
-        Assert.False(cache.GetOrRefresh(Detect).ProcessQuerySucceeded);
+        Assert.False(cache.GetOrRefresh().ProcessQuerySucceeded);
         Assert.Equal(2, calls);
     }
 

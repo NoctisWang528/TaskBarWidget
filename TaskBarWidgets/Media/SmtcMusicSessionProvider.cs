@@ -162,45 +162,35 @@ internal sealed class ProcessFallbackDetectionCache
 {
     internal static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(1);
 
-    private readonly Func<DateTimeOffset> _utcNow;
-    private DateTimeOffset _nextRefreshUtc;
-    private ProcessFallbackObservation? _cached;
-    private bool _hasCachedResult;
+    private sealed record Entry(ProcessFallbackObservation? Observation, DateTimeOffset RefreshAt);
 
-    internal ProcessFallbackDetectionCache(Func<DateTimeOffset>? utcNow = null)
+    private readonly Func<CancellationToken, ProcessFallbackObservation> _detect;
+    private readonly Func<DateTimeOffset> _utcNow;
+    private Entry _entry = new(null, default);
+
+    internal ProcessFallbackDetectionCache(
+        Func<CancellationToken, ProcessFallbackObservation> detect, Func<DateTimeOffset>? utcNow = null)
     {
+        _detect = detect;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
     }
 
-    internal ProcessFallbackObservation GetOrRefresh(Func<ProcessFallbackObservation> detect)
+    internal ProcessFallbackObservation GetOrRefresh(CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(detect);
+        cancellationToken.ThrowIfCancellationRequested();
+        var entry = Volatile.Read(ref _entry);
+        var now = _utcNow();
+        if (entry.Observation is { } cached && now < entry.RefreshAt) return cached;
 
-        var nowUtc = _utcNow();
-        if (_hasCachedResult && nowUtc < _nextRefreshUtc)
-        {
-            var cached = _cached!;
-            return cached.ProcessQuerySucceeded
-                ? cached
-                : new ProcessFallbackObservation(
-                    cached.Source,
-                    cached.InferredTitle,
-                    cached.InferredArtist,
-                    ProcessQuerySucceeded: false);
-        }
-
-        _cached = detect();
-        _hasCachedResult = true;
-        _nextRefreshUtc = nowUtc + RefreshInterval;
-        return _cached;
+        // Inspect processes outside the event gate. A concurrent change of
+        // recognition order must not repopulate the cache with the old order.
+        var observation = _detect(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        Interlocked.CompareExchange(ref _entry, new(observation, now + RefreshInterval), entry);
+        return observation;
     }
 
-    internal void Invalidate()
-    {
-        _cached = null;
-        _hasCachedResult = false;
-        _nextRefreshUtc = default;
-    }
+    internal void Invalidate() => Volatile.Write(ref _entry, new(null, default));
 }
 
 // Accessed under the provider's event gate. Each read owns its cancellation source until
@@ -275,6 +265,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
     {
         _tickCount = tickCount;
         _requestManager = requestManager;
+        _processFallbackDetectionCache = new(InspectProcessFallback);
     }
 
     internal void SelectSource(string sourceId)
@@ -310,7 +301,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
     private readonly DouyinPlaybackGate _douyinPlayback = new();
     private PlaybackSnapshot? _lastRawSnapshot;
     private int _playbackRevision;
-    private readonly ProcessFallbackDetectionCache _processFallbackDetectionCache = new();
+    private readonly ProcessFallbackDetectionCache _processFallbackDetectionCache;
     private volatile GlobalSystemMediaTransportControlsSessionManager? _manager;
     private readonly HashSet<GlobalSystemMediaTransportControlsSession> _subscribedSessions =
         new(ReferenceEqualityComparer.Instance);
@@ -352,9 +343,9 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         {
             if (_isDisposed != 0) return;
             _recognition = recognition;
+            _processFallbackDetectionCache.Invalidate();
             ResetPlaybackTransitionLocked();
         }
-        _processFallbackDetectionCache.Invalidate();
         Invalidate();
     }
 
@@ -603,6 +594,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         lock (_eventGate)
         {
             DisconnectLocked();
+            _processFallbackDetectionCache.Invalidate();
             _lastRawSnapshot = null;
             _douyinPlayback.Reset();
             _sourceChoicesCache = [];
@@ -672,7 +664,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
                         // fallback snapshot to commit without looping on failure.
                         revision = Interlocked.Increment(ref _playbackRevision);
                     }
-                    return BuildProcessFallbackSnapshot();
+                    return BuildProcessFallbackSnapshot(cancellationToken);
                 },
                 LogSessionReadUnavailable,
                 cancellationToken);
@@ -709,7 +701,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
             if (manager is null) DisconnectLocked();
             else if (session is null) ClearMetadataLocked();
         }
-        if (session is null) return BuildProcessFallbackSnapshot();
+        if (session is null) return BuildProcessFallbackSnapshot(cancellationToken);
 
         var playbackState = GetSessionPlaybackState(session);
         var timeline = session.GetTimelineProperties();
@@ -720,7 +712,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         var recognition = _recognition;
         var rawSource = recognition.Resolve(sourceAppUserModelId);
         var sourceApp = recognition.CanUseForMetadata(rawSource)
-            ? rawSource : GetProcessFallbackObservation().Source ?? rawSource;
+            ? rawSource : _processFallbackDetectionCache.GetOrRefresh(cancellationToken).Source ?? rawSource;
 
         var isPlaying = playbackState.IsPlaying;
         var position = timeline.Position;
@@ -847,7 +839,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         if (sourceApp.Equals("Netease", StringComparison.OrdinalIgnoreCase) &&
             (string.IsNullOrWhiteSpace(title) || string.Equals(title, "Unknown Title", StringComparison.OrdinalIgnoreCase)))
         {
-            var observation = GetProcessFallbackObservation();
+            var observation = _processFallbackDetectionCache.GetOrRefresh(cancellationToken);
             if (!string.IsNullOrWhiteSpace(observation.InferredTitle))
             {
                 title = observation.InferredTitle;
@@ -901,9 +893,9 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
             CanSeek: playbackState.CanSeek);
     }
 
-    private PlaybackSnapshot BuildProcessFallbackSnapshot()
+    private PlaybackSnapshot BuildProcessFallbackSnapshot(CancellationToken cancellationToken)
     {
-        var observation = GetProcessFallbackObservation();
+        var observation = _processFallbackDetectionCache.GetOrRefresh(cancellationToken);
         var preferredSource = observation.Source;
         if (string.Equals(preferredSource, "Netease", StringComparison.OrdinalIgnoreCase))
         {
@@ -1378,144 +1370,144 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         }
     }
 
-    private ProcessFallbackObservation GetProcessFallbackObservation() =>
-        _processFallbackDetectionCache.GetOrRefresh(InspectProcessFallback);
+    private ProcessFallbackObservation InspectProcessFallback(CancellationToken cancellationToken) =>
+        InspectProcessFallback<Process>(_recognition, Process.GetProcesses,
+            static process => process.ProcessName, static process => process.MainWindowTitle, cancellationToken);
 
-    private ProcessFallbackObservation InspectProcessFallback()
+    internal static ProcessFallbackObservation InspectProcessFallback<T>(
+        PlayerRecognition recognition,
+        Func<T[]> snapshotProcesses,
+        Func<T, string?> readName,
+        Func<T, string?> readWindowTitle,
+        CancellationToken cancellationToken = default) where T : IDisposable
     {
-        var processes = SnapshotProcesses();
-        if (processes is null)
+        cancellationToken.ThrowIfCancellationRequested();
+        var qqPriority = recognition.Priority("QQMusic");
+        var neteasePriority = recognition.Priority("Netease");
+        var spotifyPriority = recognition.Priority("Spotify");
+        var kugouPriority = recognition.Priority("Kugou");
+        var firstPriority = Math.Min(Math.Min(qqPriority, neteasePriority), Math.Min(spotifyPriority, kugouPriority));
+        if (firstPriority == int.MaxValue)
         {
-            var result = new ProcessFallbackObservation(
-                null,
-                string.Empty,
-                string.Empty,
-                ProcessQuerySucceeded: false);
-            return result;
-        }
-        var detected = DetectRunningSourceUncached(processes);
-        if (string.Equals(detected, "Netease", StringComparison.OrdinalIgnoreCase) &&
-            TryInferTrackFromNeteaseProcess(processes, out var title, out var artist))
-        {
-            return new ProcessFallbackObservation(detected, title, artist);
-        }
-        return new ProcessFallbackObservation(detected, string.Empty, string.Empty);
-    }
-
-    private string? DetectRunningSourceUncached(IReadOnlyList<ProcessSample> processes)
-    {
-        foreach (var source in _recognition.Order)
-        {
-            if (source.Equals("QQMusic", StringComparison.OrdinalIgnoreCase) &&
-                IsAnyProcessRunning(processes, "qqmusic", "qqmusicapp", "qqmusicplayer"))
-            {
-                return "QQMusic";
-            }
-
-            if (source.Equals("Netease", StringComparison.OrdinalIgnoreCase) &&
-                IsAnyProcessRunning(processes, "cloudmusic", "neteasecloudmusic", "neteasemusic", "music.163", "music163"))
-            {
-                return "Netease";
-            }
-
-            if (source.Equals("Spotify", StringComparison.OrdinalIgnoreCase) &&
-                IsAnyProcessRunning(processes, "spotify"))
-            {
-                return "Spotify";
-            }
-
-            if (source.Equals("Kugou", StringComparison.OrdinalIgnoreCase) &&
-                IsAnyProcessRunning(processes, "kugou", "kugoumusic", "kgmusic"))
-            {
-                return "Kugou";
-            }
+            return new ProcessFallbackObservation(null, string.Empty, string.Empty);
         }
 
-        return null;
-    }
-
-    private static ProcessSample[]? SnapshotProcesses()
-    {
-        Process[] processes;
+        T[] processes;
         try
         {
-            processes = Process.GetProcesses();
+            processes = snapshotProcesses();
         }
-        catch
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
-            return null;
+            return new ProcessFallbackObservation(null, string.Empty, string.Empty, ProcessQuerySucceeded: false);
         }
 
         try
         {
-            var result = new List<ProcessSample>(processes.Length);
+            string? source = null;
+            var priority = int.MaxValue;
+            List<T>? neteaseCandidates = null;
             foreach (var process in processes)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                string? name;
                 try
                 {
-                    result.Add(new ProcessSample(
-                        process.ProcessName ?? string.Empty,
-                        process.MainWindowTitle?.Trim() ?? string.Empty));
+                    name = readName(process);
                 }
-                catch
+                catch (Exception) when (!cancellationToken.IsCancellationRequested)
                 {
                     // Access can fail for protected or exiting processes.
+                    continue;
+                }
+                if (string.IsNullOrEmpty(name)) continue;
+
+                // Substring matching also covers QQMusicApp, QQMusicPlayer and KugouMusic.
+                if (qqPriority < priority && name.Contains("qqmusic", StringComparison.OrdinalIgnoreCase))
+                {
+                    source = "QQMusic";
+                    priority = qqPriority;
+                }
+                if (spotifyPriority < priority && name.Contains("spotify", StringComparison.OrdinalIgnoreCase))
+                {
+                    source = "Spotify";
+                    priority = spotifyPriority;
+                }
+                if (kugouPriority < priority &&
+                    (name.Contains("kugou", StringComparison.OrdinalIgnoreCase) ||
+                     name.Contains("kgmusic", StringComparison.OrdinalIgnoreCase)))
+                {
+                    source = "Kugou";
+                    priority = kugouPriority;
+                }
+                if (priority == firstPriority && source != "Netease") break;
+                if (neteasePriority == int.MaxValue || neteasePriority > priority) continue;
+
+                // Title candidates are broader than source matches and can precede the player.
+                var cloudMusic = name.Contains("cloudmusic", StringComparison.OrdinalIgnoreCase);
+                if (!cloudMusic && !name.Contains("netease", StringComparison.OrdinalIgnoreCase) &&
+                    !name.Contains("163", StringComparison.OrdinalIgnoreCase)) continue;
+
+                (neteaseCandidates ??= []).Add(process);
+                if (neteasePriority < priority &&
+                    (cloudMusic || name.Contains("neteasemusic", StringComparison.OrdinalIgnoreCase) ||
+                     name.Contains("music.163", StringComparison.OrdinalIgnoreCase) ||
+                     name.Contains("music163", StringComparison.OrdinalIgnoreCase)))
+                {
+                    source = "Netease";
+                    priority = neteasePriority;
                 }
             }
-            return result.ToArray();
+
+            if (source == "Netease" && neteaseCandidates is not null &&
+                TryInferTrackFromNeteaseProcess(neteaseCandidates, readWindowTitle, cancellationToken, out var title, out var artist))
+            {
+                return new ProcessFallbackObservation(source, title, artist);
+            }
+            return new ProcessFallbackObservation(source, string.Empty, string.Empty);
         }
         finally
         {
-            foreach (var process in processes) process.Dispose();
-        }
-    }
-
-    private static bool IsAnyProcessRunning(
-        IReadOnlyList<ProcessSample> processes,
-        params string[] names)
-    {
-        foreach (var rawName in names)
-        {
-            var name = rawName.Trim();
-            if (name.Length == 0) continue;
-            if (processes.Any(process =>
-                process.Name.Contains(name, StringComparison.OrdinalIgnoreCase)))
+            foreach (var process in processes)
             {
-                return true;
+                try { process.Dispose(); }
+                catch (Exception) { /* Still close the remaining process handles. */ }
             }
         }
-        return false;
     }
 
-    private static bool TryInferTrackFromNeteaseProcess(
-        IReadOnlyList<ProcessSample> processes,
+    private static bool TryInferTrackFromNeteaseProcess<T>(
+        List<T> candidates,
+        Func<T, string?> readWindowTitle,
+        CancellationToken cancellationToken,
         out string title,
         out string artist)
     {
         title = string.Empty;
         artist = string.Empty;
 
-        foreach (var process in processes)
+        foreach (var process in candidates)
         {
-            if (string.IsNullOrWhiteSpace(process.WindowTitle))
+            cancellationToken.ThrowIfCancellationRequested();
+            string? windowTitle;
+            try
+            {
+                windowTitle = readWindowTitle(process)?.Trim();
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // The player may have exited since we read its name.
+                continue;
+            }
+            if (string.IsNullOrEmpty(windowTitle)) continue;
+
+            if (windowTitle.Contains("网易云音乐", StringComparison.OrdinalIgnoreCase) &&
+                windowTitle.Length <= 12)
             {
                 continue;
             }
 
-            if (!(process.Name.Contains("cloudmusic", StringComparison.OrdinalIgnoreCase) ||
-                  process.Name.Contains("netease", StringComparison.OrdinalIgnoreCase) ||
-                  process.Name.Contains("163", StringComparison.OrdinalIgnoreCase)))
-            {
-                continue;
-            }
-
-            if (process.WindowTitle.Contains("网易云音乐", StringComparison.OrdinalIgnoreCase) &&
-                process.WindowTitle.Length <= 12)
-            {
-                continue;
-            }
-
-            var match = TitleArtistRegex.Match(process.WindowTitle);
+            var match = TitleArtistRegex.Match(windowTitle);
             if (!match.Success)
             {
                 continue;
@@ -1713,8 +1705,6 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
             .Trim();
         return normalized.Length <= 240 ? normalized : normalized[..240];
     }
-
-    private sealed record ProcessSample(string Name, string WindowTitle);
 
     private sealed record SessionPlaybackState(
         bool IsPlaying,
