@@ -269,13 +269,22 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
     internal event Action? Invalidated;
 
     public SmtcMusicSessionProvider() : this(() => Environment.TickCount64) { }
-    internal SmtcMusicSessionProvider(Func<long> tickCount) => _tickCount = tickCount;
+    internal SmtcMusicSessionProvider(
+        Func<long> tickCount,
+        Func<CancellationToken, Task<GlobalSystemMediaTransportControlsSessionManager?>>? requestManager = null)
+    {
+        _tickCount = tickCount;
+        _requestManager = requestManager;
+    }
 
     internal void SelectSource(string sourceId)
     {
-        if (Volatile.Read(ref _isDisposed) != 0) return;
-        _selectedSourceId = string.IsNullOrWhiteSpace(sourceId) ? null : sourceId;
-        ResetPlaybackTransition();
+        lock (_eventGate)
+        {
+            if (_isDisposed != 0) return;
+            _selectedSourceId = string.IsNullOrWhiteSpace(sourceId) ? null : sourceId;
+            ResetPlaybackTransitionLocked();
+        }
         Invalidate();
     }
 
@@ -294,6 +303,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         @"^(?<title>.+?)\s*[-|—]\s*(?<artist>.+)$",
         RegexOptions.Compiled);
 
+    private readonly Func<CancellationToken, Task<GlobalSystemMediaTransportControlsSessionManager?>>? _requestManager;
     private readonly SemaphoreSlim _managerLock = new(1, 1);
     private readonly TimelinePositionStrategyRegistry _timelineStrategyRegistry = TimelinePositionStrategyRegistry.CreateDefault();
     private readonly ActiveSessionCache<GlobalSystemMediaTransportControlsSession> _activeSessionCache = new();
@@ -301,12 +311,10 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
     private PlaybackSnapshot? _lastRawSnapshot;
     private int _playbackRevision;
     private readonly ProcessFallbackDetectionCache _processFallbackDetectionCache = new();
-    private GlobalSystemMediaTransportControlsSessionManager? _manager;
-    private GlobalSystemMediaTransportControlsSessionManager? _eventManager;
+    private volatile GlobalSystemMediaTransportControlsSessionManager? _manager;
     private readonly HashSet<GlobalSystemMediaTransportControlsSession> _subscribedSessions =
         new(ReferenceEqualityComparer.Instance);
     private GlobalSystemMediaTransportControlsSession[] _sessionCache = [];
-    private GlobalSystemMediaTransportControlsSessionManager? _sessionCacheManager;
     private readonly Dictionary<GlobalSystemMediaTransportControlsSession, SessionPlaybackState> _sessionPlaybackCache =
         new(ReferenceEqualityComparer.Instance);
     private readonly object _eventGate = new();
@@ -339,18 +347,23 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         IReadOnlyCollection<string>? customSources = null)
     {
         if (Volatile.Read(ref _isDisposed) != 0) return;
-        _recognition = new PlayerRecognition(order, enabledSources, customSources);
-        ResetPlaybackTransition();
+        var recognition = new PlayerRecognition(order, enabledSources, customSources);
+        lock (_eventGate)
+        {
+            if (_isDisposed != 0) return;
+            _recognition = recognition;
+            ResetPlaybackTransitionLocked();
+        }
         _processFallbackDetectionCache.Invalidate();
         Invalidate();
     }
 
-    private void ResetPlaybackTransition()
+    private void ResetPlaybackTransitionLocked()
     {
         _douyinPlayback.Reset();
         _lastRawSnapshot = new(false, TimeSpan.Zero, null);
         _activeSessionCache.Clear();
-        InvalidateCache(metadata: true, sources: true, controls: true);
+        InvalidateCache(metadata: true, sources: true);
     }
 
     internal PlaybackSnapshot CommitPlaybackSnapshot(PlaybackSnapshot raw)
@@ -368,26 +381,36 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         return _lastTimelineDiagnostics;
     }
 
-    internal PlaybackSnapshot RefreshPlaybackState(PlaybackSnapshot snapshot)
-    {
-        // The incoming snapshot may be retained Douyin output while the raw session is QQ or absent.
-        // Reobserve raw input so a refresh cannot cancel or restart the loss deadline.
-        var raw = _lastRawSnapshot ?? snapshot;
-        var session = _activeSessionCache.Current;
-        if (session is null)
+    internal PlaybackSnapshot RefreshPlaybackState(PlaybackSnapshot snapshot) =>
+        RefreshPlaybackState(snapshot, static (session, raw) =>
         {
-            return CommitPlaybackSnapshot(raw);
+            if (session is null) return raw;
+            var state = ReadSessionPlaybackState(session);
+            return raw with { IsPlaying = state.IsPlaying, CanSeek = state.CanSeek };
+        });
+
+    internal PlaybackSnapshot RefreshPlaybackState(
+        PlaybackSnapshot snapshot,
+        Func<GlobalSystemMediaTransportControlsSession?, PlaybackSnapshot, PlaybackSnapshot> read)
+    {
+        // Retained Douyin output must never become the raw input for a new loss deadline.
+        PlaybackSnapshot? raw;
+        GlobalSystemMediaTransportControlsSession? session;
+        long generation;
+        lock (_eventGate)
+        {
+            if (_isDisposed != 0) return new(false, TimeSpan.Zero, null);
+            raw = _lastRawSnapshot;
+            session = _activeSessionCache.Current;
+            if (session is not null && !_subscribedSessions.Contains(session))
+                return _douyinPlayback.Current ?? new(false, TimeSpan.Zero, null);
+            generation = _playbackCacheGeneration;
         }
 
+        PlaybackSnapshot refreshed;
         try
         {
-            var playbackState = ReadSessionPlaybackState(session);
-            var refreshed = raw with
-            {
-                IsPlaying = playbackState.IsPlaying,
-                CanSeek = playbackState.CanSeek
-            };
-            return CommitPlaybackSnapshot(refreshed);
+            refreshed = read(session, raw ?? snapshot);
         }
         catch (Exception exception)
         {
@@ -407,7 +430,17 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
                     $"HResult=0x{exception.HResult:X8}");
             }
 
-            return CommitPlaybackSnapshot(raw);
+            refreshed = raw ?? snapshot;
+        }
+
+        lock (_eventGate)
+        {
+            if (_isDisposed != 0) return new(false, TimeSpan.Zero, null);
+            if (generation != _playbackCacheGeneration || !ReferenceEquals(raw, _lastRawSnapshot) ||
+                !ReferenceEquals(session, _activeSessionCache.Current))
+                return _douyinPlayback.Current ?? new(false, TimeSpan.Zero, null);
+
+            return CommitPlaybackSnapshot(refreshed);
         }
     }
 
@@ -492,10 +525,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
             }
             var trackChanged = action is MediaControlAction.PreviousTrack or MediaControlAction.NextTrack;
             if (!trackChanged) Interlocked.Increment(ref _playbackRevision);
-            InvalidateCache(
-                metadata: trackChanged,
-                sources: true,
-                controls: true);
+            InvalidateCache(metadata: trackChanged, sources: true);
             Invalidate();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -514,12 +544,17 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
 
     private void ConfirmDouyinPlayback(GlobalSystemMediaTransportControlsSession session, bool isPlaying)
     {
-        if (!string.Equals(_douyinPlayback.ControlSourceId, session.SourceAppUserModelId,
-            StringComparison.OrdinalIgnoreCase)) return; // Selection may have changed while awaiting the command.
-        _douyinPlayback.ConfirmPlayback(isPlaying, _tickCount());
-        _lastRawSnapshot = _douyinPlayback.Current;
-        _activeSessionCache.Remember(session);
-        Interlocked.Increment(ref _playbackRevision);
+        var sourceId = session.SourceAppUserModelId;
+        lock (_eventGate)
+        {
+            // A metadata refresh does not invalidate an explicit play/pause.
+            if (_isDisposed != 0 || !string.Equals(_douyinPlayback.ControlSourceId, sourceId,
+                StringComparison.OrdinalIgnoreCase)) return;
+            _douyinPlayback.ConfirmPlayback(isPlaying, _tickCount());
+            _lastRawSnapshot = _douyinPlayback.Current;
+            _activeSessionCache.Remember(session);
+            Interlocked.Increment(ref _playbackRevision);
+        }
     }
 
     public async Task SeekToAsync(TimeSpan position, CancellationToken cancellationToken)
@@ -544,7 +579,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
             cancellationToken.ThrowIfCancellationRequested();
             EnsureCommandAccepted(await session.TryChangePlaybackPositionAsync(target.Ticks));
             Interlocked.Increment(ref _playbackRevision);
-            InvalidateCache(metadata: false, sources: false, controls: true);
+            InvalidateCache(metadata: false, sources: false);
             Invalidate();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -567,25 +602,13 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
 
         lock (_eventGate)
         {
-            ClearMetadataLocked();
+            DisconnectLocked();
             _lastRawSnapshot = null;
             _douyinPlayback.Reset();
-            DetachSessionSubscriptionLocked();
-            if (_eventManager is not null)
-            {
-                _eventManager.SessionsChanged -= OnSessionsChanged;
-                _eventManager = null;
-            }
-            _sessionPlaybackCache.Clear();
-            _sessionCache = [];
-            _sessionCacheManager = null;
-            _sessionCacheValid = false;
             _sourceChoicesCache = [];
-            _sourceChoicesCacheValid = false;
         }
-        _activeSessionCache.Clear();
-        _manager = null;
-        _managerLock.Dispose();
+        // A request may still be waiting for its turn. Let all waiters observe
+        // disposal and release normally. No semaphore wait handle is allocated.
         GC.SuppressFinalize(this);
     }
 
@@ -622,7 +645,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         cancellationToken.ThrowIfCancellationRequested();
         EnsureCommandAccepted(await session.TryChangePlaybackPositionAsync(target.Ticks));
         Interlocked.Increment(ref _playbackRevision);
-        InvalidateCache(metadata: false, sources: false, controls: true);
+        InvalidateCache(metadata: false, sources: false);
         Invalidate();
     }
 
@@ -635,14 +658,20 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
     {
         while (true)
         {
+            if (Volatile.Read(ref _isDisposed) != 0) return new(false, TimeSpan.Zero, null);
             var revision = Volatile.Read(ref _playbackRevision);
             var raw = await SmtcSessionReadBoundary.ReadAsync(
                 token => ReadCurrentSnapshotAsync(forceMetadataRefresh, revision, token),
                 () =>
                 {
-                    _activeSessionCache.Clear();
-                    _manager = null;
-                    DetachAllEvents();
+                    lock (_eventGate)
+                    {
+                        if (_isDisposed != 0 || revision != _playbackRevision) return new(false, TimeSpan.Zero, null);
+                        DisconnectLocked();
+                        // Supersede other reads from this manager, but allow this
+                        // fallback snapshot to commit without looping on failure.
+                        revision = Interlocked.Increment(ref _playbackRevision);
+                    }
                     return BuildProcessFallbackSnapshot();
                 },
                 LogSessionReadUnavailable,
@@ -671,20 +700,16 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         CancellationToken cancellationToken)
     {
         var manager = await GetManagerAsync(cancellationToken);
-        if (manager is null)
+        var session = manager is null ? null : SelectSession(manager);
+        lock (_eventGate)
         {
-            _activeSessionCache.Clear();
-            DetachAllEvents();
-            return BuildProcessFallbackSnapshot();
+            if (_isDisposed != 0 || revision != _playbackRevision || !ReferenceEquals(manager, _manager))
+                return new(false, TimeSpan.Zero, null);
+            _activeSessionCache.Remember(session);
+            if (manager is null) DisconnectLocked();
+            else if (session is null) ClearMetadataLocked();
         }
-
-        var session = SelectSession(manager);
-        _activeSessionCache.Remember(session);
-        if (session is null)
-        {
-            lock (_eventGate) ClearMetadataLocked();
-            return BuildProcessFallbackSnapshot();
-        }
+        if (session is null) return BuildProcessFallbackSnapshot();
 
         var playbackState = GetSessionPlaybackState(session);
         var timeline = session.GetTimelineProperties();
@@ -1033,7 +1058,11 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         }
 
         var selectedSession = SelectSession(sessions);
-        _activeSessionCache.Remember(selectedSession);
+        lock (_eventGate)
+        {
+            if (_isDisposed != 0 || !ReferenceEquals(manager, _manager)) return null;
+            _activeSessionCache.Remember(selectedSession);
+        }
         return selectedSession;
     }
 
@@ -1061,40 +1090,25 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
     }
     private async Task<GlobalSystemMediaTransportControlsSessionManager?> GetManagerAsync(CancellationToken cancellationToken)
     {
-        if (Volatile.Read(ref _isDisposed) != 0)
-        {
-            return null;
-        }
+        if (Volatile.Read(ref _isDisposed) != 0) return null;
+        if (_manager is { } cached) return cached;
 
-        if (_manager is not null)
-        {
-            return _manager;
-        }
-
+        await _managerLock.WaitAsync(cancellationToken);
         try
         {
-            await _managerLock.WaitAsync(cancellationToken);
-        }
-        catch (ObjectDisposedException) when (Volatile.Read(ref _isDisposed) != 0)
-        {
-            return null;
-        }
+            if (Volatile.Read(ref _isDisposed) != 0) return null;
+            if (_manager is { } existing) return existing;
 
-        try
-        {
-            if (Volatile.Read(ref _isDisposed) != 0)
+            var manager = _requestManager is null
+                ? await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask(cancellationToken)
+                : await _requestManager(cancellationToken);
+            lock (_eventGate)
             {
-                return null;
+                if (_isDisposed != 0 || manager is null) return null;
+                manager.SessionsChanged += OnSessionsChanged;
+                _manager = manager;
+                return manager;
             }
-
-            if (_manager is not null)
-            {
-                return _manager;
-            }
-
-            _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask(cancellationToken);
-            AttachManagerEvents(_manager);
-            return _manager;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1106,14 +1120,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         }
         finally
         {
-            try
-            {
-                _managerLock.Release();
-            }
-            catch (ObjectDisposedException) when (Volatile.Read(ref _isDisposed) != 0)
-            {
-                // Shutdown can race an in-flight manager request; its result is no longer needed.
-            }
+            _managerLock.Release();
         }
     }
 
@@ -1124,7 +1131,8 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         lock (_eventGate)
         {
             generation = _playbackCacheGeneration;
-            if (_sessionCacheValid && ReferenceEquals(_sessionCacheManager, manager))
+            if (_isDisposed != 0 || !ReferenceEquals(manager, _manager)) return [];
+            if (_sessionCacheValid)
             {
                 return _sessionCache;
             }
@@ -1136,13 +1144,12 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         lock (_eventGate)
         {
             // A disconnect during GetSessions must not restore the old session on the next read.
-            if (generation != _playbackCacheGeneration || _isDisposed != 0) return sessions;
+            if (_isDisposed != 0 || !ReferenceEquals(manager, _manager)) return [];
+            if (generation != _playbackCacheGeneration) return sessions;
+            EnsureSessionSubscriptions(sessions);
             _sessionCache = sessions;
-            _sessionCacheManager = manager;
             _sessionCacheValid = true;
         }
-        AttachManagerEvents(manager);
-        EnsureSessionSubscriptions(sessions);
         return sessions;
     }
 
@@ -1199,7 +1206,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
 
         lock (_eventGate)
         {
-            if (generation == _playbackCacheGeneration)
+            if (_isDisposed == 0 && generation == _playbackCacheGeneration)
             {
                 _sessionPlaybackCache[session] = state;
             }
@@ -1229,33 +1236,17 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         }
     }
 
-    private void AttachManagerEvents(GlobalSystemMediaTransportControlsSessionManager manager)
+    // The published manager is also the only manager with an event subscription.
+    private void DisconnectLocked()
     {
-        lock (_eventGate)
+        _activeSessionCache.Clear();
+        ClearMetadataLocked();
+        InvalidateCache(metadata: false, sources: true);
+        DetachSessionSubscriptionLocked();
+        if (_manager is { } manager)
         {
-            if (ReferenceEquals(_eventManager, manager)) return;
-            if (_eventManager is not null)
-            {
-                _eventManager.SessionsChanged -= OnSessionsChanged;
-            }
-            _eventManager = manager;
-            manager.SessionsChanged += OnSessionsChanged;
-        }
-    }
-
-    private void DetachAllEvents()
-    {
-        lock (_eventGate)
-        {
-            // This read already owns the fallback. Do not invalidate its playback revision.
-            ClearMetadataLocked();
-            InvalidateCache(metadata: false, sources: true, controls: true);
-            DetachSessionSubscriptionLocked();
-            if (_eventManager is not null)
-            {
-                _eventManager.SessionsChanged -= OnSessionsChanged;
-                _eventManager = null;
-            }
+            _manager = null;
+            manager.SessionsChanged -= OnSessionsChanged;
         }
     }
 
@@ -1299,9 +1290,12 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         GlobalSystemMediaTransportControlsSessionManager sender,
         SessionsChangedEventArgs args)
     {
-        if (Volatile.Read(ref _isDisposed) != 0) return;
-        InvalidateCache(metadata: true, sources: true, controls: true);
-        lock (_eventGate) DetachSessionSubscriptionLocked();
+        lock (_eventGate)
+        {
+            if (_isDisposed != 0 || !ReferenceEquals(sender, _manager)) return;
+            InvalidateCache(metadata: true, sources: true);
+            DetachSessionSubscriptionLocked();
+        }
         Invalidate();
     }
 
@@ -1315,7 +1309,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
             // The event can describe the same track. Keep its artwork until identity is known.
             _metadataRefreshRequested = true;
             Interlocked.Increment(ref _playbackRevision);
-            InvalidateCache(metadata: false, sources: false, controls: true);
+            InvalidateCache(metadata: false, sources: false);
         }
         Invalidate();
     }
@@ -1325,7 +1319,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         PlaybackInfoChangedEventArgs args)
     {
         if (Volatile.Read(ref _isDisposed) != 0) return;
-        InvalidateCache(metadata: false, sources: true, controls: true);
+        InvalidateCache(metadata: false, sources: true);
         Invalidate();
     }
 
@@ -1346,7 +1340,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         _lastCoverThumbnailDiagnosticsKey = string.Empty;
     }
 
-    private void InvalidateCache(bool metadata, bool sources, bool controls)
+    private void InvalidateCache(bool metadata, bool sources)
     {
         lock (_eventGate)
         {
@@ -1360,13 +1354,9 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
                 _sessionCacheValid = false;
                 _sourceChoicesCacheValid = false;
                 _sessionCache = [];
-                _sessionCacheManager = null;
             }
-            if (controls)
-            {
-                _sessionPlaybackCache.Clear();
-                _playbackCacheGeneration++;
-            }
+            _sessionPlaybackCache.Clear();
+            _playbackCacheGeneration++;
         }
     }
 
