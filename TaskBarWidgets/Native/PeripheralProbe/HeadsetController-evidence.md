@@ -18,7 +18,7 @@ Source: MouseDock DB179, `devices.json`, `内置兼容协议说明.md`, the foll
 of protocol facts; no vendor executable or Python bytecode is executed, and no
 HeadsetControl source is copied or linked. Hardware acceptance remains pending.
 
-The target table contains 67 finite rows covering all 33 in-scope complete-evidence
+The target table contains 73 finite rows covering all 35 in-scope complete-evidence
 family keys below. Missing page/usage pins in a source profile are resolved by
 the source adapter's collection/report constraints, not a vendor-wide grant.
 
@@ -43,6 +43,9 @@ the source adapter's collection/report constraints, not a vendor-wide grant.
 | epos_h3pro | epos.txt | Report1 remote route5 battery GET, payload12/00/03/00; fixed envelope, command, length and CRC8. Charging unknown. |
 | sony_ds4, sony_dualsense | controller_hid.txt | Passive USB64 or BT78 reports, correct offsets, reserved-value rejection and BT CRC32 seedA1. DS4 adapter connection bit checked. Battery bands marked estimated. |
 | eightbitdo_input | controller_hid.txt | Passive exact product list; declared report4 USB/report1 Bluetooth; battery low7/charge highbit, unavailable zero rejected. No XInput ordinal matching. |
+| eightbitdo_input (2DC8:6011/6012/202F) | SDL 3.4.22 | Passive input report IDs 01/03/04; 6011/6012 require >=34 bytes, 202F >=15; byte14 low7 percent, bit7 charging, level100 charged; zero rejected; no checksum; no Feature/Output writes. |
+| amazon_luna | SDL 3.4.22 | Bluetooth only, declared report 04 with two bytes. Allow zero padding to the Windows input length. Reject USB-sized ten-byte packets. Byte 1 is scaled from 0–255 and marked estimated. |
+| hori_steam | SDL 3.4.22 | 0F0D:0196 wireless min25, 0F0D:01AB wired min44; header00/07 with numbered7 or unnumbered0 descriptor framing; byte24 low nibble*10, bit4 charging; band>10 rejected; wired non-charging CHARGED maps charging=false; estimated=true; no checksum; no writes. |
 | nintendo_bt | controller_hid.txt | Bluetooth only; passive21/30, battery nibble bands. If passive listening yields nothing, documented device-info subcommand02 may be sent once through the parent journal callback. No report-mode or pairing changes. |
 | flydigi_apex5, flydigi_vader5 | flydigi.txt | GET_INFO only; separate numbered/unumbered descriptors, product-ID guards, known band/status fields. Preserve x/5 bands; firmware metadata is not interpreted as capacity or used to reject known GET_INFO replies. |
 | leadjoy_zhiwan | leadjoy.txt | MI4 FF80:1 unnumbered64/native65; A5/CC JSON command14 only, bounded length/checksum, strict numeric fields, duplicate-key rejection at every object. Physical-container identity, never an XInput index. |
@@ -176,3 +179,17 @@ then one single-command 0020 capture. The production request seeded
 array echoes that seed, and no initialized event was emitted. No normal product,
 installation/configuration mutation or additional hardware retry was performed.
 Only this evidence document changed in tracked source during this follow-up.
+
+## Additional passive controllers
+
+The six new identifiers and modified decoders use [SDL 3.4.22](https://github.com/libsdl-org/SDL/tree/4efb4a0d95e8187a77f2574d197e6843e483c5bf/src/joystick)
+as their reference. See usb_ids.h and the corresponding SDL_hidapi_8bitdo.c,
+SDL_hidapi_luna.c and SDL_hidapi_steam_hori.c in hidapi/. The zlib notice
+is in licenses/Other.txt. TaskBarWidgets never enables enhanced reports,
+sends effects or requests features for these paths. Standard HID support
+can still apply when a vendor report is absent.
+
+The offline cases cover exact identities, declared lengths, report headers,
+padding, levels, charging state, rejection of 12-byte Ultimate 2 firmware
+and empty command generation. Windows hardware, driver-specific descriptors,
+battery cadence and coexistence with games remain unverified.

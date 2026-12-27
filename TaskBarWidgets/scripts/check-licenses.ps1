@@ -22,7 +22,7 @@ foreach ($file in 'LICENSE', 'NOTICE') {
     }
 }
 if ($Directory) {
-    foreach ($file in 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.md', 'licenses/Anti-996.txt', 'licenses/MIT.txt') {
+    foreach ($file in 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.md', 'licenses/Anti-996.txt', 'licenses/MIT.txt', 'licenses/Other.txt') {
         $expected = (Get-FileHash -LiteralPath (Join-Path $product $file)).Hash
         if ((Get-FileHash -LiteralPath (Join-Path $Directory $file)).Hash -ne $expected) {
             throw "Stale or missing attribution in package: $file"
