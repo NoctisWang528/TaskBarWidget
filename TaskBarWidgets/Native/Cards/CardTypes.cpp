@@ -1,6 +1,7 @@
 #include "CardPch.h"
 #include "CardTypes.h"
 
+#include "CardLayout.h"
 #include "CardText.h"
 
 #include <algorithm>
@@ -188,6 +189,14 @@ namespace Cards
             latest = &day;
         }
         return selection ? &*selection : latest;
+    }
+
+    bool TrafficState::IsVisibleSelection(const TrafficDay* day) const
+    {
+        // Selected() may return the retained reading with coordinates from another page.
+        return day && !day->isFuture && day->week >= 0 && day->week < std::min(weeks, Layout::TrafficWeeks) &&
+            day->weekday >= 0 && day->weekday < 7 && std::any_of(days.begin(), days.end(),
+                [day](const auto& cell) { return &cell == day; });
     }
 
     void TrafficState::RefreshSelection()

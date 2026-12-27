@@ -41,10 +41,22 @@ namespace Cards::Paint
         const float gridLeft = std::floor((widthDip + 22 - weeks * Slot) / 2);
         const bool glass = interaction.glass && interaction.compositedGlass &&
             interaction.glassControls && !environment.highContrast;
-        // Composited lenses keep their own focus rim, while the reading
-        // crossfades on the independent summary layer for every material.
-        if (environment.highContrast || environment.reducedMotion || (glass && layer == TrafficLayer::Calendar))
-            selection = nullptr;
+        if (environment.highContrast || environment.reducedMotion) selection = nullptr;
+        const auto bounds = [&](auto week, auto row) {
+            const float x = gridLeft + week * Slot + 2;
+            const float y = GridTop + row * Slot + 2;
+            return Draw::Rect(x, y, x + Cell, y + Cell);
+        };
+        const auto ring = [&](D2D1_RECT_F cell, Color color) {
+            Draw::StrokeRound(context, Draw::Rect(cell.left - 1, cell.top - 1, cell.right + 1, cell.bottom + 1),
+                Radius + 1, color, 1.75f);
+        };
+        const auto drawSelection = [&] {
+            if (!traffic.IsVisibleSelection(selected) || interaction.focused == traffic.CellId(*selected)) return;
+            const auto cell = selection ? bounds(selection->week, selection->weekday)
+                : bounds(selected->week, selected->weekday);
+            ring(cell, palette.accent);
+        };
         D2D1_MATRIX_3X2_F transform{};
         context->GetTransform(&transform);
         const auto text = [&](const std::wstring& label, float size, int weight, Color color, D2D1_RECT_F rect,
@@ -144,14 +156,14 @@ namespace Cards::Paint
                 button(Layout::TrafficToday, right - 88, 52, L"traffic:today", L"回到今天", true);
                 button(Layout::TrafficNext, right - 31, 31, L"traffic:newer", L"向后四周", traffic.weeksBack > 0);
             }
-            if (layer == TrafficLayer::Summary) return;
+            if (layer == TrafficLayer::Summary)
+            {
+                // Keep the ring above the stationary lenses, including the settled frame.
+                if (glass) drawSelection();
+                return;
+            }
         }
 
-        const auto bounds = [&](int week, int row) {
-            const float x = gridLeft + week * Slot + 2;
-            const float y = GridTop + row * Slot + 2;
-            return Draw::Rect(x, y, x + Cell, y + Cell);
-        };
         const auto inGrid = [weeks](const TrafficDay& day) {
             return day.week >= 0 && day.week < weeks && day.weekday >= 0 && day.weekday < 7;
         };
@@ -214,8 +226,11 @@ namespace Cards::Paint
                 const float hover = interaction.Hover(id);
                 if (day.level < 2 && hover <= 0 && interaction.focused != id) continue;
                 const auto cell = bounds(day.week, day.weekday);
-                const float proximity = selection ? std::max(0.f, 1.f - std::abs(day.week - selection->week)) *
-                    std::max(0.f, 1.f - std::abs(day.weekday - selection->weekday)) : (&day == selected ? 1.f : 0.f);
+                // The glass grid is cached throughout selection. Do not light up the destination early.
+                float proximity = 0;
+                if (!glass)
+                    proximity = selection ? std::max(0.f, 1.f - std::abs(day.week - selection->week)) *
+                        std::max(0.f, 1.f - std::abs(day.weekday - selection->weekday)) : (&day == selected ? 1.f : 0.f);
                 const float base = interaction.focused == id ? .75f : .45f + .3f * proximity;
                 const float intensity = day.level >= 2 || interaction.focused == id
                     ? base + hover * .65f : (base + .65f) * hover;
@@ -225,11 +240,6 @@ namespace Cards::Paint
             graphics.EndMask(context, 4);
         }
 
-        const auto ring = [&](D2D1_RECT_F cell, Color color) {
-            Draw::StrokeRound(context, Draw::Rect(cell.left - 1, cell.top - 1, cell.right + 1, cell.bottom + 1),
-                Radius + 1, color, 1.75f);
-        };
-        bool movingRing = false;
         for (const auto& day : traffic.days)
         {
             if (!inGrid(day)) continue;
@@ -250,8 +260,8 @@ namespace Cards::Paint
                 control.enabled = enabled;
                 control.hover = hover;
                 control.pressed = enabled && interaction.pressed == id;
-                control.focused = active || focused || (enabled && !day.known);
-                control.ink = !active && !focused && !day.known ? palette.border : palette.accent;
+                control.focused = focused || (enabled && !day.known);
+                control.ink = !focused && !day.known ? palette.border : palette.accent;
                 control.fillColor = WithAlpha(fill, fill.a * (environment.dark ? .45f : .55f));
                 interaction.glassControls->push_back(control);
             }
@@ -265,11 +275,6 @@ namespace Cards::Paint
                         : WithAlpha(palette.accent, hover), 1);
             }
             if (focused) ring(cell, palette.primary);
-            else if (active)
-            {
-                if (selection) movingRing = true;
-                else ring(cell, palette.accent);
-            }
             if (day.isToday && enabled)
                 Draw::FillRound(context, Draw::Rect(cell.left + 7, cell.bottom - 6, cell.left + 12, cell.bottom - 2), 2,
                     !environment.highContrast && day.level >= 4 ? (environment.dark ? Color{0,0,0,1} : Color{1,1,1,1}) : palette.primary);
@@ -278,12 +283,7 @@ namespace Cards::Paint
             if (auto detail = day.Breakdown(); !detail.empty()) usage += L"，" + detail;
             Draw::AddCell(regions, id, cell, L"selectDay:" + day.date, day.date + L"，" + usage, enabled, active);
         }
-        if (movingRing && selection)
-        {
-            // Draw last so intervening cells cannot clip a long diagonal move.
-            const float x = gridLeft + selection->week * Slot + 2;
-            const float y = GridTop + selection->weekday * Slot + 2;
-            ring(Draw::Rect(x, y, x + Cell, y + Cell), palette.accent);
-        }
+        // Draw last so intervening cells cannot clip a long diagonal move.
+        if (!glass || layer == TrafficLayer::All) drawSelection();
     }
 }

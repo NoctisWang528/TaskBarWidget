@@ -184,6 +184,7 @@ namespace Cards
 
         int CellId(const TrafficDay& day) const;
         const TrafficDay* Selected() const;
+        bool IsVisibleSelection(const TrafficDay* day) const;
         std::wstring SelectedUsage() const;
         void Select(const std::wstring& date);
         void FollowToday() { selection.reset(); }

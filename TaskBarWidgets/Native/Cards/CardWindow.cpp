@@ -25,14 +25,6 @@ namespace Cards
         constexpr ULONGLONG LyricWrapMilliseconds = 180;
         constexpr ULONGLONG HoverMilliseconds = 140;
 
-        bool VisibleSelection(const TrafficState& state, const TrafficDay* day)
-        {
-            // Selected() can return a retained reading with stale grid coordinates.
-            return day && !day->isFuture && day->week >= 0 && day->week < std::min(state.weeks, Layout::TrafficWeeks) &&
-                day->weekday >= 0 && day->weekday < 7 && std::any_of(state.days.begin(), state.days.end(),
-                    [day](const auto& cell) { return &cell == day; });
-        }
-
         bool SameSources(const MediaState& a, const MediaState& b)
         {
             if (a.sources.size() != b.sources.size()) return false;
@@ -565,6 +557,7 @@ namespace Cards
         if (!impl->wash || !impl->compositor) return;
         // Create the material only once final placement/DPI are known. Create()
         // has not populated bounds yet and would otherwise build it twice.
+        const bool wasGlass = impl->glassActive;
         impl->glassActive = environment.material.kind == MaterialKind::LiquidGlass && impl->effectsAllowed &&
             bounds.right > bounds.left && bounds.bottom > bounds.top &&
             environment.graphics && environment.device && impl->glass.Update(*environment.graphics,
@@ -572,7 +565,7 @@ namespace Cards
                 static_cast<float>(bounds.bottom - bounds.top), scale, environment.material.glassBlur, environment.dark);
         if (impl->glassActive)
         {
-            if (impl->trafficSelection.Running())
+            if (!wasGlass && impl->trafficSelection.Running())
             {
                 impl->trafficSelection = {};
                 UpdateTimer();
@@ -725,8 +718,7 @@ namespace Cards
                 const bool changedDate = from && to && from->date != to->date;
                 if (!calendarChanged && changedDate && PageTransitionRunning()) ResetPageAnimation();
                 if (!visible || calendarChanged || !after.available || environment.reducedMotion ||
-                    environment.highContrast || !VisibleSelection(before, from) ||
-                    !VisibleSelection(after, to))
+                    environment.highContrast || !before.IsVisibleSelection(from) || !after.IsVisibleSelection(to))
                     impl->trafficSelection = {};
                 else if (changedDate)
                     impl->trafficSelection.Start(*from, *to, GetTickCount64());
@@ -1413,8 +1405,8 @@ namespace Cards
                 // table built synchronously when the selection changed.
                 if (kind == Kind::Traffic && !impl->dirty)
                 {
-                    // A glass lens commits its focus rim on selection. The subsequent
-                    // reading fade has no cell geometry, halo or accessibility changes.
+                    // The glass summary owns both the moving ring and the reading.
+                    // Only independent hover feedback needs new grid pixels during the fade.
                     const bool reuseGrid = selecting && !hoverChanged && impl->glassActive &&
                         impl->glassControlsAttached && !impl->glassControlsFailed && impl->dynamicSurface.Ready();
                     PaintContent(reuseGrid ? ContentUpdate::GlassReading : ContentUpdate::Pixels);
@@ -1429,7 +1421,7 @@ namespace Cards
     void CardWindow::PaintContent(ContentUpdate update)
     {
         const bool rebuildRegions = update == ContentUpdate::Rebuild;
-        const bool readingOnly = update == ContentUpdate::GlassReading;
+        const bool summaryOnly = update == ContentUpdate::GlassReading;
         if (!impl->compositor || !environment.device || !environment.graphics) return;
         const int widthPixels = (std::max)(1, static_cast<int>(impl->reflowSurfaceSize.cx ?
             impl->reflowSurfaceSize.cx : bounds.right - bounds.left));
@@ -1438,7 +1430,7 @@ namespace Cards
         impl->surface.Ensure(environment.device, widthPixels, heightPixels);
         if (!impl->surface.Ready()) return;
 
-        const bool twoLayers = !readingOnly && (kind == Kind::Media || HasPageContent());
+        const bool twoLayers = !summaryOnly && (kind == Kind::Media || HasPageContent());
         if (twoLayers) impl->dynamicSurface.Ensure(environment.device, widthPixels, heightPixels);
         if (rebuildRegions) { regions.Clear(); ++regionBuildCount; }
         const bool paintStable = kind != Kind::Media || impl->mediaStaticDirty || !impl->content.Brush();
@@ -1579,7 +1571,9 @@ namespace Cards
                     Paint::Update(context, painted, environment, regions, widthDip, heightDip, interaction);
                     break;
                 }
-                if (HasPageContent())
+                // The glass selection ring sits above the calendar on the summary surface.
+                const bool glassSummary = kind == Kind::Traffic && layer == 0 && interaction.compositedGlass;
+                if (HasPageContent() && !glassSummary)
                 {
                     if (layer == 0)
                     {
@@ -1607,7 +1601,7 @@ namespace Cards
         if (!impl->surface.Ready() || ((kind == Kind::Media || HasPageContent()) && !impl->dynamicSurface.Ready()))
         { impl->dirty = true; host.OnGraphicsFailure(kind == Kind::Media || HasPageContent() ? impl->dynamicSurface.LastResult() : impl->surface.LastResult()); return; }
         if (kind == Kind::PeripheralBattery && !UpdatePeripheralNames(peripheralNames)) return;
-        if (!readingOnly && impl->glassActive && !impl->glassControlsFailed)
+        if (!summaryOnly && impl->glassActive && !impl->glassControlsFailed)
         {
             auto descriptions = impl->controlDescriptions[0];
             descriptions.insert(descriptions.end(), impl->controlDescriptions[1].begin(), impl->controlDescriptions[1].end());
@@ -1639,7 +1633,7 @@ namespace Cards
                 return;
             }
         }
-        else if (!readingOnly && impl->glassControlsAttached)
+        else if (!summaryOnly && impl->glassControlsAttached)
         {
             impl->motion.Children().Remove(impl->glassControls.Visual());
             impl->glassControls.Release();

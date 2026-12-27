@@ -1,6 +1,7 @@
 #include "CardPch.h"
 #include "TrafficCalendarFixture.h"
 #include "CardDraw.h"
+#include "CardMotion.h"
 #include "CardProtocol.h"
 
 #include <climits>
@@ -57,7 +58,8 @@ namespace
     Frame Render(Graphics& graphics, Kind kind, const Snapshot& snapshot, bool dark,
         float scale, D2D1_POINT_2F offset, const Paint::Interaction& interaction = {},
         const Paint::CoverTransition& coverTransition = {}, FrameBackground background = FrameBackground::Theme,
-        int peripheralPage = 0, bool highContrast = false, bool reducedMotion = false)
+        int peripheralPage = 0, bool highContrast = false, bool reducedMotion = false,
+        Paint::TrafficLayer trafficLayer = Paint::TrafficLayer::All, const TrafficSelectionFrame* selection = nullptr)
     {
         const auto label = Label(kind, scale, dark, offset);
         CardEnvironment environment;
@@ -120,7 +122,10 @@ namespace
         switch (kind)
         {
         case Kind::Weather: Paint::Weather(context.Get(), snapshot, environment, frame.regions, width, height, interaction); break;
-        case Kind::Traffic: Paint::Traffic(context.Get(), snapshot, environment, frame.regions, width, height, interaction); break;
+        case Kind::Traffic:
+            Paint::Traffic(context.Get(), snapshot, environment, frame.regions, width, height, interaction,
+                trafficLayer, selection);
+            break;
         case Kind::AiUsage: Paint::AiUsage(context.Get(), snapshot, environment, frame.regions, width, height, interaction); break;
         case Kind::Device: Paint::Device(context.Get(), snapshot, environment, frame.regions, width, height, interaction); break;
         case Kind::Media: Paint::Media(context.Get(), snapshot, coverTransition, {}, environment, frame.regions, width, height, interaction); break;
@@ -920,6 +925,78 @@ namespace
             "hover/press/focus/disabled, stable hit geometry and reduced motion. Not Composition backdrop acceptance.\n";
     }
 
+    void CheckTrafficGlassSelection(Graphics& graphics)
+    {
+        using Paint::TrafficLayer;
+        Snapshot snapshot;
+        auto& traffic = snapshot.traffic;
+        traffic = Tests::TrafficCalendar();
+        std::vector<GlassControl> controls;
+        Paint::Interaction glass;
+        glass.glass = glass.compositedGlass = true;
+        glass.glassControls = &controls;
+        const auto render = [&](TrafficLayer layer, const TrafficSelectionFrame* frame = nullptr, bool reduced = false) {
+            controls.clear();
+            return Render(graphics, Kind::Traffic, snapshot, false, 1, {}, glass, {}, FrameBackground::Transparent,
+                0, false, reduced, layer, frame);
+        };
+
+        const auto& from = traffic.days.at(0);
+        const auto to = traffic.days.at(8 * 7);
+        traffic.Select(from.date);
+        const auto original = render(TrafficLayer::Calendar);
+        TrafficSelectionMotion motion;
+        motion.Start(from, to, 1000);
+        traffic.Select(to.date);
+        const auto middle = motion.Sample(to, 1080);
+        const auto end = motion.Sample(to, 1160);
+        const auto grid = render(TrafficLayer::Calendar, &middle);
+        const auto* target = grid.regions.Find(traffic.CellId(to));
+        Require(target && target->selected && controls.size() == traffic.days.size() &&
+            std::none_of(controls.begin(), controls.end(), [](const auto& cell) { return cell.focused; }),
+            "glass selection updates UIA without a destination lens rim");
+        Compare(original, grid, 1, "glass calendar has no selection ring or moving halo");
+        Compare(grid, render(TrafficLayer::Calendar), 1, "settling selection leaves glass grid pixels intact");
+
+        // The summary is transparent over the entire grid except for one ring.
+        const auto checkRing = [](const Frame& frame, const Layout::Region* cell) {
+            size_t ink = 0;
+            for (UINT y = static_cast<UINT>(Layout::TrafficGridTop); y < Layout::TrafficCalendarBottom; ++y)
+            for (UINT x = 40; x < frame.width; ++x)
+            {
+                if (!frame.Pixel(x, y)[3]) continue;
+                Require(cell && Inside(x + .5f, y + .5f, Bounds(*cell, 2)) &&
+                    !Inside(x + .5f, y + .5f, Bounds(*cell, -4)), "unexpected glass summary ink in calendar");
+                ++ink;
+            }
+            Require(cell ? ink > 40 : ink == 0, "missing or duplicate glass selection ring");
+        };
+        // At half time cubic easing has covered seven of the eight weeks.
+        const auto* intermediate = grid.regions.Find(traffic.CellId(traffic.days.at(7 * 7)));
+        Require(intermediate && !intermediate->selected, "moving ring does not move the hit target");
+        checkRing(render(TrafficLayer::Summary, &middle), intermediate);
+        Require(std::none_of(controls.begin(), controls.end(), [](const auto& c) {
+            return c.kind == GlassControl::Kind::Cell;
+        }), "summary motion does not collect lenses");
+        const auto settled = render(TrafficLayer::Summary);
+        checkRing(settled, target);
+        Compare(settled, render(TrafficLayer::Summary, &end), 1, "glass final frame matches rest");
+        Compare(settled, render(TrafficLayer::Summary, &middle, true), 1, "reduced motion skips glass selection");
+        glass.focused = traffic.CellId(to);
+        checkRing(render(TrafficLayer::Summary), nullptr);
+        const auto focused = render(TrafficLayer::Calendar);
+        Require(focused.pixels != grid.pixels, "keyboard focus stays on the glass calendar");
+        glass.focused = 0;
+        glass.compositedGlass = false;
+        checkRing(render(TrafficLayer::Summary, &middle), nullptr);
+        Require(render(TrafficLayer::Calendar, &middle).pixels != render(TrafficLayer::Calendar).pixels,
+            "fallback keeps selection motion on the ordinary grid");
+        glass.compositedGlass = true;
+        traffic.days.erase(traffic.days.begin() + 8 * 7);
+        Require(traffic.Selected() && traffic.Selected()->date == to.date, "offscreen reading remains selected");
+        checkRing(render(TrafficLayer::Summary), nullptr);
+    }
+
     void CheckAiUsageGlassCollection(Graphics& graphics)
     {
         auto snapshot = Fixture();
@@ -1223,6 +1300,7 @@ void TestCardRenderingStability(Cards::Graphics& graphics)
 {
     Require(graphics.Ready(), "Graphics must already be initialized in the caller's apartment");
     CheckGlassControls(graphics);
+    CheckTrafficGlassSelection(graphics);
     CheckAiUsageGlassCollection(graphics);
     CheckImageCache(graphics);
     CheckCoverCrossfade(graphics);
