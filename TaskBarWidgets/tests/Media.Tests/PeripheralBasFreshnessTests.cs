@@ -53,6 +53,78 @@ public sealed class PeripheralBasFreshnessTests
     }
 
     [Fact]
+    public async Task ResumedMultiBatteryServiceReplacesTemporaryPnpMainOnTaskbar()
+    {
+        var pnp = Ble with { Path = "pnp", InstanceId = "property", Pnp = true, BluetoothLE = false, Battery = 40 };
+        var catalog = new Catalog { Nodes = [Ble, pnp], Keys = ["second", "first"] };
+        var provider = new WindowsPeripheralBatteryProvider(catalog,
+            (_, _) => Task.FromResult<int?>(40), openBas: catalog.Open);
+        await using var service = new PeripheralBatteryService([provider], null);
+        var id = Assert.Single(await provider.DiscoverAsync(default)).Id;
+        service.SetTaskbarDemand([id]);
+        service.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        while (service.Snapshot.Refreshing || service.Snapshot.Devices.SingleOrDefault()?.Source != "windows-pnp")
+            await Task.Delay(10, timeout.Token);
+        Assert.Equal(40, Assert.Single(Assert.Single(service.Snapshot.Devices).Batteries).Percentage);
+
+        var lease = Assert.Single(catalog.Leases);
+        lease.Notify(35, "first");
+        var partial = Assert.Single(service.Snapshot.Devices);
+        Assert.Equal("bluetooth-bas", partial.Source);
+        Assert.Equal([("battery1", 35), ("battery2", -1)], partial.Batteries.Select(b => (b.Role, b.Percentage ?? -1)).ToArray());
+        lease.Notify(30, "second");
+        var active = Assert.Single(service.Snapshot.Devices);
+        Assert.False(active.Stale);
+        Assert.Equal([("battery1", 35), ("battery2", 30)], active.Batteries.Select(b => (b.Role, b.Percentage ?? -1)).ToArray());
+    }
+
+    [Fact]
+    public async Task NotificationArrivingDuringPropertyRequestPreemptsItsReturnValue()
+    {
+        var pnp = Ble with { Path = "pnp", InstanceId = "property", Pnp = true, BluetoothLE = false, Battery = 40 };
+        var catalog = new Catalog { Nodes = [Ble, pnp], Keys = ["left", "right"] };
+        await using var provider = new WindowsPeripheralBatteryProvider(catalog,
+            (_, _) => {
+                Assert.Single(catalog.Leases).Notify(0, "right");
+                return Task.FromResult<int?>(40);
+            }, openBas: catalog.Open);
+        var wanted = new HashSet<string> { Assert.Single(await provider.DiscoverAsync(default)).Id };
+        await provider.SetDemandAsync(wanted, default);
+        var result = Assert.Single(await provider.ReadAsync(wanted, new(), default));
+        Assert.Equal("bluetooth-bas", result.Source);
+        Assert.Equal([("battery1", -1), ("battery2", 0)], result.Batteries.Select(b => (b.Role, b.Percentage ?? -1)).ToArray());
+    }
+
+    [Fact]
+    public void ChangingWindowsBatterySetsRetiresOnlyTheOlderViewOfTheSameEndpoint()
+    {
+        var endpoint = new PeripheralIdentityResolver.Endpoint(0, "windows");
+        var other = new PeripheralIdentityResolver.Endpoint(1, "another");
+        var samples = new PeripheralReadings();
+        var now = DateTimeOffset.UtcNow;
+        var fallback = new PeripheralDeviceSnapshot { State = "online", Source = "windows-pnp", UpdatedAt = now,
+            Batteries = [new() { Percentage = 40 }] };
+        var multiple = fallback with { Source = "bluetooth-bas", UpdatedAt = now.AddSeconds(1),
+            Batteries = [new() { Role = "battery1", Percentage = 35 }, new() { Role = "battery2", Percentage = 30 }] };
+        var vendor = fallback with { Source = "vendor", Batteries = [new() { Role = "case", Percentage = 99 }] };
+        samples.Merge(PeripheralReadings.Sample.From(fallback, fallback.Batteries[0], null));
+        samples.Observe(other, vendor);
+        samples.Observe(endpoint, multiple);
+        samples.Observe(endpoint, fallback); // delayed property reply
+        Assert.Equal(["battery1", "battery2", "case"], samples.Export().Select(r => r.Reading.Role).Order().ToArray());
+        samples.Observe(endpoint, multiple with { UpdatedAt = now.AddMilliseconds(1500),
+            Batteries = [new() { Role = "battery1" }, new() { Role = "battery2", Percentage = 0 }] });
+        Assert.Null(samples.Export().Single(s => s.Reading.Role == "battery1").Reading.Percentage);
+        Assert.Equal(0, samples.Export().Single(s => s.Reading.Role == "battery2").Reading.Percentage);
+        samples.Observe(endpoint, fallback with { UpdatedAt = now.AddSeconds(2) });
+        samples.Observe(endpoint, multiple); // older notification
+        Assert.Equal(["case", "main"], samples.Export().Select(r => r.Reading.Role).Order().ToArray());
+        samples.Observe(other, multiple with { UpdatedAt = now.AddSeconds(3) });
+        Assert.Equal(4, samples.Export().Length); // A different endpoint's independent battery survives.
+    }
+
+    [Fact]
     public async Task CatalogChangeWithActiveLeaseVisitsAddresslessNodesLinearly()
     {
         var catalog = new Catalog { Nodes = [Ble] };
@@ -87,6 +159,7 @@ public sealed class PeripheralBasFreshnessTests
     {
         internal IReadOnlyList<WindowsPeripheralNode> Nodes { get; set; } = [];
         internal List<Lease> Leases { get; } = [];
+        internal string[] Keys { get; init; } = ["level"];
         public IReadOnlyList<WindowsPeripheralNode> Snapshot => Nodes;
         public event Action? Changed;
         internal void Signal() => Changed?.Invoke();
@@ -94,21 +167,21 @@ public sealed class PeripheralBasFreshnessTests
         public Task StopAsync() => Task.CompletedTask;
         internal Task<IWindowsBasBatteryLease?> Open(WindowsPeripheralNode node, WindowsPeripheralLifetime lifetime, CancellationToken token)
         {
-            var lease = new Lease();
+            var lease = new Lease(Keys);
             Leases.Add(lease);
             return Task.FromResult<IWindowsBasBatteryLease?>(lease);
         }
     }
 
-    private sealed class Lease : IWindowsBasBatteryLease
+    private sealed class Lease(string[] keys) : IWindowsBasBatteryLease
     {
         public event Action<string, int>? BatteryChanged;
         public event Action? Invalidated { add { } remove { } }
         public bool Connected => true;
         public bool HasFallback => false;
         public bool NeedsSubscription => false;
-        public IReadOnlyList<string> BatteryKeys => ["level"];
-        internal void Notify(int level) => BatteryChanged?.Invoke("level", level);
+        public IReadOnlyList<string> BatteryKeys => keys;
+        internal void Notify(int level, string key = "level") => BatteryChanged?.Invoke(key, level);
         public Task SubscribeAsync(CancellationToken token) => Task.CompletedTask;
         public Task<IReadOnlyList<(string Key, PeripheralBatteryReading Reading)>> ReadFallbackAsync(CancellationToken token) =>
             throw new NotSupportedException();

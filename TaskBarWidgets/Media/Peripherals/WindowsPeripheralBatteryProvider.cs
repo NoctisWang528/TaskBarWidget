@@ -107,7 +107,10 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
                     catch (Exception ex) when (Recoverable(ex)) { }
                 }
                 token.ThrowIfCancellationRequested();
-                _known[id] = Apply(device, readings, source, DateTimeOffset.UtcNow);
+                // A BAS notification can arrive while awaiting a fallback property.
+                // Timestamp the fallback before this last check so it cannot win a later race.
+                var fallback = Apply(device, readings, source, DateTimeOffset.UtcNow);
+                _known[id] = CurrentBasReading(id) ?? fallback;
             }
             return deviceIds.Where(_known.ContainsKey).Select(id => _known[id]).ToArray();
         }, cancellationToken);

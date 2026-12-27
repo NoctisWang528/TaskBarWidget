@@ -22,12 +22,13 @@ internal sealed class PeripheralReadings
         internal Endpoint? ChargingOwner { get; init; }
 
         internal static bool IsMissingPart(PeripheralDeviceSnapshot item, PeripheralBatteryReading reading) =>
-            reading.Role is "left" or "right" or "case" && !reading.HasValue && !reading.Charging.HasValue &&
+            ExplicitPart(item.Source, reading.Role) &&
+            !reading.HasValue && !reading.Charging.HasValue &&
             item is { State: "online", Stale: false, UpdatedAt: not null, HasReading: true };
 
         public static Sample From(PeripheralDeviceSnapshot item, PeripheralBatteryReading reading, Endpoint? owner)
         {
-            // An explicit unknown in a complete left/right/case report differs
+            // An explicit unknown in a complete multi-part report differs
             // from a partial update which omits the role entirely.
             var value = reading.HasValue || IsMissingPart(item, reading);
             var charging = reading.Charging.HasValue;
@@ -55,8 +56,38 @@ internal sealed class PeripheralReadings
         return rank != 0 ? rank > 0 : string.CompareOrdinal(source, previousSource) <= 0;
     }
 
+    private static bool Numbered(string role) =>
+        role.Length == 8 && role.StartsWith("battery", StringComparison.Ordinal) && role[7] is >= '1' and <= '8';
+
+    private static bool ExplicitPart(string source, string role) =>
+        role is "left" or "right" or "case" || source == "bluetooth-bas" && Numbered(role);
+
+    private static bool WindowsSet(string source) => source is "windows-pnp" or "bluetooth-bas" or "windows-gamepad";
+
+    // Windows publishes a complete set of numbered BAS characteristics or a
+    // single fallback main value. They are alternative views of one endpoint.
+    // Other providers may deliver individual parts and must keep their history.
+    private bool AcceptWindowsSet(Endpoint endpoint, PeripheralDeviceSnapshot item)
+    {
+        List<string>? retired = null;
+        foreach (var (role, sample) in _roles)
+        {
+            if (sample.ValueOwner is { } owner && owner != endpoint) continue;
+            if (!WindowsSet(sample.Source) || role != "main" && !Numbered(role)) continue;
+            if (item.Batteries.Any(b => b.Role == role)) continue;
+            if (item.Stale || item.State != "online" || !item.HasReading ||
+                !Wins(item.UpdatedAt, item.Source, sample.UpdatedAt, sample.Source)) return false;
+            (retired ??= []).Add(role);
+        }
+        if (retired is not null)
+            foreach (var role in retired) _roles.Remove(role);
+        return true;
+    }
+
     internal void Observe(Endpoint endpoint, PeripheralDeviceSnapshot item)
     {
+        if (WindowsSet(item.Source) && item.Batteries.All(b => b.Role == "main" || Numbered(b.Role)) &&
+            !AcceptWindowsSet(endpoint, item)) return;
         foreach (var reading in item.Batteries.Take(MaximumRoles))
             if (reading.HasValue || reading.Charging.HasValue || Sample.IsMissingPart(item, reading))
                 Merge(Sample.From(item, reading, endpoint));
@@ -73,7 +104,7 @@ internal sealed class PeripheralReadings
 
         var merged = old;
         var clearsPart = incoming.UpdatedAt.HasValue && !incoming.Reading.HasValue &&
-            incoming.Reading.Role is "left" or "right" or "case" && incoming.Source == old.Source;
+            incoming.Source == old.Source && ExplicitPart(incoming.Source, role);
         var freshValue = (incoming.Reading.HasValue || clearsPart) &&
             Wins(incoming.UpdatedAt, incoming.Source, old.UpdatedAt, old.Source);
         if (freshValue)

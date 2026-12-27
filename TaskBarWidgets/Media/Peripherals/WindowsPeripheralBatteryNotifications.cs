@@ -206,8 +206,14 @@ internal sealed partial class WindowsPeripheralBatteryProvider
             foreach (var (key, reading) in readings)
                 if (reading.Percentage.HasValue) Accept(state, key, reading.Percentage.Value, false);
         }
+        return CurrentBasReading(id);
+    }
+
+    private PeripheralDeviceSnapshot? CurrentBasReading(string id)
+    {
         lock (_notificationSync)
-            return IsCurrent(state) && state.Snapshot.Batteries.Any(b => b.Percentage.HasValue) ? state.Snapshot : null;
+            return _leases.TryGetValue(id, out var state) && IsCurrent(state) && state.Lease?.Connected == true &&
+                state.Snapshot.HasReading ? state.Snapshot : null;
     }
 
     private void StopNotifications()
