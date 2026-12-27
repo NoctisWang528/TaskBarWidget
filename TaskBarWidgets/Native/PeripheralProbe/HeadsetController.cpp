@@ -593,7 +593,9 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
             if(!SendOnce(initialize,[&](){return io.Send(Request(c));}))return {};
             result=io.Wait(decode,2000);
         }
-        if(!result||result->state!="online")return result;
+        // Luna's dedicated battery report may only be sent once, unlike
+        // the repeating state reports of the other controllers.
+        if(!result||result->state!="online"||p=="amazon_luna")return result;
         return io.Wait(decode,1400);
     }
     std::optional<Reading> result;
@@ -807,6 +809,10 @@ void OfflineSelfTests()
     b[14]=101;check(!DecodeBattery(c,b),"8BitDo 202F out-of-range level accepted");
     auto zero202f=Packet(15,{3});check(!DecodeBattery(c,zero202f),"8BitDo 202F zero level accepted");
     c=candidate("amazon_luna");b=Packet(2,{0x04,0x80});auto luna=DecodeBattery(c,b);check(luna&&luna->percentage==50&&luna->charging.has_value()&&!*luna->charging&&luna->estimated,"Luna Bluetooth estimate");
+    auto btLuna=c;btLuna.vid=0x0171;btLuna.path="bth#vid&0171";
+    check(KnownIdentity(0x0171,0x0419)&&Admit(btLuna)&&Request(btLuna).empty(),"Luna Bluetooth vendor ID");
+    checkValue(btLuna,b,50);
+    btLuna.path="usb#vid_0171";check(!Admit(btLuna),"Luna Bluetooth vendor on USB");
     check(Request(c).empty(),"Luna must be passive");check(!DecodeBattery(c,Packet(1,{0x04})),"Luna short report accepted");
     check(!DecodeBattery(c,Packet(10,{0x04,0x80})),"Luna USB-sized report accepted as battery");check(!DecodeBattery(c,Packet(2,{0x01,0x80})),"Luna wrong report accepted");
     check(!DecodeBattery(c,Packet(65,{0x04,0x80})),"Luna report beyond caps accepted");auto fullLuna=DecodeBattery(c,Packet(2,{0x04,255}));check(fullLuna&&fullLuna->percentage==100,"Luna full scale");
