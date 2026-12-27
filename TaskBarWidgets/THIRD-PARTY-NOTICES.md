@@ -124,6 +124,13 @@ Peripheral battery ROG / Republic of Gamers, Razer, Xiaomi and Apple marks (`Nat
 
 ## VigilWatt peripheral protocols
 
+Additional passive keyboard rules are adapted from
+[VigilWatt 6be06a1](https://github.com/evren-oct/vigil-watt/tree/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins)
+under [MIT](licenses/MIT.txt), Copyright (c) 2026 evren. Thanks to YyingnLL
+and Raven3000 for the LANGTU T98 and ilovbee B98 observations. These integrations
+use only existing status reports. The pinned base import remains unchanged.
+
+
 Peripheral acquisition reuses reviewed components from [evren-oct/vigil-watt](https://github.com/evren-oct/vigil-watt/tree/4df830043296760f5d5c273f4cdc0ea9456c4bc7), MIT, Copyright (c) 2026 evren. The license notice and pinned source are recorded in [licenses/MIT.txt](licenses/MIT.txt). Original snapshots, contributor acknowledgments and adaptation patches remain separately auditable in the source tree under `Dependencies/VigilWatt/`. The peripheral battery settings page links to the project in appreciation of its open-source contributors.
 
 ## AF-Media-Bar upstream snapshot notice

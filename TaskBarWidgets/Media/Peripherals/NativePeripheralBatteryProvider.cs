@@ -112,7 +112,7 @@ internal sealed class NativePeripheralBatteryProvider(string applicationRoot, bo
             // they never extend the total budget indefinitely.
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             var budget = selectedIds.Sum(id => _known.GetValueOrDefault(id)?.Source switch
-                { "hidpp20" => 20, "razer-dock" => 30, _ => 5 });
+                { "hidpp20" => 20, "razer-dock" => 30, "langtu-t98-status" => 7, _ => 5 });
             timeout.CancelAfter(TimeSpan.FromSeconds(operation == "discover" ? (vigilWatt ? 60 : 15) : Math.Clamp(budget, 8, 60)));
             await _process!.StandardInput.WriteLineAsync(request.AsMemory(), timeout.Token).ConfigureAwait(false);
             await _process.StandardInput.FlushAsync(timeout.Token).ConfigureAwait(false);

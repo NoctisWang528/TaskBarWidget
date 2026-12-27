@@ -72,7 +72,7 @@ struct Profile
     bool wired;
     const char* name;
 };
-// Finite identities extracted from DB179. This is battery permission, never a brand grant.
+// Exact VID/PID and collection constraints. No vendor-wide grants.
 static const Profile profiles[] = {
 #include "Catalog.inc"
 };
@@ -174,6 +174,12 @@ Protocol Classify(Candidate& c)
         case Protocol::X23Passive: accept = c.input == 32 && c.layout.Has(Report::Input, 4, 32); break;
         case Protocol::Blackshark: accept = Io(c, 2, 64); break;
         case Protocol::Xiberia: accept = Io(c, 0x55, 64); break;
+        case Protocol::IlovbeeStatus:
+            accept = c.input == 20 && c.output == 20 && !c.feature && c.layout.Has(Report::Input, 0x13, 20);
+            break;
+        case Protocol::LangtuStatus:
+            accept = c.input == 65 && c.output == 65 && c.layout.Has(Report::Input, 0, 64);
+            break;
         case Protocol::F87Passive: accept = c.input == 20 && c.layout.Has(Report::Input, 0x13, 20); break;
         case Protocol::DeluxPassive: accept = c.input >= 5 && c.input <= 64 && c.layout.Has(Report::Input, 3, c.input); break;
         case Protocol::Rainy75:
@@ -189,6 +195,7 @@ Protocol Classify(Candidate& c)
         c.name = p.protocol == Protocol::Razer && RazerProductName(c.usbProduct) ? c.usbProduct : p.name;
         c.kind = p.protocol == Protocol::RazerDock ? "unknown" :
             p.protocol == Protocol::Blackshark || p.protocol == Protocol::Xiberia || p.protocol == Protocol::Pelta ? "headset" :
+            p.protocol == Protocol::IlovbeeStatus || p.protocol == Protocol::LangtuStatus ||
             p.protocol == Protocol::F87Passive || p.protocol == Protocol::Rainy75 || p.protocol == Protocol::Irok || p.protocol == Protocol::Langtu ? "keyboard" : "mouse";
         return c.protocol;
     }
@@ -309,6 +316,8 @@ const char* ProtocolName(Protocol p)
     case Protocol::N9Serial: return "atk-n9-serial";
     case Protocol::SonyH9: return "sony-h9-serial";
     case Protocol::Gaia: return "gaia-rfcomm";
+    case Protocol::IlovbeeStatus: return "ilovbee-b98-status";
+    case Protocol::LangtuStatus: return "langtu-t98-status";
     case Protocol::F87Passive: return "fa09-passive";
     case Protocol::DeluxPassive: return "delux-passive";
     case Protocol::Rainy75: return "rainy75-get1a";
@@ -375,6 +384,15 @@ Query BatteryQuery(const Candidate& c, unsigned field)
     case Protocol::OHub:
         packet(128, {23,0,0,0,67,0,0,0,23,0,0,0,135,0,0,0,0,0,0,0,0,0,0,0,1}); break;
     case Protocol::Gaia: packet(8, {0xff,1,0,0,0x2e,0x50,0x22,6}); break;
+    case Protocol::IlovbeeStatus:
+    case Protocol::LangtuStatus:
+        // T98 emits a heartbeat roughly every 5.5 s. Requiring a second
+        // heartbeat exceeds the controller timeout even on a healthy link.
+        q.transport = Transport::Passive;
+        q.replyLength = c.input;
+        q.waitMs = c.protocol == Protocol::LangtuStatus ? 6200 : 3500;
+        q.samples = 1;
+        break;
     case Protocol::F87Passive: q.transport = Transport::Passive; q.replyLength = 20; q.waitMs = 1500; break;
     case Protocol::DeluxPassive: q.transport = Transport::Passive; q.replyLength = c.input; q.waitMs = 1500; break;
     case Protocol::Rainy75: packet(64,{4,0x20,0,0x1a,6,0,0,0}); break;
@@ -477,8 +495,12 @@ std::optional<Reading> Decode(const Candidate& c, const Bytes& raw, unsigned fie
     case Protocol::Gaia:
         if (b.size() != 9 || !Prefix(b,{0xff,1,0,1,0x2e,0x50,0x23,6})) return {};
         return percentage(b[8]);
+    case Protocol::IlovbeeStatus:
     case Protocol::F87Passive:
-        if (b.size()!=20 || !Prefix(b,{0x13,0x0a,1,0,4,5}) || (std::accumulate(b.begin(),b.begin()+19,0u)&255)!=b[19]) return {};
+        if (b.size() != 20 || !Prefix(b, {0x13,0x0a,1,0,4,5}) ||
+            (std::accumulate(b.begin(), b.begin() + 19, 0u) & 255) != b[19]) return {};
+        // On B98 only, a charger transition can report a spurious 100%.
+        if (c.protocol == Protocol::IlovbeeStatus && (b[7] & 1)) return {};
         return percentage(b[6]);
     case Protocol::DeluxPassive:
     {
@@ -497,6 +519,11 @@ std::optional<Reading> Decode(const Candidate& c, const Bytes& raw, unsigned fie
         unsigned state=b[3],value=b[1];if(state>1){state=b[4];value=b[2];}
         if(state>1||b[0]>1||value>100)return {};if(state==1)return Sleep();return percentage(value);
     }
+    case Protocol::LangtuStatus:
+        if (b.size() == 65 && b[0] == 0) b.erase(b.begin());
+        if (b.size() != 64 || !Prefix(b, {0xaa,0x55,0xcc,0x33,0x0e}) || b[6] != 1 ||
+            std::any_of(b.begin() + 7, b.end(), [](auto v) { return v != 0; })) return {};
+        return percentage(b[5]);
     case Protocol::Langtu:
         if(b.size()!=64||!Prefix(b,{0xaa,0x55,0xcc,0x33,0x0e})||b[6]==0)return {};
         if(b[6]!=1&&b[6]!=3)return {};return percentage(b[5]);

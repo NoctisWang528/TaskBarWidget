@@ -658,7 +658,7 @@ std::optional<Reading> Read(Channel& channel, yyjson_val* id, std::set<std::stri
     // Feature-only collections can reject ReadFile even though GetFeature works.
     if (RequiresInputDrain(query.transport) && !Drain(hid.value, c.input)) return fail("input-drain-failed");
     std::optional<Reading> result;
-    for (unsigned round = 0; round < 2; ++round)
+    for (unsigned round = 0; round < query.samples; ++round)
     {
         Event(id, "progress", "hid-path:v1|" + c.path);
         auto next = Exchange(hid.value, c, 0, send && (!once || !round));

@@ -188,3 +188,7 @@
 {0x1a2c, 0x8fff, Protocol::Langtu, -1, 0xff01, 65281, 0, false, "T75 / H87 shared receiver"},
 {0x0b05, 0x1b84, Protocol::Pelta, -1, 0xff00, 1, 0, false, "ROG PELTA"},
 {0x0b05, 0x1afa, Protocol::Pelta, 3, 0xff00, 1, 0, false, "ROG Delta II"},
+// Passive status channels adapted from VigilWatt 6be06a1 (MIT). Shared PIDs
+// describe the receiver, never a paired model or permission to issue a query.
+{0x258a, 0x01bb, Protocol::IlovbeeStatus, 1, 0xff02, 2, 0, false, "2.4G keyboard (B98)"},
+{0x1a2c, 0x8fff, Protocol::LangtuStatus, 0, 0xff02, 2, 0, false, "2.4G keyboard (T98)"},

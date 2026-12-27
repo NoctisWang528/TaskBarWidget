@@ -394,11 +394,52 @@ void Tests()
     for(unsigned i=0;i<19;++i)b[19]=static_cast<unsigned char>(b[19]+b[i]);
     r=Decode(c,b);Check(r&&r->percentage==72&&!r->charging,"FA09 battery event checksum");
     b[5]=2;Check(!Decode(c,b),"FA09 connection event is not battery");
+    {
+        auto board = Mouse(Protocol::None);
+        board.pointer = false; board.keyboard = true; board.vid = 0x258a; board.pid = 0x01bb;
+        board.input = board.output = 20; board.layout.bytes = {{{Report::Input, 0x13}, 20}};
+        Check(Classify(board) == Protocol::IlovbeeStatus && board.kind == "keyboard", "B98 collection");
+        const auto b98 = BatteryQuery(board);
+        Check(b98.packet.empty() && b98.transport == Transport::Passive && b98.samples == 1, "B98 input only");
+        Bytes event(20, 0);
+        auto buildEvent = [&](unsigned type, unsigned level, unsigned flags)
+        {
+            event[0] = 0x13; event[1] = 10; event[2] = 1; event[4] = 4;
+            event[5] = static_cast<unsigned char>(type); event[6] = static_cast<unsigned char>(level);
+            event[7] = static_cast<unsigned char>(flags); event[19] = 0;
+            for (unsigned i = 0; i < 19; ++i) event[19] = static_cast<unsigned char>(event[19] + event[i]);
+            return Decode(board, event);
+        };
+        auto v = buildEvent(5, 0, 0);
+        Check(v && v->percentage == 0 && !v->charging, "B98 true zero");
+        Check(!buildEvent(2, 0, 0) && !buildEvent(2, 1, 0), "B98 power events are not levels");
+        Check(!buildEvent(5, 100, 1) && !buildEvent(5, 101, 0), "B98 charger edge or out of range");
+        v = buildEvent(5, 77, 0);
+        Check(v && v->percentage == 77, "B98 status");
+        event[19] ^= 1; Check(!Decode(board, event), "B98 checksum");
+        board.feature = 8;
+        Check(Classify(board) == Protocol::None, "shared 01BB with another descriptor");
+        board.vid = 0x1a2c; board.pid = 0x8fff; board.mi = 0; board.feature = 0;
+        board.input = board.output = 65; board.layout.bytes = {{{Report::Input, 0}, 64}};
+        Check(Classify(board) == Protocol::LangtuStatus && board.kind == "keyboard", "T98 channel");
+        const auto t98 = BatteryQuery(board);
+        Check(t98.packet.empty() && t98.transport == Transport::Passive && t98.samples == 1 &&
+            t98.waitMs >= 5500 && t98.waitMs < 7000, "T98 one passive heartbeat");
+        Bytes frame {0xaa,0x55,0xcc,0x33,0x0e,73,1}; frame.resize(64);
+        v = Decode(board, frame);
+        Check(v && v->percentage == 73 && !v->charging, "T98 status");
+        frame.insert(frame.begin(), 0); v = Decode(board, frame);
+        Check(v && v->percentage == 73, "T98 native leading zero");
+        frame[6] = 255; Check(!Decode(board, frame), "T98 transition sentinel");
+        frame[6] = 84; frame[5] = 9; Check(!Decode(board, frame), "T98 foreign command");
+        board.mi = 3; board.page = board.usage = 0xff01; board.input = 4;
+        Check(Classify(board) == Protocol::None, "T98 silent notification collection");
+    }
     // Every decoder rejects every truncated packet; random bytes never escape bounds.
     for(auto protocol : {Protocol::Compx,Protocol::Nordic,Protocol::Razer,Protocol::Rog,Protocol::RogStandard,
         Protocol::Mhub,Protocol::MhubV2,Protocol::Sonix,Protocol::Incott,Protocol::Rapoo,Protocol::X23,
         Protocol::X23Passive,Protocol::Steelseries,Protocol::Blackshark,Protocol::Xiberia,Protocol::N9Serial,
-        Protocol::OHub,Protocol::Gaia,Protocol::F87Passive,Protocol::DeluxPassive,Protocol::Rainy75,Protocol::Irok,Protocol::Langtu,Protocol::Pelta})
+        Protocol::OHub,Protocol::Gaia,Protocol::IlovbeeStatus,Protocol::LangtuStatus,Protocol::F87Passive,Protocol::DeluxPassive,Protocol::Rainy75,Protocol::Irok,Protocol::Langtu,Protocol::Pelta})
     {
         c.protocol=protocol;
         for(unsigned size=0;size<=130;++size)

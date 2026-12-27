@@ -54,6 +54,10 @@ SOFTWARE.
 
 ## VigilWatt protocol attribution
 
+Additional profiles from https://github.com/evren-oct/vigil-watt/tree/6be06a18510b8741f160e384764a107b79103273
+Copyright (c) 2026 evren. Adapted for strict, demand-driven input handling.
+
+
 Source: https://github.com/evren-oct/vigil-watt
 Pinned revision: `4df830043296760f5d5c273f4cdc0ea9456c4bc7`
 Copyright (c) 2026 evren. Original MIT license: see MIT.txt in this directory.

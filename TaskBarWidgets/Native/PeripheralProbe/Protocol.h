@@ -14,7 +14,7 @@ enum class Report { Input, Output, Feature };
 enum class Protocol { None, Standard, Compx, Nordic, Hidpp, Razer, Rog, RogStandard,
     Mhub, MhubV2, Sonix, Incott, Rapoo, X23, X23Passive, Steelseries, Blackshark, Xiberia,
     OHub, N9Serial, SonyH9, Gaia, F87Passive, DeluxPassive, Rainy75, Irok, Langtu, Pelta, ExtraKeyboard,
-    KeyboardAdvanced, HeadsetController, ExtraMouse, RazerDock };
+    KeyboardAdvanced, HeadsetController, ExtraMouse, RazerDock, IlovbeeStatus, LangtuStatus };
 struct Layout
 {
     bool valid = false;
@@ -54,6 +54,7 @@ struct Query
     Bytes packet;
     unsigned replyLength = 0;
     unsigned waitMs = 1200;
+    unsigned samples = 2;
 };
 bool KnownIdentity(unsigned vid, unsigned pid);
 bool NeedsDescriptor(unsigned vid, unsigned pid);
