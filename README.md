@@ -79,6 +79,8 @@ The app uses Windows battery properties, Bluetooth LE Battery Service, standard 
 
 The inventory counts protocol records. One product may have several records, and a receiver can serve multiple products. Only entries with evidence describe hardware observations. Select **查询兼容性** in the peripheral settings to open the bundled offline index in your browser. It accepts model names, protocol names and Windows identifiers such as `HID\VID_3151&PID_402D`.
 
+**Missing a device or seeing it twice?** Wake it, check whether it is using Bluetooth, a receiver or a cable, then choose **刷新设备**. Check the matching connection in the list. If the problem persists, **设备支持与诊断 → 导出诊断** saves a local JSON report with the matching and merge decisions. Review it before sharing. Include the model, connection and what happened. The app does not upload the report.
+
 ## Quick cards
 
 Arrange six cards in one or two columns. Drag a card, use its menu or press Alt + arrow keys to reorder it. In Settings, choose Mica, Liquid Glass or a solid background, then adjust animation speed and frame rate. Resident mode keeps the cards ready. On-demand mode releases hidden card windows and graphics resources after ten minutes. Both modes stop desktop capture as soon as the cards close and release the glass capture buffers after 30 seconds.
