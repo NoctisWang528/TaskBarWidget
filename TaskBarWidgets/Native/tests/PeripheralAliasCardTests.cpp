@@ -56,12 +56,20 @@ void TestPeripheralAliasesAndLayout(Cards::Graphics& graphics)
     RequireAliasCard(!opening.CanDisplay(Kind::PeripheralBattery), "pending readings cannot override card opt-out");
 
     Snapshot snapshot;
+    const std::optional<int> readings[] = {1, 0, std::nullopt, 100, 99};
     for (int i = 0; i < 5; ++i)
     {
         PeripheralDevice device;
         device.id = std::wstring(32, wchar_t(L'a' + i)); device.name = L"Fixture mouse";
         device.canRead = device.showInCard = true; device.kind = L"mouse"; device.state = L"online";
-        device.batteries.push_back({L"main", 75, L"", false, false});
+        device.updatedAt = L"2026-10-20T12:00:00Z";
+        device.batteries.push_back({L"main", readings[i], L"", false, false});
+        if (i == 4)
+        {
+            device.state = L"disconnected";
+            device.stale = true;
+            device.canRead = false;
+        }
         snapshot.peripheralBattery.devices.push_back(device);
     }
     for (const auto* mode : {L"compact", L"detailed"})
@@ -116,8 +124,50 @@ void TestPeripheralAliasesAndLayout(Cards::Graphics& graphics)
             for (UINT y = UINT(Layout::PagingTop(height) * scale); y < UINT((height - Layout::Padding) * scale); ++y)
                 for (UINT x = UINT(16 * scale); x < UINT(368 * scale); ++x)
                     painted += pixels.bits[y * pixels.pitch + x * 4 + 3] != 0;
-            readback->Unmap();
+            // With a transparent clear the track is translucent and progress is opaque in every theme.
+            // Sample immediately before/after noon and opposite the start, away from the device glyph.
+            struct RingAlpha { BYTE before, after, bottom; };
+            RingAlpha rings[3]{};
+            const bool compact = snapshot.peripheralBattery.mode == L"compact";
+            if (compact)
+            {
+                for (int item = 0; item < visible; ++item)
+                {
+                    const auto& tile = regions.Find(610 + item)->bounds;
+                    const UINT x = UINT((tile.left + tile.right) * .5f * scale);
+                    const UINT top = UINT((tile.top + 2) * scale), bottom = UINT((tile.top + 46) * scale);
+                    const auto alpha = [&](UINT px, UINT py) { return pixels.bits[py * pixels.pitch + px * 4 + 3]; };
+                    rings[item] = {alpha(x - 1, top), alpha(x, top), alpha(x, bottom)};
+                }
+            }
+            winrt::check_hresult(readback->Unmap());
             RequireAliasCard(painted > 10, "paging paints at the natural height in light/dark/high contrast at every DPI");
+            if (!compact) continue;
+            // Endpoints can partially cover the adjacent pixel. Require the gap/mark to
+            // differ from the ink on the other side of noon on both D3D rasterizers.
+            const auto gap = [](const RingAlpha& r) { return r.before > 0 && r.after > r.before + 40; };
+            const auto track = [](BYTE alpha) { return alpha > 0 && alpha < 128; };
+            if (page == 0)
+            {
+                RequireAliasCard(gap(rings[0]) && rings[0].after > 128 && track(rings[0].bottom),
+                    "one percent starts clockwise at noon without rounding down to zero");
+                for (int item : {1, 2})
+                    RequireAliasCard(track(rings[item].before) && track(rings[item].after) && track(rings[item].bottom),
+                        "zero and unknown have an empty track");
+                RequireAliasCard(regions.Find(611)->name.find(L"0%") != std::wstring::npos &&
+                    regions.Find(612)->name.find(L"%") == std::wstring::npos &&
+                    regions.Find(612)->name.find(L"—") != std::wstring::npos, "zero and unknown stay distinct");
+            }
+            else
+            {
+                RequireAliasCard(rings[0].before > 128 && rings[0].after > 128 && rings[0].bottom > 128,
+                    "full battery closes the ring at noon");
+                const auto& cached = regions.Find(611)->name;
+                RequireAliasCard(gap(rings[1]) && rings[1].after > 128 && rings[1].bottom > 128 &&
+                    cached.find(L"99%") != std::wstring::npos && cached.find(L"已断开") != std::wstring::npos &&
+                    cached.find(L"保留上次读数") != std::wstring::npos,
+                    "visible disconnected device keeps its last reading and the one percent gap");
+            }
         }
     }
     std::cout << "Peripheral card v1/v2 alias validation and natural layout/paging/keyboard regions passed.\n";

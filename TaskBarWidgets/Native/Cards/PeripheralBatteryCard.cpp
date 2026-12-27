@@ -1,6 +1,7 @@
 #include "CardPch.h"
 #include "CardDraw.h"
 #include <cwctype>
+#include <numbers>
 
 namespace Cards::Paint
 {
@@ -179,18 +180,38 @@ namespace Cards::Paint
         void Ring(ID2D1DeviceContext* context, float x, float y, float radius,
             const PeripheralBatteryReading* battery, const Draw::Palette& palette, const CardEnvironment& environment)
         {
-            const float ratio = battery && battery->percentage ? *battery->percentage / 100.f : -1;
-            const auto color = battery ? BatteryColor(*battery, palette, environment) : palette.secondary;
-            // A fixed vector path: no timer, spinning indicator or invented percentage for missing data.
-            constexpr int segments = 64;
-            for (int i = 0; i < segments; ++i)
+            auto& graphics = *environment.graphics;
+            constexpr float stroke = 2.f;
+            const auto circle = D2D1::Ellipse({x, y}, radius, radius);
+            const int percent = battery ? battery->percentage.value_or(-1) : -1;
+            if (percent < 100)
             {
-                const float a = -1.5707963f + i * 6.2831853f / segments;
-                const float b = a + 6.2831853f / segments;
-                Draw::Line(context, {x + std::cos(a) * radius, y + std::sin(a) * radius},
-                    {x + std::cos(b) * radius, y + std::sin(b) * radius},
-                    ratio >= (i + 1.f) / segments ? color : palette.track, 2);
+                const auto track = graphics.Brush(context, palette.track);
+                if (track) context->DrawEllipse(circle, track.Get(), stroke);
             }
+            if (!battery || percent <= 0) return;
+
+            const auto ink = graphics.Brush(context, BatteryColor(*battery, palette, environment));
+            if (!ink) return;
+            if (percent == 100)
+            {
+                context->DrawEllipse(circle, ink.Get(), stroke);
+                return;
+            }
+
+            // A single clockwise arc from noon. Flat caps preserve both the 1% mark and the 99% gap.
+            ID2D1Factory* factory = graphics.D2DFactory();
+            Microsoft::WRL::ComPtr<ID2D1PathGeometry> path;
+            Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+            if (!factory || FAILED(factory->CreatePathGeometry(path.GetAddressOf())) ||
+                FAILED(path->Open(sink.GetAddressOf()))) return;
+            const float angle = percent * (std::numbers::pi_v<float> / 50.f);
+            const D2D1_POINT_2F end{x + radius * std::sin(angle), y - radius * std::cos(angle)};
+            sink->BeginFigure({x, y - radius}, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink->AddArc(D2D1::ArcSegment(end, D2D1::SizeF(radius, radius), 0.f,
+                D2D1_SWEEP_DIRECTION_CLOCKWISE, percent > 50 ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            if (SUCCEEDED(sink->Close())) context->DrawGeometry(path.Get(), ink.Get(), stroke);
         }
     }
 
