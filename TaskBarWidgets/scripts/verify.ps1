@@ -26,6 +26,7 @@ Push-Location $productRoot
 try {
     & "$PSScriptRoot/check-boundaries.ps1"
     & "$PSScriptRoot/check-licenses.ps1"
+    Invoke-Regression 'public-document-links' { python -B scripts/check-doc-links.py }
     Invoke-Regression 'peripheral-inventory' { python -B scripts/generate-peripheral-compatibility.py --check }
     Invoke-Regression 'peripheral-inventory-tests' { python -B scripts/peripheral_compatibility.tests.py }
     Invoke-Regression 'peripheral-glyphs' { python -B scripts/generate-peripheral-glyphs.py --check }
