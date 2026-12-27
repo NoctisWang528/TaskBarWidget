@@ -381,7 +381,9 @@ namespace Cards
         }
 
         void Run(std::promise<bool> ready);
+        const MaterialSettings& Material() const { return previewMica ? previewMaterial : config.material; }
         bool EnsureGraphics();
+        void ReleaseCardGraphics();
         CardEnvironment BuildEnvironment();
         void CreateCards();
         void PlaceGroup(bool animate, bool showAll, bool reflow = false);
@@ -491,11 +493,16 @@ namespace Cards
 
     bool CardHost::Impl::EnsureGraphics()
     {
+        const auto preferred = Graphics::DriverFor(Material().kind);
+        // Never replace a visible HWND or interrupt a reversed exit just because
+        // a settings preview crossed the glass boundary. Migrate at a quiet open.
+        if (device && !visible && !groupMoving && graphics.Preference() != preferred)
+            ReleaseCardGraphics();
         if (device) return true;
         try
         {
             if (!compositor) compositor = winrt::Windows::UI::Composition::Compositor();
-            device = graphics.CreateGraphicsDevice(compositor, lastError);
+            device = graphics.CreateGraphicsDevice(compositor, lastError, preferred);
             if (device) return true;
         }
         catch (const winrt::hresult_error& error)
@@ -521,7 +528,7 @@ namespace Cards
         environment.highContrast = highContrast;
         environment.reducedMotion = reducedMotion;
         environment.mica = previewMica ? previewTuning : config.mica;
-        environment.material = previewMica ? previewMaterial : config.material;
+        environment.material = Material();
         if (previewMica) environment.mica.vivid = previewVivid;
         environment.fontFamily = config.font.empty() ? L"Microsoft YaHei UI" : config.font;
         return environment;
@@ -747,7 +754,7 @@ namespace Cards
         if ((!visible && !groupMoving) || Offscreen() || highContrast || shuttingDown ||
             !graphics.Ready() || !device || (!cardGlass && !popupGlass))
         {
-            const auto& material = previewMica ? previewMaterial : config.material;
+            const auto& material = Material();
             StopBackdrop(false, false, material.kind != MaterialKind::LiquidGlass || highContrast ||
                 Offscreen() || shuttingDown || !graphics.Ready() || !device);
             return;
@@ -1439,15 +1446,15 @@ namespace Cards
         startupRequests.clear();
         CancelWarmup();
         StopGroupMotion(false);
-        StopBackdrop(false, false, true);
+        ReleaseCardGraphics();
+    }
+
+    void CardHost::Impl::ReleaseCardGraphics()
+    {
+        StopBackdrop(true, false, true);
         groupRestBounds.clear();
-        for (auto& [kind, card] : cards)
-        {
-            UNREFERENCED_PARAMETER(kind);
-            card->Destroy();
-        }
-        cards.clear();
         popup.reset();
+        cards.clear(); // Each CardWindow owns its HWND and detaches the visual tree.
         device = nullptr;
         graphics.TrimResources();
         graphics.Release();
@@ -1489,6 +1496,7 @@ namespace Cards
     void CardHost::Impl::ConfigurationChanged()
     {
         warmupConfigReady = true;
+        if (startupWarmup && !device) EnsureGraphics();
         if (UsesPipe() && !startupWarmup && (visible || !config.OnDemand()) &&
             config.IsEnabled(Kind::Traffic) && !snapshot.traffic.maxWeeksBack) RequestTraffic();
         if (config.OnDemand() && !startupWarmup) CancelWarmup();
@@ -1704,9 +1712,7 @@ namespace Cards
             {
                 const bool restore = visible;
                 HideAll(L"device-lost", false);
-                StopBackdrop(true, false, true);
-                popup.reset(); cards.clear(); device = nullptr;
-                graphics.OnDeviceLost();
+                ReleaseCardGraphics();
                 if (restore) ShowCards();
                 else ScheduleWarmup();
                 break;
@@ -2408,9 +2414,8 @@ namespace Cards
 
         if (UsesPipe()) client.Start(window);
         DetectEnvironment();
-        // Initial setup overlaps the backend handshake, including on an early
-        // toggle. Commands posted meanwhile keep their original order.
-        EnsureGraphics();
+        // The first configuration chooses the rasterizer. An earlier explicit
+        // open can still initialize immediately with the current defaults.
 
         MSG message{};
         for (;;)
@@ -2444,23 +2449,13 @@ namespace Cards
         }
 
         // Teardown: stop producers first, then release device-bound resources.
-        StopBackdrop(true, false, true);
-        if (backdropTimer) { CloseHandle(backdropTimer); backdropTimer = nullptr; }
         CancelWarmup();
         StopGroupMotion(false);
         if (groupTimer) { CloseHandle(groupTimer); groupTimer = nullptr; }
         client.Stop();
         UninstallHooks();
-        popup.reset();
-        for (auto& [kind, card] : cards)
-        {
-            UNREFERENCED_PARAMETER(kind);
-            card->Destroy();
-        }
-        cards.clear();
-        device = nullptr;
-        graphics.Release();
-        compositor = nullptr;
+        ReleaseCardGraphics();
+        if (backdropTimer) { CloseHandle(backdropTimer); backdropTimer = nullptr; }
         if (window)
         {
             SetWindowLongPtrW(window, GWLP_USERDATA, 0);

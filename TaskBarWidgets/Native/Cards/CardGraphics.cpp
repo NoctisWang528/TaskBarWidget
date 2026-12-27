@@ -9,6 +9,7 @@ namespace
         { 0x8c, 0x58, 0x1d, 0x7f, 0x93, 0xe7, 0xa6, 0xa5 } };
 }
 #include "CardGraphics.h"
+#include "CardTypes.h"
 #include "CardIcons.h"
 
 #include <cryptuiapi.h>
@@ -124,11 +125,12 @@ namespace Cards
         return info.CurrentUsage;
     }
 
-    void Graphics::OnDeviceLost()
+    D3D_DRIVER_TYPE Graphics::DriverFor(MaterialKind material)
     {
-        // Device loss invalidates every bitmap built on it; the host rebuilds the
-        // stack and repaints from the last snapshot.
-        Release();
+        // Only live refraction consumes monitor textures on every frame. For
+        // Mica/solid, DWM composites the motion and D2D rasterizes small, mostly
+        // static surfaces. WARP avoids a second vendor device and its cold start.
+        return material == MaterialKind::LiquidGlass ? D3D_DRIVER_TYPE_HARDWARE : D3D_DRIVER_TYPE_WARP;
     }
 
     bool Graphics::CreateFactories()
@@ -160,20 +162,21 @@ namespace Cards
         return true;
     }
 
-    bool Graphics::Initialize()
+    bool Graphics::Initialize(D3D_DRIVER_TYPE preferred)
     {
         if (ready) return true;
-        if (!CreateFactories() || !CreateDeviceResources())
+        if (!CreateFactories() || !CreateDeviceResources(preferred))
         {
             Release(); // Drop partial COM outputs before retrying, preserving diagnostic.
             return false;
         }
         diagnostic.clear();
+        preference = preferred;
         ready = true;
         return true;
     }
 
-    bool Graphics::CreateDeviceResources()
+    bool Graphics::CreateDeviceResources(D3D_DRIVER_TYPE preferred)
     {
         ComPtr<ID3D11Device> device;
         ComPtr<ID3D11DeviceContext> deviceContext;
@@ -184,7 +187,10 @@ namespace Cards
         };
         // Small card surfaces share one rendering thread. Avoid reserving an extra
         // driver worker pool. Preserve the original hardware path on unsupported drivers.
-        HRESULT result = create(D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS);
+        constexpr auto compact = D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+        HRESULT result = create(preferred, compact);
+        if (FAILED(result) && preferred != D3D_DRIVER_TYPE_HARDWARE)
+            result = create(D3D_DRIVER_TYPE_HARDWARE, compact);
         if (FAILED(result)) result = create(D3D_DRIVER_TYPE_HARDWARE);
         if (FAILED(result)) result = create(D3D_DRIVER_TYPE_WARP);
         if (FAILED(result)) { diagnostic = L"D3D11CreateDevice failed"; return false; }
@@ -206,10 +212,10 @@ namespace Cards
     }
 
     winrt::Windows::UI::Composition::CompositionGraphicsDevice Graphics::CreateGraphicsDevice(
-        const winrt::Windows::UI::Composition::Compositor& compositor, std::wstring& error)
+        const winrt::Windows::UI::Composition::Compositor& compositor, std::wstring& error, D3D_DRIVER_TYPE preferred)
     {
         error.clear();
-        if (!Initialize())
+        if (!Initialize(preferred))
         {
             error = diagnostic.empty() ? L"graphics device unavailable" : diagnostic;
             return nullptr;

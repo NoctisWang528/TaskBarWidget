@@ -27,6 +27,7 @@
 namespace Cards
 {
     enum class Symbol;
+    enum class MaterialKind;
     using SurfaceHandle = winrt::Windows::UI::Composition::CompositionDrawingSurface;
 
     // A drawing surface plus the BeginDraw/EndDraw pairing rules. The D2D context
@@ -60,12 +61,12 @@ namespace Cards
         Graphics() = default;
         ~Graphics();
 
-        // Creates the shared device stack. Safe to call repeatedly; a failed
-        // attempt is retried on the next call.
-        bool Initialize();
+        // A successful device keeps its preference until Release, including when a
+        // driver fallback was necessary. Never retry a failed driver on every frame.
+        static D3D_DRIVER_TYPE DriverFor(MaterialKind material);
+        D3D_DRIVER_TYPE Preference() const { return preference; }
+        bool Initialize(D3D_DRIVER_TYPE preferred = D3D_DRIVER_TYPE_HARDWARE);
         void Release();
-        // Drops every device-bound bitmap so the caller can rebuild and repaint.
-        void OnDeviceLost();
         // Only after full capture teardown, never for an ordinary card close.
         void TrimResources();
         uint64_t LocalVideoMemoryUsage() const;
@@ -82,7 +83,8 @@ namespace Cards
         // A graphics device is created per compositor, but all of them share the
         // one D3D device above.
         winrt::Windows::UI::Composition::CompositionGraphicsDevice CreateGraphicsDevice(
-            const winrt::Windows::UI::Composition::Compositor& compositor, std::wstring& error);
+            const winrt::Windows::UI::Composition::Compositor& compositor, std::wstring& error,
+            D3D_DRIVER_TYPE preferred = D3D_DRIVER_TYPE_HARDWARE);
 
         // Borrowed until eviction, ForgetImage or Release. Hold a ComPtr across
         // subsequent decodes (e.g. the outgoing cover during a crossfade).
@@ -119,7 +121,7 @@ namespace Cards
 
     private:
         bool CreateFactories();
-        bool CreateDeviceResources();
+        bool CreateDeviceResources(D3D_DRIVER_TYPE preferred);
         ID2D1Bitmap1* BitmapFromConverter(IWICFormatConverter* converter);
 
         Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice;
@@ -150,6 +152,7 @@ namespace Cards
         D2D1_POINT_2F maskOrigin{};
         Microsoft::WRL::ComPtr<ID2D1Effect> maskBlur;
         std::wstring diagnostic;
+        D3D_DRIVER_TYPE preference{ D3D_DRIVER_TYPE_HARDWARE };
         bool ready{ false };
     };
 

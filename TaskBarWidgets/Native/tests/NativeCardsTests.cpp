@@ -534,6 +534,20 @@ void WritePeripheralPreviews(Cards::Graphics& graphics, const wchar_t* directory
 void TestCardRenderingStability(Cards::Graphics& graphics);
 void ExportCardGallery(Cards::Graphics& graphics, const wchar_t* outputDirectory);
 void TestPeripheralAliasesAndLayout(Cards::Graphics& graphics);
+// The same paint code must meet the same pixel limits whichever device D3D supplies.
+static void CheckRenderingDrivers(Cards::Graphics& hardware)
+{
+    using namespace Cards;
+    Require(Graphics::DriverFor(MaterialKind::LiquidGlass) == D3D_DRIVER_TYPE_HARDWARE &&
+        Graphics::DriverFor(MaterialKind::Mica) == D3D_DRIVER_TYPE_WARP &&
+        Graphics::DriverFor(MaterialKind::Solid) == D3D_DRIVER_TYPE_WARP, "card driver preferences");
+    TestCardRenderingStability(hardware);
+    Graphics content;
+    Require(content.Initialize(Graphics::DriverFor(MaterialKind::Mica)), "Mica content driver");
+    TestPeripheralAliasesAndLayout(content);
+    TestCardRenderingStability(content);
+}
+
 void TestCardSnapshotOwnership();
 void TestMediaRedraw(Cards::CardEnvironment environment);
 void TestCardMaterials(Cards::CardEnvironment environment, const Cards::Snapshot& snapshot);
@@ -1315,7 +1329,7 @@ int wmain(int argc, wchar_t** argv)
             {
                 Cards::Graphics graphics;
                 Require(graphics.Initialize(), "offscreen fixture graphics initialization");
-                if (wcscmp(argv[1], L"--render-check") == 0) TestCardRenderingStability(graphics);
+                if (wcscmp(argv[1], L"--render-check") == 0) CheckRenderingDrivers(graphics);
                 else TestPeripheralAliasesAndLayout(graphics);
             }
             winrt::uninit_apartment();
@@ -1449,6 +1463,29 @@ int wmain(int argc, wchar_t** argv)
                 motion.Toggle(anchor);
                 WaitForCards(motion, 4);
                 CheckGroupMotion(motion, anchor, config);
+                auto active = ProbeWindows(L"TaskBarWidgetsCardWindow");
+                const auto sameWindows = [&] {
+                    auto current = ProbeWindows(L"TaskBarWidgetsCardWindow");
+                    std::sort(current.begin(), current.end());
+                    std::sort(active.begin(), active.end());
+                    return active == current;
+                };
+                config.material.Set(L"LiquidGlass", .35);
+                motion.ApplyConfig(config);
+                PumpFor(120);
+                Require(sameWindows() && motion.Visible(), "a live material change must preserve the visible group");
+                motion.Hide(L"material-switch");
+                WaitForCards(motion, 0);
+                WaitForHiddenCards(4);
+                motion.Show(anchor);
+                WaitForCards(motion, 4);
+                Require(!sameWindows(), "a quiet glass reopen must rebuild on the live device");
+                motion.Hide(L"material-switch");
+                WaitForCards(motion, 0);
+                config.material.Set(L"Solid", .35);
+                motion.ApplyConfig(config);
+                motion.Show(anchor);
+                WaitForCards(motion, 4);
                 motion.Stop();
             }
             appRuntime.Reset();
@@ -1642,7 +1679,7 @@ int wmain(int argc, wchar_t** argv)
             CheckCardMotion(environment, snapshot);
             TestCardSnapshotOwnership();
             TestMediaRedraw(environment);
-            TestCardRenderingStability(graphics);
+            CheckRenderingDrivers(graphics);
             {
                 Cards::CardPopup popup;
                 Require(popup.Create(GetModuleHandleW(nullptr), environment), "popup creation");

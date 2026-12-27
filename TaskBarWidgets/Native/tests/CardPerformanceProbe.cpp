@@ -112,6 +112,15 @@ namespace
     }
 }
 
+static Cards::MaterialSettings ProbeMaterial()
+{
+    Cards::MaterialSettings material;
+    wchar_t mode[32]{};
+    const DWORD length = GetEnvironmentVariableW(L"TASKBARWIDGETS_PROBE_MATERIAL", mode, ARRAYSIZE(mode));
+    if (length && length < ARRAYSIZE(mode)) material.Set(mode, .35);
+    return material;
+}
+
 // Caller owns the STA apartment and initialized process-wide WinUiRuntime.
 // Writes only outputPath, after all owned windows/graphics/dispatcher are released.
 // Throws on initialization, visibility, measurement or output failure.
@@ -124,34 +133,26 @@ void MeasureCardPerformance(const wchar_t* outputPath)
     const auto started = Clock::now();
     const auto baseline = ReadSample();
     uint64_t totalPaints{};
-    bool glassMeasurement = false;
+    const auto material = ProbeMaterial();
     double cardPreparationMs{};
     size_t trafficDays{};
     {
         Cards::Runtime runtime;
         winrt::check_hresult(runtime.Initialize());
         Cards::Graphics graphics;
-        Require(graphics.Initialize(), "Card measurement graphics initialization");
+        Require(graphics.Initialize(Cards::Graphics::DriverFor(material.kind)), "Card measurement graphics initialization");
         auto compositor = winrt::Windows::UI::Composition::Compositor();
         std::wstring error;
         auto device = graphics.CreateGraphicsDevice(compositor, error);
         Require(device != nullptr, "Card measurement composition device initialization");
         Cards::CardEnvironment environment;
         environment.graphics = &graphics;
+        environment.material = material;
         environment.compositor = compositor;
         environment.device = device;
         environment.dark = true;
         environment.reducedMotion = false;
         environment.highContrast = false;
-        // Opt-in diagnostic only; no settings/protocol mutation. This reports
-        // process CPU/visibility timing, not DWM GPU time or presented frames.
-        wchar_t materialMode[32]{};
-        if (GetEnvironmentVariableW(L"TASKBARWIDGETS_PROBE_MATERIAL", materialMode, ARRAYSIZE(materialMode)) &&
-            wcscmp(materialMode, L"LiquidGlass") == 0)
-        {
-            environment.material.Set(L"LiquidGlass", .35);
-            glassMeasurement = true;
-        }
         Services services;
         Cards::Snapshot snapshot;
         snapshot.media.title = L"Deterministic card measurement";
@@ -255,7 +256,7 @@ void MeasureCardPerformance(const wchar_t* outputPath)
         << "\"timingScope\":\"HWND visibility only; not animation completion or presented frames\","
         << "\"dwellMs\":2000,\"toggleCount\":20,\"toggleIntervalMs\":80,"
         << "\"scale\":1,\"dark\":true,\"reducedMotion\":false,\"highContrast\":false,"
-        << "\"material\":\"" << (glassMeasurement ? "LiquidGlass" : "Mica") << "\","
+        << "\"material\":\"" << Cards::WideToUtf8(Cards::IdOf(material.kind)) << "\","
         << "\"trafficDays\":" << trafficDays << ','
         << "\"cardPreparationMs\":" << cardPreparationMs << ','
         << "\"elapsedMs\":" << elapsed << ",\"baseline\":";
@@ -297,6 +298,7 @@ void MeasureCardHost(const wchar_t* outputPath, bool resident, bool naturalExpir
         return found;
     };
     Cards::Config config;
+    config.material = ProbeMaterial();
     config.resourceMode = resident ? L"Resident" : L"OnDemand";
     for (auto& [id, enabled] : config.enabled) enabled = true;
     config.SetAnimation(150, 120);
@@ -311,7 +313,8 @@ void MeasureCardHost(const wchar_t* outputPath, bool resident, bool naturalExpir
     output.imbue(std::locale::classic());
     output << std::fixed << std::setprecision(3)
         << "{\"schemaVersion\":1,\"sequence\":\"host-v1\",\"offscreen\":true,\"mode\":\""
-        << (resident ? "Resident" : "OnDemand") << "\",\"naturalIdle\":" << (naturalExpiry ? "true" : "false")
+        << (resident ? "Resident" : "OnDemand") << "\",\"material\":\"" << Cards::WideToUtf8(Cards::IdOf(config.material.kind))
+        << "\",\"naturalIdle\":" << (naturalExpiry ? "true" : "false")
         << ",\"targetFps\":120,\"speedPercent\":150,\"startMs\":" << startMs << ",\"before\":";
     WriteSample(output, before);
     output << ",\"ready\":"; WriteSample(output, ready);
