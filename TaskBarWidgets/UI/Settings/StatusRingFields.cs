@@ -341,8 +341,7 @@ public sealed partial class SettingsWindow
                     if (roles.Count == 0) roles.Add("");
                     foreach (var role in roles)
                     {
-                        var suffix = role switch { "left" => "左耳", "right" => "右耳", "case" => "充电盒",
-                            "main" or "" or "primary" => "", _ => role };
+                        var suffix = PeripheralPartLabel(role);
                         if (suffix.Length > 0) choices[id + ":" + role] = name + " · " + suffix;
                         else choices[id] = name;
                     }

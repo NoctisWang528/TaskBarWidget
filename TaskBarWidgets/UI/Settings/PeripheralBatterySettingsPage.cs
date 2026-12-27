@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using TaskBarWidgets.UI.Settings;
+using TaskBarWidgets.Contracts;
 using Windows.Foundation;
 using Windows.System;
 using Microsoft.Windows.Storage.Pickers;
@@ -56,6 +57,7 @@ public sealed partial class SettingsWindow
     {
         public required Border Surface;
         public required PathIcon Icon;
+        public string DetectedKind = "unknown";
         public string? IconKind;
         public required TextBlock Name;
         public required TextBlock Details;
@@ -469,15 +471,16 @@ public sealed partial class SettingsWindow
                     page.Rows.Add(id, row);
                 }
                 var kind = Text(device["kind"]);
-                var type = TaskBarWidgets.Contracts.PeripheralKinds.Label(kind);
+                row.DetectedKind = kind;
+                var icon = PeripheralDraft.Icon(id) ?? kind;
+                var type = PeripheralKinds.Label(kind);
                 var name = Text(device["name"]).Trim();
                 row.Name.Text = name.Length == 0 ? type : name;
                 row.Handle.DragLabel = row.Name.Text;
-                if (row.IconKind != kind)
+                if (row.IconKind != icon)
                 {
-                    row.Icon.Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(
-                        typeof(Geometry), "F0 " + PeripheralIconPaths.For(kind));
-                    row.IconKind = kind;
+                    row.Icon.Data = PeripheralIconGeometry(icon);
+                    row.IconKind = icon;
                 }
                 row.Position.Text = (index + 1).ToString();
                 row.Details.Text = PeripheralDeviceDetails(device, row.Name.Text == type ? "" : type);
@@ -489,7 +492,7 @@ public sealed partial class SettingsWindow
                 AutomationProperties.SetName(row.Visible, "在外设电量卡片中显示 " + row.Name.Text);
                 AutomationProperties.SetHelpText(row.Visible, row.Details.Text + "，" + SpokenPeripheralReading(string.Join("，", readings)));
                 AutomationProperties.SetName(row.Handle, $"{row.Name.Text}，第 {index + 1} 位，共 {order.Length} 台，拖动排序或按 Alt 加上下键调整");
-                AutomationProperties.SetName(row.More, row.Name.Text + "的排序菜单");
+                AutomationProperties.SetName(row.More, row.Name.Text + "的图标和排序选项");
                 ToolTipService.SetToolTip(row.Name, row.Name.Text);
                 ToolTipService.SetToolTip(row.Surface, PeripheralEvidence(device));
                 if (index < page.Devices.Children.Count && ReferenceEquals(page.Devices.Children[index], row.Surface)) continue;
@@ -541,10 +544,21 @@ public sealed partial class SettingsWindow
         var down = new MenuFlyoutItem { Text = "下移" };
         up.Click += (_, _) => MovePeripheralBy(page, id, -1);
         down.Click += (_, _) => MovePeripheralBy(page, id, 1);
+        var choose = new MenuFlyoutItem { Text = "更换图标…" };
+        AutomationProperties.SetAutomationId(choose, "peripheral-change-icon-" + id);
+        menu.Items.Add(choose);
+        menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(up); menu.Items.Add(down);
         var more = new Button { Content = new FontIcon { Glyph = "\uE712", FontSize = 16 }, Width = 36, Height = 36, Padding = new Thickness(0), Flyout = menu, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetAutomationId(more, "peripheral-more-" + id);
-        ToolTipService.SetToolTip(more, "上移或下移设备");
+        ToolTipService.SetToolTip(more, "更换图标或调整顺序");
+        var openIcons = false;
+        choose.Click += (_, _) => openIcons = true;
+        menu.Closed += (_, _) => {
+            if (!openIcons) return;
+            openIcons = false;
+            ShowPeripheralIcons(page, id, more);
+        };
         var caption = Copy("在卡片中显示", 13);
         caption.VerticalAlignment = VerticalAlignment.Center;
         caption.Visibility = Visibility.Collapsed;
@@ -745,12 +759,21 @@ public sealed partial class SettingsWindow
         return support + " · " + Text(device["source"], "来源未知") + " · " + updated;
     }
 
+    // BAS and standard HID use distinct stable keys for numbered batteries.
+    private static string PeripheralPartLabel(string role) => role switch
+    {
+        "left" => "左耳", "right" => "右耳", "case" => "充电盒", "main" or "primary" or "" => "",
+        _ when (role.Length == 8 && role.StartsWith("battery", StringComparison.Ordinal) ||
+            role.Length == 9 && role.StartsWith("battery ", StringComparison.Ordinal)) && role[^1] is >= '1' and <= '8'
+            => "电池 " + role[^1],
+        _ => role
+    };
+
     private static string[] PeripheralBatteryText(JsonObject device)
     {
         static string FormatPart(JsonObject battery)
         {
-            var role = Text(battery["role"]) switch {
-                "left" => "左耳", "right" => "右耳", "case" => "充电盒", "main" or "" => "", _ => Text(battery["role"]) };
+            var role = PeripheralPartLabel(Text(battery["role"]));
             var level = Text(battery["levelText"]).Trim();
             var value = level;
             if (battery["percentage"] is JsonValue percentage && percentage.TryGetValue<int>(out var number) && number is >= 0 and <= 100)

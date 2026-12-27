@@ -4,6 +4,7 @@
 #include "CardText.h"
 #include "../Ipc/NativeMediaJson.h"
 #include "../Ipc/PeripheralAliasesJson.h"
+#include "../Ipc/PeripheralPresentation.h"
 
 #include <winrt/Windows.Data.Json.h>
 
@@ -483,7 +484,8 @@ namespace Cards::Protocol
                 device.id = canonicalId;
                 if (device.id.empty() || std::any_of(state.devices.begin(), state.devices.end(),
                     [&](const auto& prior) { return prior.id == device.id; })) continue;
-                device.name = Text(item, L"name"); device.kind = Text(item, L"kind");
+                device.name = Text(item, L"name");
+                device.kind = PeripheralTaskbar::DisplayKind(Text(item, L"kind"), Text(item, L"iconKind"));
                 device.brand = Text(item, L"brand");
                 device.connection = Text(item, L"connection"); device.state = Text(item, L"state");
                 device.updatedAt = Text(item, L"updatedAt"); device.source = Text(item, L"source");

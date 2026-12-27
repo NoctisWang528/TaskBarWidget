@@ -53,6 +53,18 @@ void TestPeripheralAliasesAndLayout(Cards::Graphics& graphics)
         PeripheralBrandFrom(L"AirPods Pro", L"") == PeripheralBrand::Apple &&
         PeripheralBrandFrom(L"Beats Studio", L"apple-ble-proximity") == PeripheralBrand::Unknown,
         "legacy brand hints respect device name boundaries and shared sources");
+    PeripheralBatteryState icons;
+    RequireAliasCard(Protocol::ApplyPeripheralBatteryReply(icons, LR"({"version":2,"revision":1,"aliases":{},"devices":[
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","kind":"mouse","name":"Pad","canRead":true,"showInCard":true}]})") &&
+        icons.Visible() && icons.devices[0].kind == L"mouse", "legacy device uses detected icon");
+    auto detected = icons;
+    RequireAliasCard(Protocol::ApplyPeripheralBatteryReply(icons, LR"({"version":2,"revision":2,"aliases":{},"devices":[
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","kind":"mouse","iconKind":"gamepad","name":"Pad","canRead":true,"showInCard":true}]})") &&
+        icons.devices[0].kind == L"gamepad" && !icons.SameAppearance(detected), "changed icon invalidates visible card");
+    RequireAliasCard(Protocol::ApplyPeripheralBatteryReply(icons, LR"({"version":2,"revision":3,"aliases":{},"devices":[
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","kind":"mouse","iconKind":"obsolete","name":"Pad","canRead":true,"showInCard":true}]})") &&
+        icons.SameAppearance(detected), "unrecognized icon falls back to detected kind");
+
     PeripheralBatteryState state;
     RequireAliasCard(Protocol::ApplyPeripheralBatteryReply(state, LR"({"version":1,"revision":1,
         "devices":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Old mouse","canRead":true,"showInCard":true}]})"), "v1 compatibility");

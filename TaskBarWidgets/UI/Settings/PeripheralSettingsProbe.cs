@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using TaskBarWidgets.Contracts;
 using TaskBarWidgets.UI.Settings;
 using Windows.Graphics;
 
@@ -216,6 +218,8 @@ public sealed partial class SettingsWindow
             if (window.PeripheralDraft.Order([]).Length != 0 || window._media.Pending.ContainsKey("peripheralBattery"))
                 throw new InvalidOperationException("An unchanged drop pinned the default peripheral order.");
 
+            var iconPickerImages = await window.CheckPeripheralIconsAsync(page, mouse, outputDirectory);
+            window.SetPeripheralIcon(page, mouse, "pen");
             window.PeripheralDraft.Set("order", new[] { mouse, missing });
             page.RowsPending = true;
             // The new rank moves the anchor (earbuds) from first to second during the drag.
@@ -261,6 +265,8 @@ public sealed partial class SettingsWindow
             snapshot["devices"]!.AsArray().Add(canonicalDevice); // Old row may still be present during migration.
             await window.ReadPeripheralBatteriesAsync(session);
             AssertOrder(earbuds, canonicalMouse, keyboard);
+            if (page.Rows[canonicalMouse].IconKind != "pen" || page.Rows[canonicalMouse].DetectedKind != "mouse")
+                throw new InvalidOperationException("Icon changed identity or did not migrate to the surviving device.");
             if (page.Rows.Count != 3 || page.Rows.ContainsKey(mouse) || page.Rows[canonicalMouse].Name.Text != "无线鼠标" ||
                 page.Rows[canonicalMouse].Visible.IsOn || !window.PeripheralDraft.Order([]).SequenceEqual([earbuds, missing, canonicalMouse, keyboard]))
                 throw new InvalidOperationException("Alias migration duplicated a row or lost its pending visibility/order.");
@@ -269,10 +275,15 @@ public sealed partial class SettingsWindow
             if (submittedMedia?["peripheralBattery"] is not JsonObject submitted || Text(submitted["mode"]) != "detailed" ||
                 submittedMedia.Count != 1 || window.PeripheralDraft.Mode != "compact" || !window._media.Pending.ContainsKey("peripheralBattery"))
                 throw new InvalidOperationException("Global Apply lost the whole-object payload or a newer nested edit.");
+            if (window.PeripheralDraft.Icon(canonicalMouse) != "pen")
+                throw new InvalidOperationException("An earlier settings reply reverted the device icon.");
+            window.SetPeripheralIcon(page, canonicalMouse, null);
             saveRelease = null;
             await window.SaveAsync();
             if (window._media.Pending.Count != 0 || window.PeripheralDraft.Mode != "compact" || applyCount != 2)
                 throw new InvalidOperationException("Second global Apply did not acknowledge the preserved draft.");
+            if (window.PeripheralDraft.Icon(canonicalMouse) is not null || page.Rows[canonicalMouse].IconKind != "mouse")
+                throw new InvalidOperationException("Automatic icon restoration failed after saving.");
             if (await window.ReadPeripheralDiagnosticsReportAsync() != diagnosticReport || diagnosticReads != 1)
                 throw new InvalidOperationException("Diagnostic export did not read the report as string content.");
             if (page.Lookup is not { IsEnabled: true } || AutomationProperties.GetName(page.Lookup).Length == 0 ||
@@ -422,7 +433,7 @@ public sealed partial class SettingsWindow
                 snapshotOrderPreserved = true, unchangedDropSkipped = true, deferredDropRebased = true, lateDropIgnored = true,
                 newerEditPreserved = true, noPollingRebuild = true, unknownBatteryPreserved = true,
                 aliasMigrationPreserved = true, aliasRowsDeduplicated = true, diagnosticReportRead = true, savePickerNotOpened = true,
-                offlineLookupAvailable = true, browserLaunched = false,
+                offlineLookupAvailable = true, browserLaunched = false, iconPickerImages, iconPreferenceRoundTrip = true,
                 disconnectCallbacksIgnored = true, leaveCallbacksIgnored = true, unsubscribedOnLeave = true,
                 realHardwareOrSettingsTouched = false, probeActivated = activated, layouts, narrowPng, errorPng, emptyPng };
         }
@@ -434,6 +445,62 @@ public sealed partial class SettingsWindow
             window.LeavePeripheralBatteryPage();
             window.Shutdown();
         }
+    }
+
+    private async Task<List<string>> CheckPeripheralIconsAsync(PeripheralBatteryPage page, string id, string output)
+    {
+        var images = new List<string>();
+        var row = page.Rows[id];
+        var details = row.Details.Text;
+        if (row.More.Flyout is not MenuFlyout menu ||
+            !menu.Items.Any(item => AutomationProperties.GetAutomationId(item) == "peripheral-change-icon-" + id))
+            throw new InvalidOperationException("Missing device icon menu action.");
+        foreach (var theme in new[] { ElementTheme.Light, ElementTheme.Dark })
+        {
+            var previous = PeripheralDraft.Icon(id);
+            var target = previous is null ? "gamepad" : null;
+            var picker = PeripheralIconPicker(row, previous, kind => SetPeripheralIcon(page, id, kind));
+            // Measure the flyout content at the root origin. Page children have
+            // both a scroll transform and an entrance animation during capture.
+            var host = new Border { Child = picker, Padding = new Thickness(16), IsHitTestVisible = false,
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                RequestedTheme = theme };
+            Grid.SetRowSpan(host, _root.RowDefinitions.Count);
+            _root.Children.Add(host);
+            try
+            {
+                await Task.Delay(120);
+                _root.UpdateLayout();
+                var choices = VisualTree.Walk(picker).OfType<ToggleButton>().ToArray();
+                if (choices.Length != PeripheralKinds.Selectable.Count() + 1 ||
+                    choices.Count(button => button.IsChecked == true) != 1 ||
+                    choices.Any(button => button.ActualWidth < 60 || button.ActualHeight < 36 ||
+                        string.IsNullOrEmpty(AutomationProperties.GetName(button))) ||
+                    VisualTree.Walk(picker).OfType<PathIcon>().Count(icon => icon.ActualWidth > 0 && icon.Data != null) != choices.Length)
+                    throw new InvalidOperationException("Icon choices are incomplete, unlabelled or incorrectly selected.");
+                foreach (var element in choices.Cast<FrameworkElement>().Concat(VisualTree.Walk(picker).OfType<PathIcon>())
+                    .Concat(VisualTree.Walk(picker).OfType<TextBlock>()))
+                {
+                    var bounds = element.TransformToVisual(host).TransformBounds(
+                        new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+                    if (bounds.Left < 1 || bounds.Top < 1 || bounds.Right > host.ActualWidth - 1 ||
+                        bounds.Bottom > host.ActualHeight - 1 || element is TextBlock { IsTextTrimmed: true })
+                        throw new InvalidOperationException($"Clipped icon picker element {element.GetType().Name} at {bounds}.");
+                }
+                var image = Path.Combine(output, $"settings-peripheral-icons-{theme.ToString().ToLowerInvariant()}.png");
+                await UiLayoutProbe.CaptureAsync(host, image);
+                images.Add(image);
+                choices.Single(button => AutomationProperties.GetAutomationId(button) == "peripheral-icon-" + (target ?? "auto")).IsChecked = true;
+                if (PeripheralDraft.Icon(id) != target || row.IconKind != (target ?? "mouse") ||
+                    row.DetectedKind != "mouse" || row.Details.Text != details)
+                    throw new InvalidOperationException("Icon picker altered hardware metadata or failed to refresh the preview.");
+                UiTemplateProbe.AssertOwnedWindowsOffscreen();
+            }
+            finally { _root.Children.Remove(host); }
+        }
+        if (_media.Pending.ContainsKey("peripheralBattery"))
+            throw new InvalidOperationException("Returning to automatic mode created an unnecessary edit.");
+        return images;
     }
 
     private static async Task WaitPeripheralProbeAsync(Func<bool> condition)

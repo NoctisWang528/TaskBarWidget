@@ -1,5 +1,6 @@
 #include "CardPch.h"
 #include "CardDraw.h"
+#include "../Ipc/PeripheralPresentation.h"
 #include <cwctype>
 
 namespace Cards::Paint
@@ -48,15 +49,6 @@ namespace Cards::Paint
                 centered ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_LEADING);
         }
 
-        std::wstring Role(const std::wstring& role)
-        {
-            if (role == L"left") return L"左";
-            if (role == L"right") return L"右";
-            if (role == L"case") return L"盒";
-            if (role == L"main" || role == L"battery" || role == L"device") return L"";
-            return role;
-        }
-
         std::wstring Value(const PeripheralBatteryReading& battery)
         {
             if (!battery.percentage && battery.levelText.empty()) return L"—";
@@ -67,7 +59,7 @@ namespace Cards::Paint
 
         const PeripheralBatteryReading* PrimaryBattery(const PeripheralDevice& device)
         {
-            if (device.batteries.size() == 1 && Role(device.batteries.front().role).empty())
+            if (device.batteries.size() == 1 && PeripheralTaskbar::PartLabel(device.batteries.front().role, true).empty())
                 return &device.batteries.front();
             for (const auto& battery : device.batteries) if (battery.role == L"main") return &battery;
             return nullptr; // Independent roles never become an averaged/maximum device percentage.
@@ -306,7 +298,7 @@ namespace Cards::Paint
             for (int index = 0; index < std::max(1, count); ++index)
             {
                 const auto& battery = count ? device.batteries[index] : missing;
-                auto role = Role(battery.role);
+                auto role = PeripheralTaskbar::PartLabel(battery.role, true);
                 if (multiple && role.empty()) role = L"主";
                 const auto value = Value(battery);
                 const auto label = role.empty() ? value : role + L" " + value;

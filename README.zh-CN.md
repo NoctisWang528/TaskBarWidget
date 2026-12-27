@@ -54,10 +54,16 @@
 
 在「任务栏与布局」里，每个希望单独显示的设备都可以添加一个**外设电量**模块。点选模块，在右侧选择设备和编辑标签。汇总卡的显示、排序和样式单独保存在「快捷卡片 → 外设电量」。
 
+图标不合适时，在设备行点 **⋯ → 更换图标**，从 12 个图标中选择，也可以随时恢复「自动识别」。设置页、卡片和状态环会一起更新。配对关系和电量读取方式保持不变。
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="TaskBarWidgets/docs/images/peripheral-compact-dark.png">
-    <img src="TaskBarWidgets/docs/images/peripheral-compact.png" width="432" alt="缩略卡片中分别显示左、右耳和充电盒的电量弧段">
+    <img src="TaskBarWidgets/docs/images/peripheral-compact.png" width="52%" align="middle" alt="缩略卡片中分别显示左、右耳和充电盒的电量弧段">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="TaskBarWidgets/docs/images/peripheral-icons-dark.png">
+    <img src="TaskBarWidgets/docs/images/peripheral-icons-light.png" width="39%" align="middle" alt="设备图标选择器，支持自动识别和 12 种手动图标">
   </picture>
 </p>
 

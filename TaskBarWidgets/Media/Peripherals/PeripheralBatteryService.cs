@@ -113,10 +113,20 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
             if (_disposed) return;
             var previous = _settings;
             _settings = _resolver.NormalizeSettings(settings);
-            _cardEnabled = cardEnabled; _cardVisible = visible; _resident = resident;
-            if (previous.HeadsetControlEnabled != _settings.HeadsetControlEnabled ||
+            var sourcesChanged = previous.HeadsetControlEnabled != _settings.HeadsetControlEnabled ||
                 previous.VendorExtensionsEnabled != _settings.VendorExtensionsEnabled ||
-                previous.AirPodsAdvertisementEnabled != _settings.AirPodsAdvertisementEnabled) _discoverPending = true;
+                previous.AirPodsAdvertisementEnabled != _settings.AirPodsAdvertisementEnabled;
+            // A display edit can republish existing readings without waking the polling loop.
+            if (!sourcesChanged && _cardEnabled == cardEnabled && _cardVisible == visible && _resident == resident &&
+                !previous.IconOverrides.SequenceEqual(_settings.IconOverrides) &&
+                previous.CardVisibility.Count == _settings.CardVisibility.Count &&
+                previous.CardVisibility.All(p => _settings.CardVisibility.TryGetValue(p.Key, out var value) && value == p.Value))
+            {
+                PublishLocked(Snapshot.Refreshing, Snapshot.Error);
+                return;
+            }
+            _cardEnabled = cardEnabled; _cardVisible = visible; _resident = resident;
+            if (sourcesChanged) _discoverPending = true;
             // A provider may still be using the settings captured before an await.
             CancelIfWithdrawnLocked(previous.HeadsetControlEnabled && !_settings.HeadsetControlEnabled ||
                 previous.VendorExtensionsEnabled && !_settings.VendorExtensionsEnabled ||
@@ -402,7 +412,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                 wanted = endpoints.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
                 ids = endpoints.Where(e => forced[index] || NextAttemptLocked(e) <= now).Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
                 _inFlight = (index, notifications is null ? ids : wanted);
-                settings = _settings.Clone();
+                settings = _settings.CloneForPolling();
                 readVersion = _notificationVersion;
                 if (ids.Count != 0) PublishLocked(true, "");
             }
@@ -646,7 +656,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         var online = endpoints.Any(d => d.State == "online");
         _devices[id] = preferred with
         {
-            Id = id, ModelIdentity = model?.ModelIdentity, ModelIdentityConfirmed = model?.ModelIdentityConfirmed ?? false,
+            Id = id, IconKind = null, ModelIdentity = model?.ModelIdentity, ModelIdentityConfirmed = model?.ModelIdentityConfirmed ?? false,
             Name = name.Name, NameQuality = NameQuality(name), Kind = kind.Kind, KindQuality = KindQuality(kind),
             Brand = endpoints.FirstOrDefault(d => d.Source == "apple-ble-proximity" && d.Brand is "beats" or "apple")?.Brand
                 ?? metadata.FirstOrDefault(d => d.Brand.Length > 0)?.Brand ?? "",
@@ -677,6 +687,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
             _taskbar.Contains(d.Id) || _settings.CardVisibility.GetValueOrDefault(d.Id)).Select(d => d with
         {
             Brand = d.Brand.Length > 0 ? d.Brand : PeripheralIdentity.Brand(d.Name, source: d.Source),
+            IconKind = _settings.IconOverrides.GetValueOrDefault(d.Id),
             ShowInCard = _settings.CardVisibility.TryGetValue(d.Id, out var visible) ? visible :
                 d.HasReading || (d is { CanRead: true, State: "online" } && SupportsBattery(d))
         }).OrderBy(d => rank.GetValueOrDefault(d.Id, int.MaxValue)).ThenBy(d => d.Kind, StringComparer.Ordinal)
@@ -741,7 +752,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                     // reading is unconfirmed until discovery, not evidence of a disconnect.
                     var pending = !entry.Historical && entry.Device.State is "online" or "sleeping" &&
                         SupportsBattery(entry.Device) && entry.Device.HasReading;
-                    _devices[id] = entry.Device with { Id = id, State = pending ? "unavailable" : "disconnected",
+                    _devices[id] = entry.Device with { Id = id, IconKind = null, State = pending ? "unavailable" : "disconnected",
                         Stale = true, CanRead = false,
                         NameQuality = entry.NameQuality, KindQuality = entry.KindQuality };
                     if (entry.Historical) _historical.Add(id);

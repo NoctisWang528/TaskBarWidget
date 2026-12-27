@@ -56,10 +56,16 @@ Drag network speeds, CPU, memory, GPU, temperature, power, weather and battery m
 
 Add **Peripheral battery (外设电量)** to the taskbar once for each source you want to see. Choose the device and label in the side panel. In Quick cards (快捷卡片) → Peripheral battery (外设电量), select which devices appear on the card, reorder them and switch between compact and detailed views.
 
+If the detected icon looks wrong, open the device’s **⋯ → 更换图标** menu. Choose a different icon or return to **自动识别**. This changes how the device looks in settings, cards and the status ring. Pairing and battery detection stay the same.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="TaskBarWidgets/docs/images/peripheral-compact-dark.png">
-    <img src="TaskBarWidgets/docs/images/peripheral-compact.png" width="432" alt="Compact battery card showing separate arcs for earbuds and the case">
+    <img src="TaskBarWidgets/docs/images/peripheral-compact.png" width="52%" align="middle" alt="Compact battery card showing separate arcs for earbuds and the case">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="TaskBarWidgets/docs/images/peripheral-icons-dark.png">
+    <img src="TaskBarWidgets/docs/images/peripheral-icons-light.png" width="39%" align="middle" alt="The device menu offers automatic detection and twelve icon choices">
   </picture>
 </p>
 

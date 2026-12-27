@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Serialization;
+using TaskBarWidgets.Contracts;
 
 namespace TaskBarWidgets.Media.Peripherals;
 
@@ -34,6 +35,8 @@ public sealed record PeripheralDeviceSnapshot
     [JsonPropertyName("name")] public string Name { get; init; } = "";
     [JsonPropertyName("brand")] public string Brand { get; init; } = "";
     [JsonPropertyName("kind")] public string Kind { get; init; } = "unknown";
+    [JsonPropertyName("iconKind"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? IconKind { get; init; }
     [JsonPropertyName("connection")] public string Connection { get; init; } = "unknown";
     [JsonPropertyName("state")] public string State { get; init; } = "unavailable";
     [JsonPropertyName("batteries")] public PeripheralBatteryReading[] Batteries { get; init; } = [];
@@ -102,21 +105,35 @@ public sealed class PeripheralBatterySettings
     public bool AirPodsAdvertisementEnabled { get; set; } = true;
     public List<string> Order { get; set; } = [];
     public Dictionary<string, bool> CardVisibility { get; set; } = new(StringComparer.Ordinal);
+    [JsonPropertyName("iconOverrides")]
+    public Dictionary<string, string> IconOverrides { get; set; } = new(StringComparer.Ordinal);
 
-    public PeripheralBatterySettings Clone() => new()
+    public PeripheralBatterySettings Clone()
     {
-        Mode = Mode, HideDisconnected = HideDisconnected,
+        var copy = (PeripheralBatterySettings)MemberwiseClone();
+        copy.Order = [.. Order ?? []];
+        copy.CardVisibility = new(CardVisibility ?? [], StringComparer.Ordinal);
+        copy.IconOverrides = new(IconOverrides ?? [], StringComparer.Ordinal);
+        return copy;
+    }
+
+    // The service already resolved which endpoints to poll. Providers only
+    // need permission flags, never the device order, labels or appearance.
+    internal PeripheralBatterySettings CloneForPolling() => new()
+    {
         HeadsetControlEnabled = HeadsetControlEnabled, VendorExtensionsEnabled = VendorExtensionsEnabled,
-        AirPodsAdvertisementEnabled = AirPodsAdvertisementEnabled,
-        Order = [.. Order ?? []], CardVisibility = new(CardVisibility ?? [], StringComparer.Ordinal)
+        AirPodsAdvertisementEnabled = AirPodsAdvertisementEnabled
     };
 
-    public void Normalize()
+    public void Normalize() => Normalize(null);
+
+    internal void Normalize(Func<string, string>? canonicalIconId)
     {
         Mode = Mode == "detailed" ? "detailed" : "compact";
         Order = (Order ?? []).Where(PeripheralIdentity.IsValid).Distinct(StringComparer.Ordinal).Take(256).ToList();
         CardVisibility = (CardVisibility ?? []).Where(p => PeripheralIdentity.IsValid(p.Key)).Take(256)
             .ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+        IconOverrides = PeripheralPreferences.NormalizeIcons(IconOverrides, canonicalIconId);
     }
 }
 
@@ -161,7 +178,7 @@ public static class PeripheralIdentity
     }
 
     public static string FromKey(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key.Trim().ToLowerInvariant())))[..32].ToLowerInvariant();
-    public static bool IsValid(string? id) => id is { Length: 32 } && id.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    public static bool IsValid(string? id) => PeripheralPreferences.IsValidId(id);
 }
 
 internal static class PeripheralPollSchedule

@@ -38,7 +38,7 @@ internal sealed class PeripheralIdentityResolver
     public PeripheralBatterySettings NormalizeSettings(PeripheralBatterySettings settings)
     {
         var normalized = settings.Clone();
-        normalized.Normalize();
+        normalized.Normalize(ResolveId);
         normalized.Order = normalized.Order.Select(ResolveId).Distinct(StringComparer.Ordinal).ToList();
         normalized.CardVisibility = normalized.CardVisibility.GroupBy(p => ResolveId(p.Key), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => normalized.CardVisibility.TryGetValue(g.Key, out var explicitValue)
@@ -184,7 +184,8 @@ internal sealed class PeripheralIdentityResolver
         // migration this batch is publishing. Build the priority list only on overflow.
         IEnumerable<string> ActiveAliases()
         {
-            var selected = settings.Order.Concat(taskbar).Concat(settings.CardVisibility.Keys).ToHashSet(StringComparer.Ordinal);
+            var selected = settings.Order.Concat(taskbar).Concat(settings.CardVisibility.Keys)
+                .Concat(settings.IconOverrides.Keys).ToHashSet(StringComparer.Ordinal);
             var current = routes.Values.ToHashSet(StringComparer.Ordinal);
             // Selections may have already been normalized, while a draft in
             // another process still refers to the old key.
@@ -194,6 +195,7 @@ internal sealed class PeripheralIdentityResolver
                 .Select(pair => pair.Key);
             return settings.Order.Concat(taskbar.Order(StringComparer.Ordinal))
                 .Concat(settings.CardVisibility.Keys.Order(StringComparer.Ordinal))
+                .Concat(settings.IconOverrides.Keys.Order(StringComparer.Ordinal))
                 .Concat(routes.Keys.Select(e => e.Id).Order(StringComparer.Ordinal))
                 .Concat(additions.Keys.Order(StringComparer.Ordinal))
                 .Concat(protectedKeys);

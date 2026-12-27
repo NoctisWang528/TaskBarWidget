@@ -7,9 +7,9 @@ from xml.etree import ElementTree
 
 def symbols(root):
     source = (root / "Contracts/PeripheralKinds.cs").read_text(encoding="utf-8-sig")
-    kinds = re.findall(r'^\s+"([a-z]+)" => \("\\u([A-F0-9]{4})", "[^"]+"\),$', source, re.M)
-    fallback = re.search(r'_ => \("\\u([A-F0-9]{4})",', source)
-    if not fallback or len(kinds) != source.count('=> ("') - 1 or len(dict(kinds)) != len(kinds):
+    kinds = re.findall(r'^\s+\["([a-z]+)"\] = \("\\u([A-F0-9]{4})", "[^"]+"\),$', source, re.M)
+    fallback = re.search(r'FallbackGlyph = "\\u([A-F0-9]{4})"', source)
+    if not fallback or len(kinds) != source.count('] = ("') or len(dict(kinds)) != len(kinds) or "unknown" in dict(kinds):
         raise ValueError("Expected one glyph and label per kind in Contracts/PeripheralKinds.cs.")
     return dict(kinds, unknown=fallback[1])
 
@@ -84,7 +84,7 @@ if __name__ == "__main__":
     kinds = symbols(root)
     paths = artwork(root, kinds)
     outputs = {
-        "Native/Builtins/Peripherals/PeripheralGlyphs.h": glyph_header(kinds),
+        "Native/Ipc/PeripheralGlyphs.h": glyph_header(kinds),
         "Native/Cards/PeripheralIcons.h": native_icons(paths, kinds),
         "UI/Settings/PeripheralIconPaths.g.cs": winui_icons(paths, kinds),
     }

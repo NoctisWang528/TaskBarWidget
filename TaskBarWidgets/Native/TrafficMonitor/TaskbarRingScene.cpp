@@ -1,5 +1,5 @@
 #include "TaskbarStatusRing.h"
-#include "../Builtins/Peripherals/PeripheralGlyphs.h"
+#include "../Ipc/PeripheralGlyphs.h"
 
 #include <algorithm>
 #include <cwchar>

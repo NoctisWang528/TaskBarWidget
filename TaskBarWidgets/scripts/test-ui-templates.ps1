@@ -78,11 +78,15 @@ if ($result.materialControls.systemHighContrastModified -ne $false) {
 $peripheral = $result.peripheralSettings
 foreach ($check in @('taskbarDemandScoped','sharedPageDemand','snapshotPolling','schemaChangesOnly','modes',
     'perDeviceVisibility','reorder','draftPreservation','globalApply','newerEditPreserved','noPollingRebuild',
-    'unknownBatteryPreserved','offlineLookupAvailable','disconnectCallbacksIgnored','leaveCallbacksIgnored','unsubscribedOnLeave')) {
+    'unknownBatteryPreserved','offlineLookupAvailable','iconPreferenceRoundTrip','disconnectCallbacksIgnored','leaveCallbacksIgnored','unsubscribedOnLeave')) {
     if ($peripheral.$check -ne $true) { throw "Peripheral settings check failed: $check" }
 }
 if ($peripheral.browserLaunched -ne $false -or $peripheral.realHardwareOrSettingsTouched -ne $false -or $peripheral.probeActivated -ne $false -or
     @($peripheral.layouts).Count -ne 4) { throw 'Peripheral settings isolation or theme/width coverage failed.' }
+if (@($peripheral.iconPickerImages).Count -ne 2) { throw 'Missing icon picker theme coverage.' }
+foreach ($image in $peripheral.iconPickerImages) {
+    if (-not (Test-Path -LiteralPath $image -PathType Leaf)) { throw 'Missing device icon picker preview.' }
+}
 foreach ($layout in $peripheral.layouts) {
     if ($layout.rowCount -ne 3 -or $layout.rowWidth -le 0 -or $layout.modeWidth -le 0 -or
         -not (Test-Path -LiteralPath $layout.png) -or -not (Test-Path -LiteralPath $layout.devicesPng)) {

@@ -350,6 +350,35 @@ namespace
         assert(mouse->Current().state == L"sleeping");
     }
 
+    void TestDisplayIconAndNumberedBatteries()
+    {
+        auto payload = JsonObject::Parse(LR"({"version":2,"revision":1,"aliases":{},"hideDisconnected":false,"devices":[
+            {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Pad","kind":"unknown","state":"online","stale":false,
+            "batteries":[{"role":"battery1","percentage":35,"levelText":null,"estimated":false,"charging":null},
+                         {"role":"battery 2","percentage":30,"levelText":null,"estimated":false,"charging":null}]}]})");
+        auto row = payload.GetNamedArray(L"devices").GetObjectAt(0);
+        Provider provider;
+        provider.SetChinese(true);
+        assert(provider.Apply(ReadSnapshot(payload)));
+        auto* pad = provider.Ensure(MouseId);
+        assert(pad->Current().kind == L"unknown" &&
+            std::wstring(pad->GetItemValueText()) == L"\u7535\u6c60 1 35% / \u7535\u6c60 2 30%");
+        payload.SetNamedValue(L"revision", JsonValue::CreateNumberValue(2));
+        row.SetNamedValue(L"iconKind", JsonValue::CreateStringValue(L"gamepad"));
+        assert(provider.Apply(ReadSnapshot(payload)));
+        assert(pad->Current().kind == L"gamepad" && provider.Ensure(MouseId) == pad);
+        assert(row.GetNamedString(L"kind") == L"unknown");
+        provider.SetChinese(false);
+        assert(std::wstring(pad->GetItemValueText()) == L"Battery 1 35% / Battery 2 30%");
+        payload.SetNamedValue(L"revision", JsonValue::CreateNumberValue(3));
+        row.SetNamedValue(L"iconKind", JsonValue::CreateStringValue(L"invalid"));
+        assert(provider.Apply(ReadSnapshot(payload)) && pad->Current().kind == L"unknown");
+        auto current = pad->Current();
+        current.batteries.insert(current.batteries.begin(), Battery{L"main",std::nullopt,L"",false,true});
+        pad->Update(current);
+        assert(std::wstring(pad->GetItemValueText()).find(L"Battery 2 30%") != std::wstring::npos);
+    }
+
     void TestLocalizedLastReading()
     {
         Provider provider;
@@ -374,6 +403,7 @@ int main()
     TestWireSnapshot();
     TestLateOrder();
     TestPresentationChangesOnly();
+    TestDisplayIconAndNumberedBatteries();
     TestLocalizedLastReading();
     TestAliasValidationAndMigration();
     TestAliasApplyAndLifetime();

@@ -1047,6 +1047,8 @@ public sealed class MediaSettingsService : IDisposable
         _settings.NormalizeLyricsTextAlignment();
         _settings.NormalizeCoverPosition();
         _settings.NormalizeWindowLayout();
+        // Resolve icon aliases before NormalizeQuickCards applies the per-device limit.
+        _settings.PeripheralBattery = _normalizePeripherals(_settings.PeripheralBattery);
         _settings.NormalizeQuickCards();
         var layoutMetrics = CreateLyricsLayoutMetrics();
         var availableDisplays = GetDisplays();
@@ -1092,7 +1094,7 @@ public sealed class MediaSettingsService : IDisposable
             EnableWordScanning = _settings.EnableWordScanning,
             ToolWindowTheme = _settings.ToolWindowTheme,
             QuickCardOrder = _settings.QuickCardOrder.ToList(),
-            PeripheralBattery = _normalizePeripherals(_settings.PeripheralBattery),
+            PeripheralBattery = _settings.PeripheralBattery,
             QuickCardColumns = new Dictionary<string, int>(
                 _settings.QuickCardColumns ?? [],
                 StringComparer.Ordinal),
@@ -1440,8 +1442,8 @@ public sealed class MediaSettingsService : IDisposable
                     var peripheral = element.Deserialize<PeripheralBatterySettings>(SettingsJsonOptions);
                     if (peripheral is not null)
                     {
-                        peripheral.Normalize();
                         _settings.PeripheralBattery = _normalizePeripherals(peripheral);
+                        _settings.PeripheralBattery.Normalize();
                     }
                 }
                 break;

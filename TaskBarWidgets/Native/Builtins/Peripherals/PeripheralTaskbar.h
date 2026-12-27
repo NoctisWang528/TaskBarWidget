@@ -1,5 +1,6 @@
 #pragma once
 #include "../../Ipc/PeripheralAliases.h"
+#include "../../Ipc/PeripheralPresentation.h"
 #include "../../include/PluginInterface.h"
 #include <algorithm>
 #include <cstdint>
@@ -73,17 +74,16 @@ namespace PeripheralTaskbar
             m_value.clear();
             bool hasReading = false;
             const auto primary = std::find_if(m_device.batteries.begin(), m_device.batteries.end(),
-                [](const auto& b) { return b.role == L"main" || b.role == L"primary"; });
+                [](const auto& b) { return (b.role == L"main" || b.role == L"primary") &&
+                    (b.percentage.has_value() || !b.levelText.empty()); });
             for (const auto& b : m_device.batteries)
             {
                 if (primary != m_device.batteries.end() && &b != &*primary) continue;
                 if (!m_value.empty()) m_value += L" / ";
                 if (primary == m_device.batteries.end() && !b.role.empty())
                 {
-                    const auto role = !m_chinese ? b.role :
-                        b.role == L"left" ? L"\u5de6" : b.role == L"right" ? L"\u53f3" :
-                        b.role == L"case" ? L"\u76d2" : b.role;
-                    m_value += role + L" ";
+                    const auto role = PartLabel(b.role, m_chinese);
+                    if (!role.empty()) m_value += role + L" ";
                 }
                 const bool valid = b.percentage && *b.percentage >= 0 && *b.percentage <= 100;
                 hasReading = hasReading || valid || !b.levelText.empty();

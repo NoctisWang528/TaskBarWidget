@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using TaskBarWidgets.Contracts;
 
 namespace TaskBarWidgets.UI.Settings;
 
@@ -10,10 +11,14 @@ internal sealed class SettingsDraft
     private readonly Dictionary<string, long> _revisions = new(StringComparer.Ordinal);
     private long _revision;
     private readonly Dictionary<string, string> _peripheralAliases = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (long Revision, bool Visible)> _peripheralVisibilityEdits = new(StringComparer.Ordinal);
+    // A null value is an explicit return to automatic, even if Pending is now empty.
+    private readonly record struct PeripheralEdit(long Revision, JsonValue? Value, long Migrated = 0);
+    private readonly Dictionary<(string Map, string Id), PeripheralEdit> _peripheralEdits = new();
+    private long _lastPeripheralSave;
 
     internal string PeripheralId(string id)
     {
+        if (!_peripheralAliases.ContainsKey(id)) return id;
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var current = id;
         while (_peripheralAliases.TryGetValue(current, out var canonical))
@@ -27,54 +32,83 @@ internal sealed class SettingsDraft
     internal void SetPeripheralAliases(JsonObject snapshot)
     {
         if (snapshot["version"]?.ToString() != "2" || snapshot["aliases"] is not JsonObject aliases) return;
+        List<string>? targets = null;
         foreach (var pair in aliases)
             if (ValidPeripheralId(pair.Key) && pair.Value is JsonValue value && value.TryGetValue<string>(out var id) &&
-                ValidPeripheralId(id) && pair.Key != id)
+                ValidPeripheralId(id) && pair.Key != id && _peripheralAliases.GetValueOrDefault(pair.Key) != id)
+            {
                 _peripheralAliases[pair.Key] = id;
-        var current = Get("peripheralBattery");
-        var hadEdits = Pending.ContainsKey("peripheralBattery") || _peripheralVisibilityEdits.Count > 0;
+                (targets ??= []).Add(id);
+            }
+        if (targets is null) return;
         if (_base.TryGetValue("peripheralBattery", out var saved))
             _base["peripheralBattery"] = NormalizePeripheral(saved);
-        if (current is not null)
+        if (!Pending.ContainsKey("peripheralBattery") && _peripheralEdits.Count == 0) return;
+
+        // Preserve edit order across successive merges. Even a clear on the retained ID
+        // must survive a pre-merge acknowledgement that still contains an old icon.
+        var merged = targets.Select(PeripheralId).ToHashSet(StringComparer.Ordinal);
+        var edits = _peripheralEdits.OrderBy(pair => pair.Value.Revision).ToArray();
+        _peripheralEdits.Clear();
+        foreach (var (key, edit) in edits)
         {
-            // Even an edit reverted to the old saved value may win after identities merge.
-            var normalized = NormalizePeripheral(current, includeEdits: true);
-            // A save already in flight may still acknowledge the pre-migration object.
-            if (hadEdits && !JsonNode.DeepEquals(current, normalized)) SetNode("peripheralBattery", normalized);
-            else if (JsonNode.DeepEquals(_base.GetValueOrDefault("peripheralBattery"), normalized)) Pending.Remove("peripheralBattery");
-            else Pending["peripheralBattery"] = normalized;
+            var id = PeripheralId(key.Id);
+            _peripheralEdits[(key.Map, id)] = merged.Contains(id) ? edit with { Migrated = _revision + 1 } : edit;
         }
+        // Collapse legacy keys before replaying removals on their retained IDs.
+        SetNode("peripheralBattery", NormalizePeripheral(Current("peripheralBattery")));
     }
 
-    internal static bool ValidPeripheralId(string id) => id.Length == 32 && id.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    internal static bool ValidPeripheralId(string? id) => PeripheralPreferences.IsValidId(id);
 
     private JsonNode? NormalizePeripheral(JsonNode? node, bool includeEdits = false)
     {
         if (node is not JsonObject values) return node?.DeepClone();
-        var result = PeripheralSettingsDraft.Normalize(values, PeripheralId);
-        if (includeEdits && _peripheralVisibilityEdits.Count > 0)
+        var result = (JsonObject)values.DeepClone();
+        if (includeEdits)
         {
-            var visibility = result["cardVisibility"] as JsonObject ?? new JsonObject();
-            foreach (var pair in _peripheralVisibilityEdits.OrderBy(pair => pair.Value.Revision))
-                visibility[PeripheralId(pair.Key)] = pair.Value.Visible;
-            if (visibility.Parent is null) result["cardVisibility"] = visibility;
+            foreach (var (key, edit) in _peripheralEdits)
+            {
+                var map = result[key.Map] as JsonObject ?? new JsonObject();
+                if (edit.Value is null) map.Remove(key.Id);
+                else map[key.Id] = edit.Value.DeepClone();
+                if (map.Parent is null) result[key.Map] = map;
+            }
+        }
+        PeripheralSettingsDraft.NormalizeInPlace(result, PeripheralId);
+        // Clearing the first override must restore a legacy draft's original shape.
+        if (includeEdits && result["iconOverrides"] is JsonObject { Count: 0 } &&
+            (_base.GetValueOrDefault("peripheralBattery") as JsonObject)?["iconOverrides"] is null)
+        {
+            result.Remove("iconOverrides");
+            if (result.Count == 0 && !_base.ContainsKey("peripheralBattery")) return null;
         }
         return result;
     }
 
-    internal void SetPeripheralVisible(string id, bool visible)
+    internal void SetPeripheralEdit(string map, string id, JsonValue? value)
     {
-        _peripheralVisibilityEdits[id] = (_revision + 1, visible);
-        var values = Get("peripheralBattery") as JsonObject ?? new JsonObject();
-        var visibility = values["cardVisibility"] as JsonObject ?? new JsonObject();
-        visibility[PeripheralId(id)] = visible;
-        if (visibility.Parent is null) values["cardVisibility"] = visibility;
-        SetNode("peripheralBattery", values);
+        if (UpdatingControls) return;
+        _peripheralEdits[(map, PeripheralId(id))] = new(_revision + 1, value);
+        SetNode("peripheralBattery", Current("peripheralBattery") as JsonObject ?? new JsonObject());
     }
+
+    internal IEnumerable<string> PeripheralOrder =>
+        ((Current("peripheralBattery") as JsonObject)?["order"] as JsonArray ?? []).OfType<JsonValue>()
+            .Select(value => value.TryGetValue<string>(out var id) ? id : "").Where(id => id.Length > 0);
+
+    internal T PeripheralValue<T>(string key, T fallback, string? id = null)
+    {
+        var node = (Current("peripheralBattery") as JsonObject)?[key];
+        if (id is not null) node = (node as JsonObject)?[PeripheralId(id)];
+        return node is JsonValue value && value.TryGetValue<T>(out var result) ? result : fallback;
+    }
+
     public Dictionary<string, JsonNode?> Pending { get; } = new(StringComparer.Ordinal);
     internal bool UpdatingControls { get; set; }
     public IEnumerable<string> Keys => _base.Keys;
-    public JsonNode? Get(string key) => (Pending.TryGetValue(key, out var draft) ? draft : _base.GetValueOrDefault(key))?.DeepClone();
+    private JsonNode? Current(string key) => Pending.TryGetValue(key, out var draft) ? draft : _base.GetValueOrDefault(key);
+    public JsonNode? Get(string key) => Current(key)?.DeepClone();
     public JsonNode? GetSaved(string key) => _base.GetValueOrDefault(key)?.DeepClone();
     public bool Bool(string key, bool fallback = false) => Get(key) is JsonValue value && value.TryGetValue<bool>(out var result) ? result : fallback;
     public double Number(string key, double fallback = 0) => double.TryParse(Get(key)?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : fallback;
@@ -87,7 +121,7 @@ internal sealed class SettingsDraft
         if (key == "peripheralBattery") value = NormalizePeripheral(value, includeEdits: true);
         _revisions[key] = ++_revision;
         if (JsonNode.DeepEquals(_base.GetValueOrDefault(key), value)) Pending.Remove(key);
-        else Pending[key] = value?.DeepClone();
+        else Pending[key] = key == "peripheralBattery" ? value : value?.DeepClone();
     }
     // A native schema can temporarily omit an unplugged device. Keep its edits
     // pending for close confirmation and reconnection, outside the native patch.
@@ -127,6 +161,22 @@ internal sealed class SettingsDraft
                 edits[retained] = value;
         }
     }
+    private void RebasePeripheralEdits(Dictionary<string, JsonNode?> newer)
+    {
+        if (!newer.TryGetValue("peripheralBattery", out var current) ||
+            _base.GetValueOrDefault("peripheralBattery") is not JsonObject confirmed) return;
+        if (current is not JsonObject pending)
+        {
+            // The first override was reverted before an older save created this section.
+            if (_peripheralEdits.Count > 0) newer["peripheralBattery"] = confirmed;
+            return;
+        }
+        // Start both maps from the acknowledgement, then replay only surviving device edits.
+        foreach (var map in new[] { "cardVisibility", "iconOverrides" })
+            if (confirmed.TryGetPropertyValue(map, out var entries)) pending[map] = entries?.DeepClone();
+            else pending.Remove(map);
+    }
+
     public void Readback(IEnumerable<KeyValuePair<string, JsonNode?>> values, SaveSnapshot? saved = null, bool preservePending = false)
     {
         var newer = saved is null ? new Dictionary<string, JsonNode?>() : _revisions
@@ -134,13 +184,20 @@ internal sealed class SettingsDraft
         foreach (var pair in Pending)
             if (preservePending || (saved is not null && MissingModuleKey(pair.Key) && !saved.Values.ContainsKey(pair.Key)))
                 newer.TryAdd(pair.Key, pair.Value?.DeepClone());
-        foreach (var id in _peripheralVisibilityEdits.Keys.ToArray())
-            if (!(saved is not null && _peripheralVisibilityEdits[id].Revision > saved.Revision) &&
-                !(preservePending && Pending.ContainsKey("peripheralBattery")))
-                _peripheralVisibilityEdits.Remove(id);
+        if (!(preservePending && Pending.ContainsKey("peripheralBattery")))
+            foreach (var (key, edit) in _peripheralEdits.ToArray())
+                if (saved is null || Math.Max(edit.Revision, edit.Migrated) <= saved.Revision) _peripheralEdits.Remove(key);
+        // An older reply must not restore a device preference already cleared by a later save.
+        var keepPeripheral = saved is not null && saved.Revision < _lastPeripheralSave
+            ? _base.GetValueOrDefault("peripheralBattery") : null;
+        if (saved is null) _lastPeripheralSave = 0;
+        else if (!preservePending && saved.Values.ContainsKey("peripheralBattery"))
+            _lastPeripheralSave = Math.Max(_lastPeripheralSave, saved.Revision);
         var hadMissingEdits = HasMissingModuleEdits;
         _base.Clear();
         foreach (var pair in values) _base[pair.Key] = pair.Key == "peripheralBattery" ? NormalizePeripheral(pair.Value) : pair.Value?.DeepClone();
+        if (keepPeripheral is not null) _base["peripheralBattery"] = keepPeripheral;
+        RebasePeripheralEdits(newer);
         RebindModuleEdits(newer);
         Pending.Clear();
         foreach (var pair in newer) SetNode(pair.Key, pair.Value);
@@ -168,11 +225,10 @@ internal sealed record PeripheralModuleChoice(string Id, string Name, bool Detec
 // All peripheral edits use the existing revisioned, global Apply draft.
 internal sealed class PeripheralSettingsDraft(SettingsDraft draft)
 {
-    internal static JsonObject Normalize(JsonObject values, Func<string, string> canonicalId)
+    internal static void NormalizeInPlace(JsonObject values, Func<string, string> canonicalId)
     {
-        var result = (JsonObject)values.DeepClone();
         if (values["order"] is JsonArray order)
-            result["order"] = JsonSerializer.SerializeToNode(order.OfType<JsonValue>()
+            values["order"] = JsonSerializer.SerializeToNode(order.OfType<JsonValue>()
                 .Select(value => value.TryGetValue<string>(out var id) ? id : "")
                 .Where(id => id.Length > 0).Select(canonicalId).Distinct(StringComparer.Ordinal).ToArray());
         if (values["cardVisibility"] is JsonObject visibility)
@@ -185,9 +241,12 @@ internal sealed class PeripheralSettingsDraft(SettingsDraft draft)
                 merged[group.Key] = visibility[group.Key] is JsonValue value && value.TryGetValue<bool>(out var enabled)
                     ? enabled : group.All(pair => pair.Value!.GetValue<bool>());
             }
-            result["cardVisibility"] = merged;
+            values["cardVisibility"] = merged;
         }
-        return result;
+        if (!values.ContainsKey("iconOverrides")) return;
+        var icons = (values["iconOverrides"] as JsonObject)?.Select(pair =>
+            KeyValuePair.Create(pair.Key, pair.Value is JsonValue value && value.TryGetValue<string>(out var kind) ? kind : ""));
+        values["iconOverrides"] = JsonSerializer.SerializeToNode(PeripheralPreferences.NormalizeIcons(icons, canonicalId));
     }
 
     // Polling charge/state changes must not reload the taskbar editor's schema.
@@ -205,23 +264,26 @@ internal sealed class PeripheralSettingsDraft(SettingsDraft draft)
             }).ToArray()
     });
     public JsonObject Values => draft.Get("peripheralBattery") as JsonObject ?? new JsonObject();
-    public bool Bool(string key) => Values[key] is JsonValue value && value.TryGetValue<bool>(out var result) && result;
-    public string Mode => Values["mode"]?.ToString() == "detailed" ? "detailed" : "compact";
+    public bool Bool(string key) => draft.PeripheralValue(key, false);
+    public string Mode => draft.PeripheralValue("mode", "compact") == "detailed" ? "detailed" : "compact";
     public void Set(string key, object value)
     {
         var values = Values;
         values[key] = JsonSerializer.SerializeToNode(value);
         draft.SetNode("peripheralBattery", values);
     }
-    public bool Visible(string id, bool fallback) => Values["cardVisibility"] is JsonObject visibility &&
-        visibility[draft.PeripheralId(id)] is JsonValue value && value.TryGetValue<bool>(out var enabled) ? enabled : fallback;
-    public void SetVisible(string id, bool visible) => draft.SetPeripheralVisible(id, visible);
-    public string[] Order(IEnumerable<string> inventory)
+    public bool Visible(string id, bool fallback) => draft.PeripheralValue("cardVisibility", fallback, id);
+    public void SetVisible(string id, bool visible) => draft.SetPeripheralEdit("cardVisibility", id, JsonValue.Create(visible));
+    public string? Icon(string id) => draft.PeripheralValue<string?>("iconOverrides", null, id);
+    public void SetIcon(string id, string? kind)
     {
-        var saved = (Values["order"] as JsonArray ?? []).OfType<JsonValue>()
-            .Select(value => value.TryGetValue<string>(out var id) ? id : "").Where(id => id.Length > 0);
-        return saved.Concat(inventory).Select(draft.PeripheralId).Distinct(StringComparer.Ordinal).ToArray();
+        if (!SettingsDraft.ValidPeripheralId(id)) return;
+        if (string.IsNullOrEmpty(kind)) kind = null;
+        else if (!PeripheralKinds.IsSelectable(kind)) return;
+        draft.SetPeripheralEdit("iconOverrides", id, JsonValue.Create(kind));
     }
+    public string[] Order(IEnumerable<string> inventory) =>
+        draft.PeripheralOrder.Concat(inventory).Select(draft.PeripheralId).Distinct(StringComparer.Ordinal).ToArray();
     public void Reorder(IReadOnlyList<string> visibleOrder, string id, int gap)
     {
         visibleOrder = visibleOrder.Select(draft.PeripheralId).Distinct(StringComparer.Ordinal).ToArray();
