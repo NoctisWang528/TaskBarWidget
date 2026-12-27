@@ -3,8 +3,37 @@ using System.Text.Json;
 
 namespace TaskBarWidgets.Media.Integration;
 
-internal sealed record TrafficHeatmapDay(DateOnly Date, int Week, int Weekday, double? TotalKiB, bool IsFuture)
+internal readonly record struct TrafficUsage(double TotalKiB)
 {
+    internal long? UploadKiB { get; private init; }
+
+    internal static TrafficUsage? Parse(JsonElement day, bool extended)
+    {
+        if (!day.TryGetProperty("totalKiB", out var value) || value.ValueKind != JsonValueKind.Number ||
+            !value.TryGetDouble(out var total) || !double.IsFinite(total) || total < 0) return null;
+
+        // Direction is optional. An invalid split must never discard a usable total.
+        if (extended && day.TryGetProperty("uploadKiB", out var up) && TrySafeKiB(value, out var exactTotal) &&
+            TrySafeKiB(up, out var sent) && sent <= exactTotal)
+            return new TrafficUsage(total) { UploadKiB = sent };
+        return new TrafficUsage(total);
+    }
+
+    private static bool TrySafeKiB(JsonElement value, out long kib)
+    {
+        kib = 0;
+        // Parse integers directly, including whole values written as 10.0 or 1e1.
+        // Going through double could round a fractional KiB into a valid split.
+        return value.ValueKind == JsonValueKind.Number &&
+            (value.TryGetInt64(out kib) || long.TryParse(value.GetRawText(), NumberStyles.Float, CultureInfo.InvariantCulture, out kib)) &&
+            kib is >= 0 and <= 9_007_199_254_740_991L;
+    }
+}
+
+internal readonly record struct TrafficHeatmapDay(DateOnly Date, int Week, int Weekday, TrafficUsage? Usage, bool IsFuture)
+{
+    internal double? TotalKiB => Usage?.TotalKiB;
+    internal long? UploadKiB => Usage?.UploadKiB;
     internal string Description => $"{Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)} · {(IsFuture ? "未来日期" : TotalKiB is { } total ? TrafficHeatmap.FormatUsage(total) : "没有记录")}";
 }
 
@@ -28,10 +57,10 @@ internal sealed record TrafficHeatmap(DateOnly Today, string ScopeLabel, IReadOn
     internal static TrafficHeatmap Parse(JsonElement payload) =>
         TrafficHistoryRange.Parse(payload).Window(LegacyWeeks, 0);
 
-    internal static TrafficHeatmap Create(DateOnly today, IReadOnlyDictionary<DateOnly, double>? totals = null, string scopeLabel = "当前监测范围") =>
-        CreateWindow(today, totals, scopeLabel, LegacyWeeks, 0, 0);
+    internal static TrafficHeatmap Create(DateOnly today, IReadOnlyDictionary<DateOnly, TrafficUsage>? usage = null, string scopeLabel = "当前监测范围") =>
+        CreateWindow(today, usage, scopeLabel, LegacyWeeks, 0, 0);
 
-    internal static TrafficHeatmap CreateWindow(DateOnly today, IReadOnlyDictionary<DateOnly, double>? totals,
+    internal static TrafficHeatmap CreateWindow(DateOnly today, IReadOnlyDictionary<DateOnly, TrafficUsage>? usage,
         string scopeLabel, int weeks, int weeksBack, int maxWeeksBack)
     {
         var start = DateOnly.FromDayNumber((today.DayNumber / 7 - weeksBack - weeks + 1) * 7);
@@ -41,14 +70,15 @@ internal sealed record TrafficHeatmap(DateOnly Today, string ScopeLabel, IReadOn
         {
             var date = start.AddDays(index);
             var future = date > today;
-            double? total = null;
-            if (!future && totals is not null && totals.TryGetValue(date, out var recorded) && double.IsFinite(recorded) && recorded >= 0)
+            TrafficUsage? day = null;
+            if (!future && usage is not null && usage.TryGetValue(date, out var recorded) &&
+                double.IsFinite(recorded.TotalKiB) && recorded.TotalKiB >= 0)
             {
-                total = recorded;
-                sum += recorded;
-                peak = Math.Max(peak, recorded);
+                day = recorded;
+                sum += recorded.TotalKiB;
+                peak = Math.Max(peak, recorded.TotalKiB);
             }
-            days[index] = new(date, index / 7, index % 7, total, future);
+            days[index] = new(date, index / 7, index % 7, day, future);
         }
         return new(today, scopeLabel, days, weeksBack, maxWeeksBack, sum, peak);
     }
@@ -69,17 +99,17 @@ internal sealed class TrafficHistoryRange
     private const int MaxBlockWeeks = 104; // Native TrafficHistorySnapshot::ParseWindow
     private readonly DateOnly _today;
     private readonly string _scopeLabel;
-    private readonly Dictionary<DateOnly, double> _totals;
+    private readonly Dictionary<DateOnly, TrafficUsage> _usage;
     private readonly int _weeks;
     private readonly int _weeksBack;
     private readonly int _historyWeeks;
 
-    private TrafficHistoryRange(DateOnly today, string scopeLabel, Dictionary<DateOnly, double> totals,
+    private TrafficHistoryRange(DateOnly today, string scopeLabel, Dictionary<DateOnly, TrafficUsage> usage,
         int weeks, int weeksBack, int historyWeeks)
     {
         _today = today;
         _scopeLabel = scopeLabel;
-        _totals = totals;
+        _usage = usage;
         _weeks = weeks;
         _weeksBack = weeksBack;
         _historyWeeks = historyWeeks;
@@ -111,24 +141,22 @@ internal sealed class TrafficHistoryRange
             (!TryDate(first, out oldest) || oldest > today))
             throw new FormatException("流量历史起始日期无效");
 
-        var totals = new Dictionary<DateOnly, double>();
+        var usage = new Dictionary<DateOnly, TrafficUsage>();
         foreach (var value in dayValues.EnumerateArray())
         {
             if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("date", out var dateValue) ||
-                !TryDate(dateValue, out var date) || date > today ||
-                !value.TryGetProperty("totalKiB", out var totalValue) || totalValue.ValueKind != JsonValueKind.Number ||
-                !totalValue.TryGetDouble(out var total) || !double.IsFinite(total) || total < 0)
-                continue; // An invalid record is unknown, never a fabricated zero.
+                !TryDate(dateValue, out var date) || date > today) continue;
             var back = currentWeek - date.DayNumber / 7;
-            if (back < weeksBack || back >= weeksBack + weeks) continue;
-            totals[date] = total; // A repeated daily total replaces the previous total.
+            if (back < weeksBack || back >= weeksBack + weeks || TrafficUsage.Parse(value, extended) is not { } day)
+                continue;
+            usage[date] = day; // A later valid total replaces the entire row, including any previous split.
             if (date < oldest) oldest = date;
         }
 
         var scope = payload.TryGetProperty("scopeLabel", out var scopeValue) && scopeValue.ValueKind == JsonValueKind.String
             ? scopeValue.GetString() : null;
         var historyWeeks = extended ? Math.Max(YearWeeks, currentWeek - oldest.DayNumber / 7 + 1) : TrafficHeatmap.LegacyWeeks;
-        return new(today, string.IsNullOrWhiteSpace(scope) ? "当前监测范围" : scope, totals, weeks, weeksBack, historyWeeks);
+        return new(today, string.IsNullOrWhiteSpace(scope) ? "当前监测范围" : scope, usage, weeks, weeksBack, historyWeeks);
     }
 
     private static bool TryDate(JsonElement value, out DateOnly date)
@@ -159,6 +187,6 @@ internal sealed class TrafficHistoryRange
         var window = Normalize(weeks, weeksBack);
         if (!Contains(window.Weeks, window.Back))
             throw new InvalidOperationException("请求的流量窗口超出已获取的历史范围。");
-        return TrafficHeatmap.CreateWindow(_today, _totals, _scopeLabel, window.Weeks, window.Back, window.MaxBack);
+        return TrafficHeatmap.CreateWindow(_today, _usage, _scopeLabel, window.Weeks, window.Back, window.MaxBack);
     }
 }

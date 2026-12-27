@@ -11,10 +11,13 @@
 
 namespace TrafficHistorySnapshot
 {
+    inline constexpr uint64_t MaxJsonInteger = (uint64_t{ 1 } << 53) - 1;
+
     struct Day
     {
         std::chrono::sys_days date;
         uint64_t totalKiB;
+        std::optional<uint64_t> uploadKiB; // Zero is a reading. Missing means the split is unknown.
     };
 
     struct Window
@@ -28,6 +31,13 @@ namespace TrafficHistorySnapshot
         std::vector<Day> days;
         std::chrono::sys_days oldestDate;
         std::optional<Window> window; // Absent for the legacy three-field response.
+
+        std::optional<uint64_t> UploadKiB(const Day& day) const
+        {
+            if (!window || day.totalKiB > MaxJsonInteger || !day.uploadKiB || *day.uploadKiB > day.totalKiB)
+                return std::nullopt;
+            return day.uploadKiB;
+        }
     };
 
     inline Window ParseWindow(double weeks, double weeksBack)
@@ -81,22 +91,51 @@ namespace TrafficHistorySnapshot
         return record.mixed ? record.down_kBytes : record.up_kBytes + record.down_kBytes;
     }
 
+    template<typename Record>
+    Day MakeDay(std::chrono::sys_days date, const Record& record)
+    {
+        Day day{ date, Total(record), std::nullopt };
+        // Check the operands before addition: even a small total may have wrapped.
+        if (!record.mixed && !record.splitIncomplete && record.up_kBytes <= MaxJsonInteger &&
+            record.down_kBytes <= MaxJsonInteger - record.up_kBytes)
+            day.uploadKiB = record.up_kBytes;
+        return day;
+    }
+
+    inline void AddDay(Day& sum, const Day& part)
+    {
+        if (sum.uploadKiB && part.uploadKiB && part.totalKiB <= MaxJsonInteger - sum.totalKiB)
+            *sum.uploadKiB += *part.uploadKiB;
+        else
+            sum.uploadKiB.reset();
+        sum.totalKiB += part.totalKiB; // Preserve the existing total, including unsigned arithmetic.
+    }
+
     template<typename Records, typename Record>
     std::vector<Day> Build(std::chrono::sys_days today, const Records& history, const Record& current)
     {
         using std::chrono::sys_days;
         const auto currentDate = Date(current);
+        bool currentSplitKnown = true;
         std::vector<Day> result;
         result.reserve(history.size() + 1);
         // CHistoryTrafficFile normally supplies newest first, already aggregated.
         for (auto it = history.rbegin(); it != history.rend(); ++it)
         {
             const auto date = Date(*it);
-            if (date.ok() && date != currentDate && sys_days{ date } <= today)
-                result.push_back({ sys_days{ date }, Total(*it) });
+            if (!date.ok() || sys_days{ date } > today) continue;
+            const auto day = MakeDay(sys_days{ date }, *it);
+            if (date != currentDate)
+                result.push_back(day);
+            else if (!day.uploadKiB)
+                currentSplitKnown = false;
         }
         if (currentDate.ok() && sys_days{ currentDate } <= today)
-            result.push_back({ sys_days{ currentDate }, Total(current) });
+        {
+            // Today's reading replaces stale totals, but a mixed baseline remains unknown.
+            result.push_back(MakeDay(sys_days{ currentDate }, current));
+            if (!currentSplitKnown) result.back().uploadKiB.reset();
+        }
 
         // Normalized input needs no sorting or second aggregation.
         if (std::ranges::adjacent_find(result, std::ranges::greater_equal{}, &Day::date) == result.end())
@@ -107,11 +146,21 @@ namespace TrafficHistorySnapshot
         for (const auto& day : result)
         {
             if (unique && result[unique - 1].date == day.date)
-                result[unique - 1].totalKiB += day.totalKiB;
+                AddDay(result[unique - 1], day);
             else
                 result[unique++] = day;
         }
         result.resize(unique);
         return result;
+    }
+
+    template<typename Record>
+    void RefreshCurrent(std::vector<Day>& snapshot, std::chrono::sys_days date, const Record& current)
+    {
+        if (snapshot.empty() || snapshot.back().date != date) return;
+        auto updated = MakeDay(date, current);
+        // New samples cannot separate a mixed baseline.
+        if (!snapshot.back().uploadKiB) updated.uploadKiB.reset();
+        snapshot.back() = updated;
     }
 }

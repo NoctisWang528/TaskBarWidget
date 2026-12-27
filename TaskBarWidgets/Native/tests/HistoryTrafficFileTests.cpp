@@ -45,7 +45,12 @@ int main(int argc, char** argv)
     assert(history.Size() == 5 && history.GetTodayTraffic().kBytes() == 0);
     assert(history.GetHistoryTraffics().front().kBytes() == 153);
     assert(!history.GetHistoryTraffics().front().mixed);
-    history.Save();
+    // Check provenance before Save rewrites normalized duplicates as split rows.
+    auto loaded = TrafficHistorySnapshot::Build(today, history.GetHistoryTraffics(), history.GetTodayTraffic());
+    const auto recent = TrafficHistorySnapshot::Select(loaded, today, TrafficHistorySnapshot::ParseWindow(2, 0));
+    assert(recent.days.size() == 2 && recent.days[0].totalKiB == 153 && !recent.UploadKiB(recent.days[0]));
+    assert(recent.days[1].totalKiB == 0 && recent.UploadKiB(recent.days[1]) == 0);
+    assert(history.Save());
     history.Load();
     const auto snapshot = TrafficHistorySnapshot::Build(today, history.GetHistoryTraffics(), history.GetTodayTraffic());
     const auto legacy = TrafficHistorySnapshot::Select(snapshot, today);
@@ -53,6 +58,53 @@ int main(int argc, char** argv)
     const auto page = TrafficHistorySnapshot::Select(snapshot, today, TrafficHistorySnapshot::ParseWindow(66, 1000));
     assert(page.oldestDate == oldest && page.window->weeks == 66 && page.window->weeksBack == 44);
     assert(page.days.size() == 2 && page.days.front().totalKiB == 456 && page.days.back().totalKiB == 33);
+    assert(!page.UploadKiB(page.days.front()) && page.UploadKiB(page.days.back()) == 11);
+
+    // The loader also clears mixed on today, including zero and duplicate rows.
+    {
+        std::ofstream file{path};
+        file << "lines: \"6\"\n";
+        write(file, std::chrono::year_month_day{today}, "3/5");
+        write(file, std::chrono::year_month_day{today}, "0");
+        write(file, previous, "2/7");
+        write(file, previous, "3/1");
+        write(file, std::chrono::year_month_day{today - std::chrono::days{2}}, "1/2");
+        write(file, std::chrono::year_month_day{today - std::chrono::days{2}}, "4");
+    }
+    history.Load();
+    auto mixed = TrafficHistorySnapshot::Build(today, history.GetHistoryTraffics(), history.GetTodayTraffic());
+    assert(mixed.size() == 3 && mixed[0].totalKiB == 7 && !mixed[0].uploadKiB);
+    assert(mixed[1].totalKiB == 13 && mixed[1].uploadKiB == 5);
+    assert(mixed[2].totalKiB == 8 && !mixed[2].uploadKiB);
+    history.GetTodayTraffic().up_kBytes += 6;
+    TrafficHistorySnapshot::RefreshCurrent(mixed, today, history.GetTodayTraffic());
+    assert(mixed.back().totalKiB == 14 && !mixed.back().uploadKiB);
+    const auto nextDate = today + std::chrono::days{1};
+    const auto next = std::chrono::year_month_day{nextDate};
+    HistoryTraffic nextRecord{};
+    nextRecord.year = static_cast<int>(next.year());
+    nextRecord.month = static_cast<unsigned>(next.month());
+    nextRecord.day = static_cast<unsigned>(next.day());
+    nextRecord.mixed = false;
+    auto tomorrow = TrafficHistorySnapshot::Build(nextDate, history.GetTraffics(), nextRecord);
+    assert(tomorrow.size() == 4); // The record retains its provenance across a rollover.
+    assert(!tomorrow[0].uploadKiB && tomorrow[1].uploadKiB == 5 && !tomorrow[2].uploadKiB);
+    assert(tomorrow.back().date == nextDate && tomorrow.back().uploadKiB == 0);
+
+    // The permissive loader can turn a missing direction into zero or wrap a sum.
+    {
+        std::ofstream file{path};
+        file << "lines: \"4\"\n";
+        write(file, std::chrono::year_month_day{today}, "0/0");
+        write(file, previous, "7/");
+        write(file, std::chrono::year_month_day{today - std::chrono::days{2}}, "-1/3");
+        write(file, std::chrono::year_month_day{today - std::chrono::days{2}}, "2/4");
+    }
+    history.Load();
+    auto invalid = TrafficHistorySnapshot::Build(today, history.GetHistoryTraffics(), history.GetTodayTraffic());
+    assert(invalid.size() == 3 && invalid[0].totalKiB == 8 && !invalid[0].uploadKiB);
+    assert(invalid[1].totalKiB == 7 && !invalid[1].uploadKiB);
+
     // A previous first-line zero day remains a known record when today is elsewhere.
     {
         std::ofstream file{path};
@@ -63,6 +115,23 @@ int main(int argc, char** argv)
     history.Load();
     assert(history.Size() == 2 && history.GetHistoryTraffics().front().kBytes() == 0);
     assert(history.GetTodayTraffic().kBytes() == 3);
+    const auto backupPath = path.parent_path() / "history-recovery.dat";
+    {
+        std::ofstream file{backupPath};
+        file << "lines: \"3\"\n";
+        write(file, std::chrono::year_month_day{today}, "0/8");
+        write(file, std::chrono::year_month_day{today - std::chrono::days{2}}, "4/9");
+        write(file, std::chrono::year_month_day{today - std::chrono::days{3}}, "7");
+    }
+    CHistoryTrafficFile backup{backupPath.wstring()};
+    backup.Load();
+    history.Merge(backup, true);
+    auto merged = TrafficHistorySnapshot::Build(today, history.GetHistoryTraffics(), history.GetTodayTraffic());
+    assert(merged.size() == 4 && merged[0].totalKiB == 7 && !merged[0].uploadKiB);
+    assert(merged[1].totalKiB == 13 && merged[1].uploadKiB == 4);
+    assert(merged[2].totalKiB == 0 && merged[2].uploadKiB == 0);
+    assert(merged[3].totalKiB == 9 && merged[3].uploadKiB == 1);
+    std::filesystem::remove(backupPath);
     // A periodic save immediately after midnight must include the day that
     // just ended, even when yesterday was the second line on disk.
     CHistoryTrafficFile rollover{path.wstring()};
@@ -98,6 +167,8 @@ int main(int argc, char** argv)
     assert(exclusive != INVALID_HANDLE_VALUE);
     CHistoryTrafficFile busy{path.wstring()};
     busy.Load();
+    auto unavailable = TrafficHistorySnapshot::Build(today, busy.GetHistoryTraffics(), busy.GetTodayTraffic());
+    assert(unavailable.size() == 1 && !unavailable.front().uploadKiB);
     CloseHandle(exclusive);
     assert(!busy.Save()); // Never replace existing history with a failed read.
     busy.Load();
@@ -107,6 +178,8 @@ int main(int argc, char** argv)
     std::filesystem::remove(path);
     CHistoryTrafficFile fresh{path.wstring()};
     fresh.Load();
+    auto initial = TrafficHistorySnapshot::Build(today, fresh.GetHistoryTraffics(), fresh.GetTodayTraffic());
+    assert(initial.size() == 1 && initial.front().uploadKiB == 0);
     assert(fresh.Save());
     std::filesystem::remove(path);
 }

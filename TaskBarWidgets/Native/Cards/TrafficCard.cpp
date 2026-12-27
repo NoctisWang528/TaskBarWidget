@@ -93,8 +93,9 @@ namespace Cards::Paint
             text(usage, knownUsage ? 23.f : 17.f, 600, fade(knownUsage ? palette.primary : palette.secondary),
                 Draw::Rect(169, Layout::Padding, right, Layout::TrafficCalendarTop),
                 DWRITE_TEXT_ALIGNMENT_TRAILING, Ink::Top);
-            text(traffic.scopeLabel.empty() ? L"上传 + 下载" : traffic.scopeLabel,
-                10, 400, palette.secondary, Draw::Rect(181, 35, right, Layout::TrafficCalendarTop),
+            auto detail = reading ? reading->Breakdown() : std::wstring{};
+            if (detail.empty()) detail = traffic.scopeLabel.empty() ? L"上传 + 下载" : traffic.scopeLabel;
+            text(detail, 10.5f, 400, fade(palette.secondary), Draw::Rect(181, 35, right, Layout::TrafficCalendarTop),
                 DWRITE_TEXT_ALIGNMENT_TRAILING, Ink::Center);
 
             for (int row = 0; row < 7; ++row)
@@ -273,7 +274,8 @@ namespace Cards::Paint
                 Draw::FillRound(context, Draw::Rect(cell.left + 7, cell.bottom - 6, cell.left + 12, cell.bottom - 2), 2,
                     !environment.highContrast && day.level >= 4 ? (environment.dark ? Color{0,0,0,1} : Color{1,1,1,1}) : palette.primary);
             if (!rebuildRegions) continue;
-            const auto usage = day.isFuture ? L"未来日期" : !day.known ? L"未记录" : FormatBytes(day.totalKiB);
+            auto usage = day.isFuture ? L"未来日期" : !day.known ? L"未记录" : FormatBytes(day.totalKiB);
+            if (auto detail = day.Breakdown(); !detail.empty()) usage += L"，" + detail;
             Draw::AddCell(regions, id, cell, L"selectDay:" + day.date, day.date + L"，" + usage, enabled, active);
         }
         if (movingRing && selection)

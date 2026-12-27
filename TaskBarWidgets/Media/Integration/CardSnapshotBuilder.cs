@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using TaskbarLyrics.App;
 using TaskBarWidgets.Media.Updates;
 using TaskBarWidgets.Media.Peripherals;
@@ -235,19 +236,19 @@ internal sealed class CardSnapshotBuilder(AppSettings initial)
         canInstall = snapshot?.CanInstall ?? false,
     };
 
+    private readonly record struct TrafficDayPayload(
+        int week, int weekday, DateOnly date, bool isFuture, bool known, bool isToday, double totalKiB, int level,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? uploadKiB);
+
     private static object DescribeTraffic(TrafficHeatmap heatmap, long revision)
     {
-        var days = heatmap.Days.Select(day => new
+        var days = new TrafficDayPayload[heatmap.Days.Count];
+        for (var i = 0; i < days.Length; i++)
         {
-            week = day.Week,
-            weekday = day.Weekday,
-            date = day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            isFuture = day.IsFuture,
-            known = day.TotalKiB is not null,
-            isToday = day.Date == heatmap.Today,
-            totalKiB = day.TotalKiB ?? 0,
-            level = heatmap.LevelFor(day),
-        }).ToArray();
+            var day = heatmap.Days[i];
+            days[i] = new(day.Week, day.Weekday, day.Date, day.IsFuture, day.TotalKiB is not null,
+                day.Date == heatmap.Today, day.TotalKiB ?? 0, heatmap.LevelFor(day), day.UploadKiB);
+        }
         return new
         {
             revision,

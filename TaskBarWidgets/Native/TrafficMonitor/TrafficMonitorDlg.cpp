@@ -660,8 +660,7 @@ void CTrafficMonitorDlg::PublishTrafficHistorySnapshot(bool rebuild)
     else
     {
         std::lock_guard lock(m_traffic_snapshot_mutex);
-        if (!m_traffic_snapshot.empty() && m_traffic_snapshot.back().date == date)
-            m_traffic_snapshot.back().totalKiB = TrafficHistorySnapshot::Total(current);
+        TrafficHistorySnapshot::RefreshCurrent(m_traffic_snapshot, date, current);
     }
 }
 

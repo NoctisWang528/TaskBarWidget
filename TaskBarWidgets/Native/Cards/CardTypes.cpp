@@ -172,6 +172,12 @@ namespace Cards
         return key + 10000;
     }
 
+    std::wstring TrafficDay::Breakdown() const
+    {
+        if (!known || isFuture || !uploadKiB) return {};
+        return L"上传 " + FormatBytes(*uploadKiB) + L"  ·  下载 " + FormatBytes(totalKiB - *uploadKiB);
+    }
+
     const TrafficDay* TrafficState::Selected() const
     {
         const TrafficDay* latest{};

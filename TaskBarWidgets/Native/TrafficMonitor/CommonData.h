@@ -28,6 +28,7 @@ struct HistoryTraffic : public Date
     unsigned __int64 up_kBytes{};
     unsigned __int64 down_kBytes{};
     bool mixed{ true };     //如果不区分上传和下载流量，则为true
+    bool splitIncomplete{}; // A source row lacked a trustworthy direction before normalization.
 
     unsigned __int64 kBytes() const;
 

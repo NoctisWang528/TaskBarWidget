@@ -9,7 +9,7 @@
 void TestTrafficHistory()
 {
     using namespace std::chrono;
-    struct Record { int year, month, day; uint64_t up_kBytes, down_kBytes; bool mixed; };
+    struct Record { int year, month, day; uint64_t up_kBytes, down_kBytes; bool mixed; bool splitIncomplete{}; };
     const sys_days today{ year{ 2026 } / 10 / 13 };
     using TrafficHistorySnapshot::Build;
     using TrafficHistorySnapshot::ParseWindow;
@@ -34,7 +34,47 @@ void TestTrafficHistory()
     const auto explicitTwelve = Select(snapshot, today, ParseWindow(12, 0));
     assert(explicitTwelve.window && explicitTwelve.window->weeks == 12 && explicitTwelve.window->weeksBack == 0);
     assert(explicitTwelve.days.size() == legacy.days.size() && explicitTwelve.oldestDate == sys_days{ year{ 2026 } / 7 / 26 });
+    for (const auto& day : legacy.days) assert(!legacy.UploadKiB(day));
+    assert(explicitTwelve.UploadKiB(explicitTwelve.days[0]) == 0);
+    assert(!explicitTwelve.UploadKiB(explicitTwelve.days[1]));
+    assert(explicitTwelve.UploadKiB(explicitTwelve.days[2]) == 10);
+    assert(explicitTwelve.UploadKiB(explicitTwelve.days[3]) == 150);
     assert(TrafficHistorySnapshot::Total(Record{2026, 10, 11, 999, 123, true}) == 123);
+
+    const auto mixedToday = Build(today, std::vector<Record>{ {2026, 10, 13, 0, 99, true} }, current);
+    assert(mixedToday.size() == 1 && mixedToday.back().totalKiB == 400 && !mixedToday.back().uploadKiB);
+    auto live = snapshot;
+    TrafficHistorySnapshot::RefreshCurrent(live, today, Record{2026, 10, 13, 240, 160, false});
+    assert(live.back().totalKiB == 400 && live.back().uploadKiB == 240);
+    TrafficHistorySnapshot::RefreshCurrent(live, today + days{ 1 }, Record{2026, 10, 14, 0, 0, false});
+    assert(live.back().date == today && live.back().uploadKiB == 240);
+    TrafficHistorySnapshot::RefreshCurrent(live, today, Record{2026, 10, 13, 0, 0, false});
+    assert(live.back().totalKiB == 0 && live.back().uploadKiB == 0);
+    TrafficHistorySnapshot::RefreshCurrent(live, today, Record{2026, 10, 13, 999, 37, true});
+    assert(live.back().totalKiB == 37 && !live.back().uploadKiB);
+    TrafficHistorySnapshot::RefreshCurrent(live, today, Record{2026, 10, 13, 3, 40, false});
+    assert(live.back().totalKiB == 43 && !live.back().uploadKiB);
+
+    constexpr uint64_t limit = 9007199254740991ULL;
+    constexpr auto largest = (std::numeric_limits<uint64_t>::max)();
+    const auto limits = Select(Build(today, std::vector<Record>{
+        {2026, 10, 5, limit, 0, false}, {2026, 10, 6, 0, limit, false},
+        {2026, 10, 7, limit, 1, false}, {2026, 10, 8, largest, 2, false},
+        {2026, 10, 9, 1, largest, false}, {2026, 10, 10, limit - 1, 0, false},
+        {2026, 10, 11, limit, 0, false}, {2026, 10, 12, 1, 2, false},
+        {2026, 10, 10, 1, 0, false}, {2026, 10, 11, 0, 1, false},
+        {2026, 10, 12, 5, 4, false}
+    }, Record{2026, 10, 13, limit + 1, 0, false}), today, ParseWindow(2, 0));
+    assert(limits.days.size() == 9);
+    assert(limits.UploadKiB(limits.days[0]) == limit && limits.UploadKiB(limits.days[1]) == 0);
+    assert(limits.days[2].totalKiB == limit + 1 && !limits.UploadKiB(limits.days[2]));
+    assert(limits.days[3].totalKiB == 1 && !limits.UploadKiB(limits.days[3]));
+    assert(limits.days[4].totalKiB == 0 && !limits.UploadKiB(limits.days[4]));
+    assert(limits.days[5].totalKiB == limit && limits.UploadKiB(limits.days[5]) == limit);
+    assert(limits.days[6].totalKiB == limit + 1 && !limits.UploadKiB(limits.days[6]));
+    assert(limits.days[7].totalKiB == 12 && limits.UploadKiB(limits.days[7]) == 6);
+    assert(limits.days[8].totalKiB == limit + 1 && !limits.UploadKiB(limits.days[8]));
+    assert(!limits.UploadKiB({ today, 5, 6 }));
     const sys_days sunday{ year{ 2024 } / 3 / 3 };
     const auto leap = Select(Build(sunday, std::vector<Record>{
         {2023, 12, 10, 1, 1, false}, {2023, 12, 11, 1, 1, false}, {2024, 2, 29, 1, 2, false}
@@ -53,6 +93,7 @@ void TestTrafficHistory()
     assert(previous.window->weeksBack == 1 && previous.days.size() == 3);
     assert(previous.days.front().date == sys_days{ year{ 2024 } / 12 / 30 });
     assert(previous.days[1].date == sys_days{ year{ 2025 } / 1 / 1 } && previous.days[1].totalKiB == 8);
+    assert(!previous.UploadKiB(previous.days[1])); // One mixed row invalidates the whole split.
     assert(previous.days.back().date == sys_days{ year{ 2025 } / 1 / 5 });
     const auto gap = Select(sparse, january, ParseWindow(1, 3));
     assert(gap.days.empty() && gap.window->weeksBack == 3);

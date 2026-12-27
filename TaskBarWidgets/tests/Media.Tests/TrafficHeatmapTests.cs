@@ -73,21 +73,21 @@ public sealed class TrafficHeatmapTests
     public void RelativeBandsUseWindowPeakAndRecomputeWhenTodayGrows()
     {
         var today = new DateOnly(2026, 10, 16);
-        var totals = new Dictionary<DateOnly, double>();
+        var totals = new Dictionary<DateOnly, TrafficUsage>();
         var values = new[] { 0d, 1d, 5d, 10d, 15d, 20d };
-        for (var index = 0; index < values.Length; index++) totals[today.AddDays(index - 5)] = values[index] * 1024 * 1024;
-        totals[today.AddDays(1)] = 999d * 1024 * 1024; // Future and out-of-window values cannot set the scale.
-        totals[today.AddDays(-100)] = 999d * 1024 * 1024;
+        for (var index = 0; index < values.Length; index++) totals[today.AddDays(index - 5)] = new(values[index] * 1024 * 1024);
+        totals[today.AddDays(1)] = new(999d * 1024 * 1024); // Future and out-of-window values cannot set the scale.
+        totals[today.AddDays(-100)] = new(999d * 1024 * 1024);
         var map = TrafficHeatmap.Create(today, totals);
         Assert.Equal(20d * 1024 * 1024, map.PeakKiB);
         Assert.Equal(new[] { 1, 2, 3, 4, 5, 5 }, map.Days.Where(day => totals.ContainsKey(day.Date) && !day.IsFuture).Select(map.LevelFor));
-        totals[today] = 40d * 1024 * 1024;
+        totals[today] = new(40d * 1024 * 1024);
         var updated = TrafficHeatmap.Create(today, totals);
         Assert.Equal(3, updated.LevelFor(updated.Days.Single(day => day.Date == today.AddDays(-2))));
         var empty = TrafficHeatmap.Create(today);
         Assert.Equal(0, empty.PeakKiB);
         Assert.All(empty.Days, day => Assert.Equal(day.IsFuture ? -1 : 0, empty.LevelFor(day)));
-        var zero = TrafficHeatmap.Create(today, new Dictionary<DateOnly, double> { [today] = 0 });
+        var zero = TrafficHeatmap.Create(today, new Dictionary<DateOnly, TrafficUsage> { [today] = new(0) });
         Assert.Equal(0, zero.PeakKiB);
         Assert.Equal(1, zero.LevelFor(zero.Days.Single(day => day.Date == today)));
     }
@@ -157,17 +157,19 @@ public sealed class TrafficHeatmapTests
         TrafficHistoryRange range;
         using (var json = JsonDocument.Parse("""
             {"today":"2024-03-05","scopeLabel":"有线","weeks":66,"weeksBack":0,"oldestDate":"2024-02-26","days":[
-              {"date":"2024-02-26","totalKiB":0},
-              {"date":"2024-02-27","totalKiB":1},
-              {"date":"2024-02-28","totalKiB":5},
-              {"date":"2024-02-29","totalKiB":999},
-              {"date":"2024-02-29","totalKiB":10},
-              {"date":"2024-02-29","totalKiB":-1},
+              {"date":"2024-02-26","totalKiB":0,"uploadKiB":0},
+              {"date":"2024-02-27","totalKiB":1,"uploadKiB":0},
+              {"date":"2024-02-28","totalKiB":5,"uploadKiB":5},
+              {"date":"2024-02-29","totalKiB":999,"uploadKiB":1},
+              {"date":"2024-02-29","totalKiB":10,"uploadKiB":4},
+              {"date":"2024-02-29","totalKiB":-1,"uploadKiB":0},
+              {"date":"2024-03-01","totalKiB":12,"uploadKiB":3},
               {"date":"2024-03-01","totalKiB":15},
-              {"date":"2024-03-02","totalKiB":20},
-              {"date":"2024-03-03","totalKiB":"0"},
-              {"date":"2024-03-05","totalKiB":100},
-              {"date":"2024-03-06","totalKiB":1000}
+              {"date":"2024-03-02","totalKiB":10,"uploadKiB":3},
+              {"date":"2024-03-02","totalKiB":20,"uploadKiB":21},
+              {"date":"2024-03-03","totalKiB":"0","uploadKiB":0},
+              {"date":"2024-03-05","totalKiB":100,"uploadKiB":37},
+              {"date":"2024-03-06","totalKiB":1000,"uploadKiB":1}
             ]}
             """))
             range = TrafficHistoryRange.Parse(json.RootElement);
@@ -177,6 +179,8 @@ public sealed class TrafficHeatmapTests
         Assert.Equal(151, latest.TotalKiB);
         Assert.Equal(100, latest.PeakKiB);
         Assert.Equal(-1, latest.LevelFor(latest.Days[^5]));
+        Assert.Null(latest.Days[^5].UploadKiB);
+        Assert.Equal(37L, latest.Days[^6].UploadKiB);
         Assert.Equal(2, latest.LevelFor(latest.Days.Single(day => day.Date == new DateOnly(2024, 2, 29))));
         Assert.Equal(51, earlier.TotalKiB);
         Assert.Equal(20, earlier.PeakKiB);
@@ -197,9 +201,73 @@ public sealed class TrafficHeatmapTests
         var days = traffic.GetProperty("days").EnumerateArray().ToArray();
         Assert.Equal("2024-02-29", days[^4].GetProperty("date").GetString());
         Assert.Equal(10, days[^4].GetProperty("totalKiB").GetDouble());
+        Assert.Equal(98, days.Length);
+        Assert.Equal(new long[] { 0, 0, 5, 4 }, days.TakeLast(7).Take(4).Select(day => day.GetProperty("uploadKiB").GetInt64()));
+        Assert.Equal(4, days.Count(day => day.TryGetProperty("uploadKiB", out _)));
+        Assert.DoesNotContain(days, day => day.TryGetProperty("downloadKiB", out _));
         Assert.True(days[^7].GetProperty("known").GetBoolean());
         Assert.False(days[^1].GetProperty("known").GetBoolean());
         Assert.DoesNotContain(days, day => day.GetProperty("isToday").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("10", "null")]
+    [InlineData("10", "\"0\"")]
+    [InlineData("10", "true")]
+    [InlineData("10", "{}")]
+    [InlineData("10", "[]")]
+    [InlineData("10", "-1")]
+    [InlineData("10", "11")]
+    [InlineData("10", "0.5")]
+    [InlineData("10", "1e400")]
+    [InlineData("10", "1e-400")]
+    [InlineData("10.5", "1")]
+    [InlineData("9007199254740991", "9007199254740990.5")]
+    [InlineData("9007199254740990.5", "1")]
+    [InlineData("9007199254740992", "0")]
+    [InlineData("9007199254740992", "9007199254740992")]
+    public void InvalidSplitPreservesTheOriginalTotalAndOmitsUpload(string total, string upload)
+    {
+        using var json = JsonDocument.Parse($$"""
+            {"today":"2026-12-14","weeks":66,"weeksBack":0,"days":[
+              {"date":"2026-12-14","totalKiB":{{total}},"uploadKiB":{{upload}}}
+            ]}
+            """);
+        var expected = json.RootElement.GetProperty("days")[0].GetProperty("totalKiB").GetDouble();
+        var map = TrafficHistoryRange.Parse(json.RootElement).Window(14, 0);
+        Assert.Equal(expected, map.TotalKiB);
+        Assert.Equal(expected, map.PeakKiB);
+        Assert.Null(map.Days[^7].UploadKiB);
+        var traffic = JsonSerializer.SerializeToElement(new CardSnapshotBuilder(new()).SetTraffic(map));
+        var days = traffic.GetProperty("days").EnumerateArray().ToArray();
+        var today = Assert.Single(days, day => day.GetProperty("isToday").GetBoolean());
+        Assert.True(today.GetProperty("known").GetBoolean());
+        Assert.Equal(expected, today.GetProperty("totalKiB").GetDouble());
+        Assert.All(days, day => Assert.False(day.TryGetProperty("uploadKiB", out _)));
+    }
+
+    [Fact]
+    public void SafeIntegerLimitIsInclusiveAndInvalidTotalsCannotSupplyUpload()
+    {
+        using var json = JsonDocument.Parse("""
+            {"today":"2026-12-16","weeks":66,"weeksBack":0,"days":[
+              {"date":"2026-12-13","totalKiB":9007199254740991,"uploadKiB":9007199254740991},
+              {"date":"2026-12-14","totalKiB":1e400,"uploadKiB":0},
+              {"date":"2026-12-15","uploadKiB":0},
+              {"date":"2026-12-16","totalKiB":10.0,"uploadKiB":3e0},
+              {"date":"2026-12-17","totalKiB":100,"uploadKiB":50}
+            ]}
+            """);
+        var traffic = JsonSerializer.SerializeToElement(new CardSnapshotBuilder(new()).SetTraffic(json.RootElement));
+        var days = traffic.GetProperty("days").EnumerateArray().TakeLast(8).ToArray();
+        Assert.Equal(9_007_199_254_740_991L, days[0].GetProperty("uploadKiB").GetInt64());
+        Assert.Equal(3L, days[3].GetProperty("uploadKiB").GetInt64());
+        Assert.True(days[4].GetProperty("isFuture").GetBoolean());
+        Assert.All(new[] { days[1], days[2], days[4] }, day =>
+        {
+            Assert.False(day.GetProperty("known").GetBoolean());
+            Assert.False(day.TryGetProperty("uploadKiB", out _));
+        });
     }
 
     [Fact]
@@ -207,7 +275,11 @@ public sealed class TrafficHeatmapTests
     {
         var payload = JsonSerializer.SerializeToElement(new
         {
-            today = "2026-12-15", days = new[] { new { date = "2025-07-15", totalKiB = 999 } }
+            today = "2026-12-15", days = new[]
+            {
+                new { date = "2025-07-15", totalKiB = 999, uploadKiB = 99 },
+                new { date = "2026-12-15", totalKiB = 10, uploadKiB = 2 }
+            }
         });
         var range = TrafficHistoryRange.Parse(payload);
         Assert.True(range.Covers(14, 0));
@@ -215,7 +287,7 @@ public sealed class TrafficHeatmapTests
         Assert.Equal(12, fallback.Weeks);
         Assert.Equal(0, fallback.WeeksBack);
         Assert.Equal(0, fallback.MaxWeeksBack);
-        Assert.Equal(0, fallback.TotalKiB);
+        Assert.Equal(10, fallback.TotalKiB);
         var builder = new CardSnapshotBuilder(new());
         builder.SetTraffic(fallback);
         var projected = JsonSerializer.SerializeToElement(builder.SetTraffic(payload));
@@ -224,6 +296,7 @@ public sealed class TrafficHeatmapTests
         Assert.Equal(0, projected.GetProperty("weeksBack").GetInt32());
         Assert.Equal(0, projected.GetProperty("maxWeeksBack").GetInt32());
         Assert.Equal(84, projected.GetProperty("days").GetArrayLength());
+        Assert.All(projected.GetProperty("days").EnumerateArray(), day => Assert.False(day.TryGetProperty("uploadKiB", out _)));
     }
 
     [Theory]

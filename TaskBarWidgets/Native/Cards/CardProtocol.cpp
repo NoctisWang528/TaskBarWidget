@@ -282,7 +282,13 @@ namespace Cards::Protocol
                     day.isFuture = Boolean(item, L"isFuture");
                     day.known = Boolean(item, L"known");
                     day.isToday = Boolean(item, L"isToday");
-                    day.totalKiB = Number(item, L"totalKiB");
+                    const double total = Number(item, L"totalKiB", -1);
+                    const double upload = Number(item, L"uploadKiB", -1);
+                    day.totalKiB = std::max(0., total);
+                    // Keep the existing total even if a peer sends a bad optional split.
+                    if (day.known && !day.isFuture && upload >= 0 && upload <= total &&
+                        total <= 9007199254740991. && std::trunc(total) == total && std::trunc(upload) == upload)
+                        day.uploadKiB = upload;
                     day.level = Integer(item, L"level", -1);
                     state.days.push_back(std::move(day));
                 }

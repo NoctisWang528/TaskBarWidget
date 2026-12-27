@@ -1,6 +1,34 @@
 #include "stdafx.h"
 #include "HistoryTrafficFile.h"
 #include "Common.h"
+#include <charconv>
+
+namespace
+{
+	// Preserve permissive historical totals, but never infer a direction
+	// from a missing, negative, overflowing or partly numeric field.
+	unsigned __int64 ReadAmount(const string& field, bool& incomplete)
+	{
+		__int64 value{};
+		const auto end = field.data() + field.size();
+		const auto parsed = std::from_chars(field.data(), end, value);
+		if (parsed.ec == std::errc{} && parsed.ptr == end && value >= 0)
+			return static_cast<unsigned __int64>(value);
+		incomplete = true;
+		return static_cast<unsigned __int64>(atoll(field.c_str()));
+	}
+
+	void Accumulate(HistoryTraffic& sum, const HistoryTraffic& part)
+	{
+		const auto up = sum.up_kBytes + part.up_kBytes;
+		const auto down = sum.down_kBytes + part.down_kBytes;
+		sum.splitIncomplete |= part.splitIncomplete || part.mixed || sum.mixed ||
+			up < sum.up_kBytes || down < sum.down_kBytes;
+		sum.up_kBytes = up;
+		sum.down_kBytes = down;
+		sum.mixed = false;
+	}
+}
 
 CHistoryTrafficFile::CHistoryTrafficFile(const wstring& file_path)
 	: m_file_path(file_path)
@@ -125,19 +153,20 @@ void CHistoryTrafficFile::Load()
 			}
 
 			size_t separator_index = current_line.find(L'/', 11);
-			traffic.mixed = (separator_index == wstring::npos);
+			traffic.mixed = (separator_index == string::npos);
+			traffic.splitIncomplete = traffic.mixed;
 			if (traffic.mixed)
 			{
 				temp = current_line.substr(11);
-				traffic.down_kBytes = atoll(temp.c_str());
+				traffic.down_kBytes = ReadAmount(temp, traffic.splitIncomplete);
 				traffic.up_kBytes = 0;
 			}
 			else
 			{
 				temp = current_line.substr(11, separator_index - 11);
-				traffic.up_kBytes = atoll(temp.c_str());
+				traffic.up_kBytes = ReadAmount(temp, traffic.splitIncomplete);
 				temp = current_line.substr(separator_index + 1);
-				traffic.down_kBytes = atoll(temp.c_str());
+				traffic.down_kBytes = ReadAmount(temp, traffic.splitIncomplete);
 			}
 			
 			if (traffic.year > 0 && traffic.month > 0 && traffic.day > 0)
@@ -166,6 +195,11 @@ void CHistoryTrafficFile::Load()
 	}
 
 	NormalizeData();
+	if (!m_read_complete)
+	{
+		m_today_traffic.splitIncomplete = true;
+		for (auto& row : m_history_traffics) row.splitIncomplete = true;
+	}
 }
 
 void CHistoryTrafficFile::LoadSize()
@@ -198,6 +232,7 @@ void CHistoryTrafficFile::Merge(const CHistoryTrafficFile& history_traffic, bool
 		{
 			// 从备份恢复时，取较大的值（避免重复累加）
 			// 备份文件通常是程序退出时的完整数据，当前文件可能是程序启动后的不完整数据
+			m_today_traffic.splitIncomplete |= history_traffic.m_today_traffic.splitIncomplete;
 			if (history_traffic.m_today_traffic.up_kBytes > m_today_traffic.up_kBytes)
 			{
 				m_today_traffic.up_kBytes = history_traffic.m_today_traffic.up_kBytes;
@@ -210,8 +245,7 @@ void CHistoryTrafficFile::Merge(const CHistoryTrafficFile& history_traffic, bool
 		else
 		{
 			// 正常合并时，累加数据
-			m_today_traffic.up_kBytes += history_traffic.m_today_traffic.up_kBytes;
-			m_today_traffic.down_kBytes += history_traffic.m_today_traffic.down_kBytes;
+			Accumulate(m_today_traffic, history_traffic.m_today_traffic);
 		}
 	}
 
@@ -293,9 +327,7 @@ void CHistoryTrafficFile::NormalizeData()
 			++next_it;
 			if (next_it != m_history_traffics.end() && HistoryTraffic::DateEqual(*it, *next_it))
 			{
-				it->up_kBytes += next_it->up_kBytes;
-				it->down_kBytes += next_it->down_kBytes;
-				it->mixed = false; // Combined legacy/split records now contain both components.
+				Accumulate(*it, *next_it);
 				m_history_traffics.erase(next_it);
 			}
 			else
@@ -344,8 +376,7 @@ void CHistoryTrafficFile::NormalizeData()
 		if (HistoryTraffic::DateEqual(m_today_traffic, today_traffic))
 		{
 			// 如果 m_today_traffic 也是今天的，合并数据（避免数据丢失）
-			m_today_traffic.up_kBytes += it->up_kBytes;
-			m_today_traffic.down_kBytes += it->down_kBytes;
+			Accumulate(m_today_traffic, *it);
 		}
 		else
 		{

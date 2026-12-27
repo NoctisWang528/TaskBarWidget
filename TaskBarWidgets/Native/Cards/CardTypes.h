@@ -166,6 +166,8 @@ namespace Cards
         bool isToday{ false };
         double totalKiB{ 0 };
         int level{ -1 };
+        std::optional<double> uploadKiB; // Absent for mixed history and older peers.
+        std::wstring Breakdown() const;
     };
 
     struct TrafficState

@@ -1392,12 +1392,14 @@ int wmain(int argc, wchar_t** argv)
             Require(!Cards::Protocol::ApplyTrafficReply(traffic, LR"({"revision":1,"days":[]})") &&
                 traffic.SelectedUsage() == L"3 MB", "older traffic reply ignored");
             Require(Cards::Protocol::ApplyTrafficReply(traffic,
-                LR"({"revision":3,"today":"2026-12-15","weeks":14,"weeksBack":1,"maxWeeksBack":38,"days":[{"week":13,"weekday":5,"date":"2026-12-12","known":true,"totalKiB":4096}]})") &&
-                traffic.SelectedUsage() == L"4 MB" && traffic.weeksBack == 1, "page shift keeps the selected date");
+                LR"({"revision":3,"today":"2026-12-15","weeks":14,"weeksBack":1,"maxWeeksBack":38,"days":[{"week":13,"weekday":5,"date":"2026-12-12","known":true,"totalKiB":4096,"uploadKiB":1024}]})") &&
+                traffic.SelectedUsage() == L"4 MB" && traffic.Selected()->Breakdown() == L"上传 1 MB  ·  下载 3 MB" &&
+                traffic.weeksBack == 1, "page shift keeps the selected date");
             Require(Cards::Protocol::ApplyTrafficReply(traffic,
                 LR"({"revision":4,"today":"2026-12-15","weeks":14,"weeksBack":24,"maxWeeksBack":38,"days":[{"week":13,"weekday":0,"date":"2026-06-29","known":true,"totalKiB":1024}]})") &&
                 traffic.Selected()->date == L"2026-12-12" && traffic.SelectedUsage() == L"4 MB",
                 "scrolling past a clicked date keeps its refreshed value, never the boundary day");
+            Require(traffic.Selected()->uploadKiB == 1024, "retained reading keeps its split when scrolled away");
             Require(Cards::Protocol::ApplyTrafficReply(traffic,
                 LR"({"revision":5,"today":"2026-12-15","days":[{"week":11,"weekday":1,"date":"2026-12-15","isToday":true,"known":true,"totalKiB":2048}]})") &&
                 traffic.weeks == 12 && traffic.maxWeeksBack == 0 && traffic.SelectedUsage() == L"2 MB",
@@ -1407,7 +1409,20 @@ int wmain(int argc, wchar_t** argv)
                 LR"({"revision":6,"today":"2026-12-16","weeks":14,"weeksBack":0,"maxWeeksBack":38,"days":[{"week":13,"weekday":1,"date":"2026-12-15","known":true,"totalKiB":4096},{"week":13,"weekday":2,"date":"2026-12-16","isToday":true,"known":true,"totalKiB":3072}]})") &&
                 traffic.SelectedUsage() == L"4 MB", "a clicked date remains selected across midnight");
             traffic.FollowToday();
-            Require(traffic.SelectedUsage() == L"3 MB", "today explicitly resumes following the local day");
+            Require(traffic.SelectedUsage() == L"3 MB" && traffic.Selected()->Breakdown().empty(),
+                "today resumes following the local day and does not inherit an old split");
+            Cards::TrafficState split;
+            Require(Cards::Protocol::ApplyTrafficReply(split, LR"({"weeks":14,"days":[
+                {"week":0,"weekday":0,"known":true,"totalKiB":0,"uploadKiB":0},
+                {"week":0,"weekday":1,"known":true,"totalKiB":4096,"uploadKiB":4097},
+                {"week":0,"weekday":2,"known":true,"totalKiB":1024,"uploadKiB":0.5},
+                {"week":0,"weekday":3,"known":true,"totalKiB":1024,"uploadKiB":-1},
+                {"week":0,"weekday":4,"known":false,"totalKiB":0,"uploadKiB":0},
+                {"week":0,"weekday":5,"known":true,"totalKiB":9007199254740992,"uploadKiB":1},
+                {"week":0,"weekday":6,"isFuture":true,"known":true,"totalKiB":0,"uploadKiB":0}
+            ]})") && split.days.size() == 7 && split.days[0].Breakdown() == L"上传 0 MB  ·  下载 0 MB" &&
+                split.days[1].totalKiB == 4096 && std::none_of(split.days.begin() + 1, split.days.end(),
+                    [](const auto& day) { return day.uploadKiB.has_value(); }), "traffic split boundaries and legacy totals");
         }
         if (argc == 2 && wcscmp(argv[1], L"--host-contract") == 0)
         {

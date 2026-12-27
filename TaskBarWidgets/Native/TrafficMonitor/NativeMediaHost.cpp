@@ -850,6 +850,8 @@ struct NativeMediaHost::Impl
                 item.SetNamedValue(L"date", format(std::chrono::year_month_day{ day.date }));
                 item.SetNamedValue(L"totalKiB",
                     JsonValue::CreateNumberValue(static_cast<double>(day.totalKiB)));
+                if (const auto upload = page.UploadKiB(day))
+                    item.SetNamedValue(L"uploadKiB", JsonValue::CreateNumberValue(static_cast<double>(*upload)));
                 days.Append(item);
             }
             JsonObject payload;

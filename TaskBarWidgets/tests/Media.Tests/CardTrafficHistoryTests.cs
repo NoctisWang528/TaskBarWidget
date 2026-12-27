@@ -14,7 +14,11 @@ public sealed class CardTrafficHistoryTests
         var weeksBack = query?.GetProperty("weeksBack").GetInt32() ?? 0;
         return JsonSerializer.SerializeToElement(new {
             today = "2026-12-15", oldestDate = "2020-01-02", weeks = 66, weeksBack,
-            days = new[] { new { date = "2026-12-14", totalKiB = 1024 }, new { date = "2026-12-15", totalKiB = 8192 } }
+            days = new[]
+            {
+                new { date = "2026-12-14", totalKiB = 1024, uploadKiB = 0 },
+                new { date = "2026-12-15", totalKiB = 8192, uploadKiB = 512 }
+            }
         });
     }
 
@@ -37,6 +41,9 @@ public sealed class CardTrafficHistoryTests
             Assert.Equal(first.Days[0].Date.AddDays(-7 * offset), earlier.Days[0].Date);
             Assert.Equal(0, earlier.PeakKiB);
         }
+        var restored = await data.ReadAsync(1, Command(0), default);
+        Assert.Equal(0L, restored.Days[^7].UploadKiB);
+        Assert.Equal(512L, restored.Days[^6].UploadKiB);
         Assert.Equal(1, reads);
         var previous = await data.ReadAsync(1, Command(53), default);
         Assert.Equal(53, previous.WeeksBack);
@@ -48,6 +55,26 @@ public sealed class CardTrafficHistoryTests
         var moved = await data.ReadAsync(2, Command(52), default);
         Assert.Equal(4, reads);
         Assert.Equal(52, moved.WeeksBack);
+    }
+
+    [Fact]
+    public async Task RefreshReplacesCachedDirectionsWhenOnlyTotalsRemain()
+    {
+        var reads = 0;
+        var data = new CardTrafficHistory((query, _) => Task.FromResult(++reads == 1 ? Reply(query) :
+            JsonSerializer.SerializeToElement(new
+            {
+                today = "2026-12-15", weeks = 66, weeksBack = 0,
+                days = new[] { new { date = "2026-12-15", totalKiB = 9000 } }
+            })));
+        var initial = await data.ReadAsync(1, Command(0, false), default);
+        Assert.Equal(512L, initial.Days[^6].UploadKiB);
+        var refreshed = await data.ReadAsync(1, null, default);
+        Assert.Equal(9000, refreshed.TotalKiB);
+        var cached = await data.ReadAsync(1, Command(0), default);
+        Assert.Equal(9000, cached.Days[^6].TotalKiB);
+        Assert.All(cached.Days, day => Assert.Null(day.UploadKiB));
+        Assert.Equal(2, reads);
     }
 
     [Fact]

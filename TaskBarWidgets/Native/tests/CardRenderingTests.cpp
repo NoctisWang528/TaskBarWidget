@@ -528,6 +528,7 @@ namespace
             if (day.isToday) day.level = 4;
             day.known = day.level != 0;
             day.totalKiB = day.level < 2 ? 0 : (day.level - 1) * 826.0 * 1024;
+            if (day.known) day.uploadKiB = std::floor(day.totalKiB * .16);
             traffic.peakKiB = std::max(traffic.peakKiB, day.totalKiB);
         }
         traffic.Select(traffic.days.at(65).date);
