@@ -172,7 +172,10 @@ struct NativeMediaHost::Impl
     unsigned long long gestureSerial{};
     unsigned clickLogs{};
     std::wstring diagnostic;
-    std::wstring lastAppearance;
+    std::optional<FontInfo> appearanceFont;
+    COLORREF appearanceBackground{};
+    int appearanceOpacity{};
+    ULONGLONG nextEnvironmentCheck{};
     bool appearancePending{ true };
     ULONGLONG lastFailureLog{};
     std::wstring lastDiagnosticStage;
@@ -311,36 +314,49 @@ struct NativeMediaHost::Impl
 
     void ApplyAppearance()
     {
-        if (!state.connected) return;
+        // Automatic background sampling can change the style without ApplySettings.
+        // Compare effective values before building color strings or WinRT objects.
         const auto& style = theApp.m_taskbar_data;
+        const int opacity = style.IsTaskbarTransparent() ? 0 : style.backgroundOpacity;
+        const bool changed = !appearanceFont || !(*appearanceFont == style.font) ||
+            appearanceBackground != style.back_color || appearanceOpacity != opacity;
+        if (!changed && (!state.connected || !appearancePending)) return;
+
+        NativeMedia::NativeAppearance appearance;
+        appearance.fontFamily = style.font.name.GetString();
+        appearance.fontSizePx = style.font.size * 96.0 / 72.0;
+        appearance.fontWeight = style.font.bold ? 700 : 400;
+        appearance.italic = style.font.italic;
+        appearance.underline = style.font.underline;
+        appearance.strikeOut = style.font.strike_out;
+        appearance.surfaceColor = L"rgba(" + std::to_wstring(GetRValue(style.back_color)) +
+            L", " + std::to_wstring(GetGValue(style.back_color)) + L", " +
+            std::to_wstring(GetBValue(style.back_color)) + L", " +
+            std::to_wstring(opacity / 100.0) + L")";
+        appearance.valid = true;
+        if (changed)
+        {
+            renderer.SetAppearance(appearance);
+            appearanceFont = style.font;
+            appearanceBackground = style.back_color;
+            appearanceOpacity = opacity;
+            appearancePending = true;
+        }
+        if (!state.connected) return;
+
+        // Preserve the compact wire spelling independently of the renderer's copy.
+        std::erase(appearance.surfaceColor, L' ');
         JsonObject payload;
-        payload.SetNamedValue(L"fontFamily",
-            JsonValue::CreateStringValue(style.font.name.GetString()));
-        payload.SetNamedValue(L"fontSize",
-            JsonValue::CreateNumberValue(style.font.size * 96.0 / 72.0));
-        payload.SetNamedValue(L"fontWeight",
-            JsonValue::CreateNumberValue(style.font.bold ? 700 : 400));
-        payload.SetNamedValue(L"fontItalic",
-            JsonValue::CreateBooleanValue(style.font.italic));
-        payload.SetNamedValue(L"fontUnderline",
-            JsonValue::CreateBooleanValue(style.font.underline));
-        payload.SetNamedValue(L"fontStrikeOut",
-            JsonValue::CreateBooleanValue(style.font.strike_out));
-        const double alpha = style.IsTaskbarTransparent()
-            ? 0.0 : style.backgroundOpacity / 100.0;
-        const std::wstring color = L"rgba(" +
-            std::to_wstring(GetRValue(style.back_color)) + L"," +
-            std::to_wstring(GetGValue(style.back_color)) + L"," +
-            std::to_wstring(GetBValue(style.back_color)) + L"," +
-            std::to_wstring(alpha) + L")";
-        payload.SetNamedValue(L"surfaceColor", JsonValue::CreateStringValue(color));
-        const std::wstring value = payload.Stringify().c_str();
-        if (!appearancePending && value == lastAppearance) return;
-        lastAppearance = value;
-        appearancePending = false;
+        payload.SetNamedValue(L"fontFamily", JsonValue::CreateStringValue(appearance.fontFamily));
+        payload.SetNamedValue(L"fontSize", JsonValue::CreateNumberValue(appearance.fontSizePx));
+        payload.SetNamedValue(L"fontWeight", JsonValue::CreateNumberValue(appearance.fontWeight));
+        payload.SetNamedValue(L"fontItalic", JsonValue::CreateBooleanValue(appearance.italic));
+        payload.SetNamedValue(L"fontUnderline", JsonValue::CreateBooleanValue(appearance.underline));
+        payload.SetNamedValue(L"fontStrikeOut", JsonValue::CreateBooleanValue(appearance.strikeOut));
+        payload.SetNamedValue(L"surfaceColor", JsonValue::CreateStringValue(appearance.surfaceColor));
         auto message = Command(L"taskbarAppearance");
         message.SetNamedValue(L"payload", payload);
-        Send(message);
+        if (Send(message)) appearancePending = false;
     }
 
     void EnqueueIncoming(std::string message)
@@ -370,7 +386,7 @@ struct NativeMediaHost::Impl
         }
         std::lock_guard lock(mutex);
         if (outgoing.size() < 64)
-            outgoing.push_back(Utf8(message.Stringify().c_str()) + "\n");
+            outgoing.push_back(winrt::to_string(message.Stringify()) + "\n");
         else
         {
             Log(L"Command queue full: " + std::wstring(action));
@@ -381,7 +397,10 @@ struct NativeMediaHost::Impl
     }
 
     bool peripheralDemandReady{}, peripheralDemandPending = true;
-    std::wstring lastPeripheralDemand;
+    std::set<std::wstring> demandPlugins, demandIds;
+    TaskbarStatusRing::Settings demandRings;
+    size_t demandAliasCount{};
+    bool demandRingEnabled{}, demandAutomatic{};
 
     static std::set<std::wstring> PeripheralDemand(bool& automatic)
     {
@@ -410,24 +429,44 @@ struct NativeMediaHost::Impl
         return selected;
     }
 
+    void RefreshPeripheralDemand()
+    {
+        const auto& settings = theApp.m_taskbar_data;
+        const auto& plugins = settings.plugin_display_item.data();
+        // Settings shares an immutable layout. Keep its owner alive for identity
+        // comparison. MergeAliases only extends the graph, so a changed resolution
+        // requires at least one new key, including for a chain of retired devices.
+        const bool rings = settings.status_ring;
+        const size_t aliases = rings ? PeripheralTaskbar::Provider::Instance().Aliases().size() : 0;
+        if (rings == demandRingEnabled && aliases == demandAliasCount &&
+            (!rings || &settings.ring_settings.Layout() == &demandRings.Layout()) &&
+            plugins == demandPlugins) return;
+
+        bool automatic{};
+        auto ids = PeripheralDemand(automatic);
+        demandPlugins = plugins;
+        demandRingEnabled = rings;
+        demandRings = rings ? settings.ring_settings : TaskbarStatusRing::Settings{};
+        demandAliasCount = aliases;
+        if (automatic == demandAutomatic && ids == demandIds) return;
+        demandIds = std::move(ids);
+        demandAutomatic = automatic;
+        peripheralDemandPending = true;
+    }
+
     void PublishPeripheralDemand()
     {
         if (!peripheralDemandReady) return;
+        RefreshPeripheralDemand();
+        if (!peripheralDemandPending) return;
         JsonArray ids;
-        bool automatic{};
-        for (const auto& id : PeripheralDemand(automatic)) ids.Append(JsonValue::CreateStringValue(id));
+        for (const auto& id : demandIds) ids.Append(JsonValue::CreateStringValue(id));
         JsonObject payload;
         payload.SetNamedValue(L"deviceIds", ids);
-        payload.SetNamedValue(L"automaticRing", JsonValue::CreateBooleanValue(automatic));
-        const std::wstring serialized = payload.Stringify().c_str();
-        if (!peripheralDemandPending && serialized == lastPeripheralDemand) return;
+        payload.SetNamedValue(L"automaticRing", JsonValue::CreateBooleanValue(demandAutomatic));
         auto message = Command(L"peripheralBatteryDemand");
         message.SetNamedValue(L"payload", payload);
-        if (Send(message))
-        {
-            peripheralDemandPending = false;
-            lastPeripheralDemand = serialized;
-        }
+        if (Send(message)) peripheralDemandPending = false;
     }
 
     void ApplyPeripheralSnapshot(const JsonObject& payload)
@@ -440,8 +479,8 @@ struct NativeMediaHost::Impl
         for (int index = 0; auto* item = provider.GetItem(index); ++index)
             if (theApp.m_taskbar_data.disp_str.GetConst(item) == item->GetItemLableText())
                 defaultLabels.push_back(item);
-        bool automatic{};
-        if (!provider.Apply(snapshot, PeripheralDemand(automatic))) return;
+        RefreshPeripheralDemand();
+        if (!provider.Apply(snapshot, demandIds)) return;
         theApp.m_plugins.SyncPeripheralItems();
         for (auto* item : defaultLabels)
             theApp.m_taskbar_data.disp_str.Get(item) = item->GetItemLableText();
@@ -907,16 +946,17 @@ struct NativeMediaHost::Impl
             return false;
         }
         frame.revision = static_cast<std::uint64_t>(revision);
-        frame.lyrics = previous.lyrics;
-        JsonObject lyrics;
+        // ObjectValue supplies the objects. Avoid activating empty WinRT objects
+        // and copying previous strings just to overwrite them on a full frame.
+        JsonObject lyrics{ nullptr };
         if (ObjectValue(message, L"lyrics", lyrics))
         {
-            frame.lyrics.current = Text(lyrics, L"current", frame.lyrics.current);
-            frame.lyrics.next = Text(lyrics, L"next", frame.lyrics.next);
+            frame.lyrics.current = Text(lyrics, L"current", previous.lyrics.current);
+            frame.lyrics.next = Text(lyrics, L"next", previous.lyrics.next);
             frame.lyrics.currentTranslation = Text(lyrics, L"currentTranslation",
-                frame.lyrics.currentTranslation);
+                previous.lyrics.currentTranslation);
             frame.lyrics.nextTranslation = Text(lyrics, L"nextTranslation",
-                frame.lyrics.nextTranslation);
+                previous.lyrics.nextTranslation);
             frame.lyrics.trackId = Text(lyrics, L"trackId", frame.trackId);
             frame.lyrics.progress = NativeMedia::Clamp01(Number(lyrics, L"progress"));
             frame.lyrics.currentLineIndex = static_cast<int>(
@@ -940,35 +980,33 @@ struct NativeMediaHost::Impl
                 frame.lyrics.isPureMusic, frame.lyrics.current,
                 frame.lyrics.currentLineIndex);
         }
+        else frame.lyrics = previous.lyrics;
         if (frame.lyrics.trackId.empty()) frame.lyrics.trackId = frame.trackId;
 
-        frame.browser = previous.browser;
-        JsonObject browser;
+        JsonObject browser{ nullptr };
         if (ObjectValue(message, L"browser", browser))
             frame.browser = ReadBrowser(browser);
-        else if (message.HasKey(L"browser"))
-        {
-            frame.browser = {};
-        }
+        else if (!message.HasKey(L"browser"))
+            frame.browser = previous.browser;
         frame.browser.active = frame.browser.active && frame.isBrowser;
 
         update = {};
         update.hasFrame = true;
         update.frame = std::move(frame);
-        JsonObject style;
+        JsonObject style{ nullptr };
         if (ObjectValue(message, L"style", style))
             update.style = ReadStyle(style);
         else if (message.HasKey(L"style") &&
             message.GetNamedValue(L"style").ValueType() == JsonValueType::Object)
-            update.style = ReadStyle(style);
+            update.style = ReadStyle(JsonObject{});
 
-        JsonObject cover;
+        JsonObject cover{ nullptr };
         if (ObjectValue(message, L"cover", cover))
         {
             bool empty{};
             update.cover = ReadCover(cover, empty);
         }
-        JsonObject tuning;
+        JsonObject tuning{ nullptr };
         if (ObjectValue(message, L"spectrumTuning", tuning))
             update.tuning = ReadTuning(tuning);
 
@@ -979,8 +1017,10 @@ struct NativeMediaHost::Impl
                 const auto value = message.GetNamedValue(L"spectrum");
                 if (value.ValueType() == JsonValueType::Array)
                 {
+                    const auto array = value.GetArray();
                     std::vector<double> bars;
-                    for (const auto& bar : value.GetArray())
+                    bars.reserve((std::min)(array.Size(), 256u));
+                    for (const auto& bar : array)
                     {
                         if (bars.size() >= 256) break;
                         if (bar.ValueType() == JsonValueType::Number)
@@ -1030,6 +1070,7 @@ struct NativeMediaHost::Impl
             coverDirty = true;
             announcePending = true;
             appearancePending = true;
+            nextEnvironmentCheck = 0;
             renderer.SetVisible(false, false);
             Log(L"Native media renderer initialized; waiting for the first full frame.");
             // The post-update health check needs the settings UI once, to prove the
@@ -1281,24 +1322,28 @@ struct NativeMediaHost::Impl
         cards->PreviewTheme(dark, enabled);
     }
 
-    NativeMedia::NativeAppearance CurrentAppearance() const
+    void UpdateGeometry()
     {
-        NativeMedia::NativeAppearance appearance;
-        const auto& style = theApp.m_taskbar_data;
-        appearance.fontFamily = style.font.name.GetString();
-        appearance.fontSizePx = style.font.size * 96.0 / 72.0;
-        appearance.fontWeight = style.font.bold ? 700 : 400;
-        appearance.italic = style.font.italic;
-        appearance.underline = style.font.underline;
-        appearance.strikeOut = style.font.strike_out;
-        const double alpha = style.IsTaskbarTransparent() ? 0.0 :
-            style.backgroundOpacity / 100.0;
-        appearance.surfaceColor = L"rgba(" + std::to_wstring(GetRValue(style.back_color)) +
-            L", " + std::to_wstring(GetGValue(style.back_color)) + L", " +
-            std::to_wstring(GetBValue(style.back_color)) + L", " +
-            std::to_wstring(alpha) + L")";
-        appearance.valid = true;
-        return appearance;
+        RECT bounds{};
+        GetClientRect(owner, &bounds);
+        UINT dpi = GetDpiForWindow(owner);
+        if (!dpi) dpi = 96;
+        renderer.UpdateGeometry(static_cast<float>(bounds.right - bounds.left),
+            static_cast<float>(bounds.bottom - bounds.top), dpi / 96.0f);
+    }
+
+    void RefreshEnvironment(ULONGLONG now)
+    {
+        // WM_SIZE/DPI/display and theme/accessibility changes invalidate immediately.
+        // Recheck missed notifications on existing ticks, without arming an idle timer.
+        if (timerInterval == 16 && now < nextEnvironmentCheck) return;
+        nextEnvironmentCheck = now + 250;
+        UpdateGeometry();
+        BOOL animation = TRUE;
+        HIGHCONTRASTW contrast{ sizeof(contrast) };
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animation, 0);
+        SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
+        renderer.SetOptions(!animation, (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0);
     }
 
     void EnsureTimer(bool animate, bool retrying)
@@ -1306,9 +1351,11 @@ struct NativeMediaHost::Impl
         if (!owner || !IsWindow(owner)) return;
         UINT interval{};
         if (animate) interval = 16;
-        // Pending input needs a fallback tick if its posted wake went to a
-        // retired HWND. An intentionally released device needs no retries.
-        else if (HasIncoming() || (!renderer.IsSleeping() && (retrying || !renderer.IsReady()))) interval = 250;
+        // A wake can target a retired HWND, or a full command queue can defer a
+        // publication. Retry both even if the renderer itself is asleep.
+        else if (HasIncoming() || (peripheralDemandReady && peripheralDemandPending) ||
+            (state.connected && (appearancePending || announcePending)) ||
+            (!renderer.IsSleeping() && (retrying || !renderer.IsReady()))) interval = 250;
         else if (const auto deadline = renderer.HiddenReleaseDeadline())
         {
             const auto now = GetTickCount64();
@@ -1326,10 +1373,10 @@ struct NativeMediaHost::Impl
 
     void ApplyPresentation(bool desired)
     {
-        auto* taskbar = dynamic_cast<CTaskBarDlg*>(CWnd::FromHandlePermanent(owner));
-        if (desired)
+        if (desired && !mediaPresented)
         {
-            if (!mediaPresented && taskbar && !taskbar->SetMediaPresentation(true))
+            auto* taskbar = dynamic_cast<CTaskBarDlg*>(CWnd::FromHandlePermanent(owner));
+            if (taskbar && !taskbar->SetMediaPresentation(true))
             {
                 desired = false;
                 renderer.SetVisible(false, false);
@@ -1343,6 +1390,7 @@ struct NativeMediaHost::Impl
             renderer.SetVisible(desired, true);
         if (!desired && mediaPresented && renderer.IsFullyHidden())
         {
+            auto* taskbar = dynamic_cast<CTaskBarDlg*>(CWnd::FromHandlePermanent(owner));
             if (taskbar) taskbar->SetMediaPresentation(false);
             mediaPresented = false;
         }
@@ -1371,23 +1419,12 @@ struct NativeMediaHost::Impl
             }
             else Log(L"Native card background startup failed.", E_FAIL);
         }
-        renderer.SetHost(owner);
-        RECT bounds{};
-        GetClientRect(owner, &bounds);
-        UINT dpi = GetDpiForWindow(owner);
-        if (!dpi) dpi = 96;
-        renderer.UpdateGeometry(static_cast<float>(bounds.right - bounds.left),
-            static_cast<float>(bounds.bottom - bounds.top), dpi / 96.0f);
-        renderer.SetAppearance(CurrentAppearance());
-        BOOL animation = TRUE;
-        HIGHCONTRASTW contrast{ sizeof(contrast) };
-        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animation, 0);
-        SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
-        renderer.SetOptions(!animation, (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0);
-        ApplyAppearance();
-
         const bool wantsMedia = state.MediaVisible() && store.HasFrame() &&
             !firstFramePending;
+        if (wantsMedia && !visible) nextEnvironmentCheck = 0;
+        RefreshEnvironment(now);
+        ApplyAppearance();
+
         const bool initialized = renderer.IsReady() ||
             (wantsMedia && renderer.EnsureInitialized(now));
         if (store.CoverVersion() != coverVersion)
@@ -1431,11 +1468,6 @@ struct NativeMediaHost::Impl
         // the animation timer is stopped.
         ApplyPresentation(desired);
         if (renderer.IsSleeping()) rendererNeedsState = true;
-        if (!animating && renderer.IsRequestedVisible() && !renderer.IsFullyHidden())
-            EnsureTimer(false, false);
-        else
-            EnsureTimer(animating || renderer.FadeActive() || renderer.NeedsAnimation(),
-                !renderer.IsReady());
 
         const bool announcedVisible = renderer.IsRequestedVisible();
         if ((state.connected && (announcePending || announcedVisible != lastAnnounced)) ||
@@ -1443,10 +1475,18 @@ struct NativeMediaHost::Impl
         {
             auto command = Command(L"mediaVisible");
             command.SetNamedValue(L"visible", JsonValue::CreateBooleanValue(announcedVisible));
-            Send(command);
-            lastAnnounced = announcedVisible;
-            announcePending = false;
+            if (Send(command))
+            {
+                lastAnnounced = announcedVisible;
+                announcePending = false;
+            }
+            else announcePending = true;
         }
+        if (!animating && renderer.IsRequestedVisible() && !renderer.IsFullyHidden())
+            EnsureTimer(false, false);
+        else
+            EnsureTimer(animating || renderer.FadeActive() || renderer.NeedsAnimation(),
+                !renderer.IsReady());
         if (!renderer.Diagnostic().empty() && diagnostic.empty())
             Failure(renderer.Diagnostic(), E_FAIL);
     }
@@ -1521,20 +1561,16 @@ struct NativeMediaHost::Impl
 
     void GeometryChanged()
     {
-        if (owner && IsWindow(owner))
-        {
-            RECT bounds{};
-            GetClientRect(owner, &bounds);
-            UINT dpi = GetDpiForWindow(owner);
-            if (!dpi) dpi = 96;
-            renderer.UpdateGeometry(static_cast<float>(bounds.right - bounds.left),
-                static_cast<float>(bounds.bottom - bounds.top), dpi / 96.0f);
-        }
+        // The window handles WM_DPICHANGED before default processing. Update now
+        // and also sample the final bounds on the posted wake.
+        nextEnvironmentCheck = 0;
+        if (owner && IsWindow(owner)) UpdateGeometry();
         PostWake();
     }
 
     void AppearanceChanged()
     {
+        nextEnvironmentCheck = 0;
         PostWake();
     }
 
@@ -1796,6 +1832,7 @@ NativeMediaHost::NativeMediaHost(HWND owner)
     m_impl->uiWakePosted = false;
     m_impl->wakeWindow = nullptr;
     m_impl->renderer.SetHost(owner);
+    m_impl->nextEnvironmentCheck = 0;
     m_impl->rendererNeedsState = true;
     m_impl->announcePending = true;
     m_impl->PostWake();
