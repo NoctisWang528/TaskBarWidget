@@ -24,6 +24,7 @@ struct MediaDisplayState
     void Disconnect()
     {
         connected = false;
+        announcementPending = true;
         source.clear();
         playing = hasMedia = false;
         manual = wheelRemainder = 0;
@@ -43,6 +44,30 @@ struct MediaDisplayState
         }
     }
     bool MediaVisible() const { return connected && hasMedia && (manual == 2 || (manual == 0 && playing)); }
+
+    // The first accepted frame establishes the connection. Publish a hidden
+    // surface too, even if no renderer has ever been needed for this session.
+    void Rebind() { announcementPending = true; }
+
+    template<class Send>
+    void PublishVisibility(bool visible, Send send)
+    {
+        if (!connected && !lastAnnounced) return;
+        if (connected && !announcementPending && lastAnnounced == visible) return;
+        visible = connected && visible;
+        const bool delivered = send(visible);
+        if (delivered) lastAnnounced = visible;
+        announcementPending = !connected || !delivered;
+    }
+
+    bool NeedsRetry(bool rendererReady) const
+    {
+        return (connected && announcementPending) || (MediaVisible() && !rendererReady);
+    }
+
+private:
+    bool announcementPending{true};
+    bool lastAnnounced{};
 };
 
 inline void TestMediaDisplayState()

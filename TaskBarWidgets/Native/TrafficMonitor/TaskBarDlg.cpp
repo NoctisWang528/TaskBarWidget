@@ -1263,6 +1263,7 @@ void CTaskBarDlg::OnTimer(UINT_PTR nIDEvent)
     // TODO: 在此添加消息处理程序代码和/或调用默认值
     if (nIDEvent == TASKBAR_TIMER)
     {
+        if (m_media_host) m_media_host->RetryMissedWake();
         //每秒钟重新计算窗口的宽度
         CalculateWindowSize();
     }

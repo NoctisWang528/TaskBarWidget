@@ -147,9 +147,6 @@ struct NativeMediaHost::Impl
     NativeMedia::NativeMediaRenderer renderer;
     bool visible{};
     bool mediaPresented{};
-    bool announcePending{true};
-    bool lastAnnounced{};
-    bool firstFramePending{};
     bool pointerDown{};
     bool pointerMediaPresented{};
     POINT pointerOrigin{};
@@ -183,7 +180,8 @@ struct NativeMediaHost::Impl
     std::mutex logMutex;
     std::filesystem::path appDirectory;
     UINT timerInterval{};
-    std::atomic<bool> uiWakePosted{};
+    enum class WakeStatus { Idle, Posted, Retry };
+    std::atomic<WakeStatus> uiWake{WakeStatus::Idle};
     // Window the pending wake was queued for: a wake outlives neither its window nor
     // the settings apply that recreates the window.
     std::atomic<HWND> wakeWindow{};
@@ -284,20 +282,20 @@ struct NativeMediaHost::Impl
         {
             // The owner died before its wake could be delivered. Drop the pending flag so the
             // next live owner can post a fresh wake instead of being blocked by this one.
-            uiWakePosted = false;
+            uiWake = WakeStatus::Idle;
             wakeWindow = nullptr;
             return;
         }
         // A posted wake dies with the window it was queued for. Settings apply destroys and
         // recreates the taskbar window, so a pending flag from the old window must not block
         // the wake the new window needs, otherwise the queue is never drained again.
-        if (wakeWindow.exchange(hwnd) != hwnd) uiWakePosted = false;
-        bool expected = false;
-        if (!uiWakePosted.compare_exchange_strong(expected, true)) return;
+        if (wakeWindow.exchange(hwnd) != hwnd) uiWake = WakeStatus::Idle;
+        if (uiWake.exchange(WakeStatus::Posted) == WakeStatus::Posted) return;
         if (!PostMessageW(hwnd, WM_MEDIA_HOST_WAKE, 0, 0))
         {
-            uiWakePosted = false;
-            wakeWindow = nullptr;
+            // A full message queue can drop the last wake in a burst. The
+            // existing taskbar maintenance tick retries only this failed post.
+            uiWake = WakeStatus::Retry;
         }
     }
 
@@ -1066,11 +1064,9 @@ struct NativeMediaHost::Impl
             PublishPeripheralDemand();
             store.Reset();
             state.Disconnect();
-            firstFramePending = true;
             stateDirty = true;
             rendererNeedsState = true;
             coverDirty = true;
-            announcePending = true;
             appearancePending = true;
             nextEnvironmentCheck = 0;
             renderer.SetVisible(false, false);
@@ -1111,7 +1107,6 @@ struct NativeMediaHost::Impl
                 error = L"Media frame contains an invalid progress value.";
                 return false;
             }
-            firstFramePending = false;
             stateDirty = true;
             if (message.HasKey(L"quickCards")) ApplyQuickCards(message);
             if (update.cover) coverDirty = true;
@@ -1139,9 +1134,7 @@ struct NativeMediaHost::Impl
             peripheralDemandReady = false;
             peripheralDemandPending = true;
             state.Disconnect();
-            firstFramePending = true;
             stateDirty = true;
-            announcePending = true;
             appearancePending = true;
             Failure(L"Media helper disconnected; monitoring remains active while reconnecting.",
                 HRESULT_FROM_WIN32(ERROR_BROKEN_PIPE));
@@ -1215,7 +1208,6 @@ struct NativeMediaHost::Impl
                     reconnect = true;
                     WakeWorker();
                     state.Disconnect();
-                    firstFramePending = true;
                     stateDirty = true;
                     renderer.SetVisible(false, false);
                     break;
@@ -1230,7 +1222,6 @@ struct NativeMediaHost::Impl
                 reconnect = true;
                 WakeWorker();
                 state.Disconnect();
-                firstFramePending = true;
                 stateDirty = true;
                 renderer.SetVisible(false, false);
                 break;
@@ -1242,7 +1233,6 @@ struct NativeMediaHost::Impl
                 reconnect = true;
                 WakeWorker();
                 state.Disconnect();
-                firstFramePending = true;
                 stateDirty = true;
                 renderer.SetVisible(false, false);
                 break;
@@ -1348,7 +1338,7 @@ struct NativeMediaHost::Impl
         renderer.SetOptions(!animation, (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0);
     }
 
-    void EnsureTimer(bool animate, bool retrying)
+    void EnsureTimer(bool animate)
     {
         if (!owner || !IsWindow(owner)) return;
         UINT interval{};
@@ -1356,8 +1346,7 @@ struct NativeMediaHost::Impl
         // A wake can target a retired HWND, or a full command queue can defer a
         // publication. Retry both even if the renderer itself is asleep.
         else if (HasIncoming() || (peripheralDemandReady && peripheralDemandPending) ||
-            (state.connected && (appearancePending || announcePending)) ||
-            (!renderer.IsSleeping() && (retrying || !renderer.IsReady()))) interval = 250;
+            (state.connected && appearancePending) || state.NeedsRetry(renderer.IsReady())) interval = 250;
         else if (const auto deadline = renderer.HiddenReleaseDeadline())
         {
             const auto now = GetTickCount64();
@@ -1371,6 +1360,15 @@ struct NativeMediaHost::Impl
         timerInterval = interval && SetTimer(owner, MEDIA_ANIMATION_TIMER, interval, nullptr) ? interval : 0;
         if (interval > 250 && !timerInterval && SetTimer(owner, MEDIA_ANIMATION_TIMER, 250, nullptr))
             timerInterval = 250;
+    }
+
+    void AnnounceVisibility(bool visibleNow)
+    {
+        state.PublishVisibility(visibleNow, [&](bool shown) {
+            auto command = Command(L"mediaVisible");
+            command.SetNamedValue(L"visible", JsonValue::CreateBooleanValue(shown));
+            return Send(command);
+        });
     }
 
     void ApplyPresentation(bool desired)
@@ -1401,13 +1399,13 @@ struct NativeMediaHost::Impl
 
     void Tick()
     {
-        uiWakePosted = false;
+        uiWake = WakeStatus::Idle;
         ProcessIncoming();
         PublishPeripheralDemand();
         const std::uint64_t now = GetTickCount64();
         if (!owner || !IsWindow(owner))
         {
-            EnsureTimer(false, false);
+            EnsureTimer(false);
             return;
         }
         if (cardConfigReady && !cards && !cardStartupAttempted)
@@ -1421,8 +1419,7 @@ struct NativeMediaHost::Impl
             }
             else Log(L"Native card background startup failed.", E_FAIL);
         }
-        const bool wantsMedia = state.MediaVisible() && store.HasFrame() &&
-            !firstFramePending;
+        const bool wantsMedia = state.MediaVisible() && store.HasFrame();
         if (wantsMedia && !visible) nextEnvironmentCheck = 0;
         RefreshEnvironment(now);
         ApplyAppearance();
@@ -1461,7 +1458,8 @@ struct NativeMediaHost::Impl
                 mediaPresented = false;
             }
             visible = false;
-            EnsureTimer(false, wantsMedia);
+            AnnounceVisibility(false);
+            EnsureTimer(false);
             return;
         }
         ApplyPresentation(desired);
@@ -1471,24 +1469,11 @@ struct NativeMediaHost::Impl
         ApplyPresentation(desired);
         if (renderer.IsSleeping()) rendererNeedsState = true;
 
-        const bool announcedVisible = renderer.IsRequestedVisible();
-        if ((state.connected && (announcePending || announcedVisible != lastAnnounced)) ||
-            (!state.connected && lastAnnounced))
-        {
-            auto command = Command(L"mediaVisible");
-            command.SetNamedValue(L"visible", JsonValue::CreateBooleanValue(announcedVisible));
-            if (Send(command))
-            {
-                lastAnnounced = announcedVisible;
-                announcePending = false;
-            }
-            else announcePending = true;
-        }
+        AnnounceVisibility(renderer.IsRequestedVisible());
         if (!animating && renderer.IsRequestedVisible() && !renderer.IsFullyHidden())
-            EnsureTimer(false, false);
+            EnsureTimer(false);
         else
-            EnsureTimer(animating || renderer.FadeActive() || renderer.NeedsAnimation(),
-                !renderer.IsReady());
+            EnsureTimer(animating || renderer.FadeActive() || renderer.NeedsAnimation());
         if (!renderer.Diagnostic().empty() && diagnostic.empty())
             Failure(renderer.Diagnostic(), E_FAIL);
     }
@@ -1540,12 +1525,12 @@ struct NativeMediaHost::Impl
         case 7:
             state.Disconnect();
             store.Reset();
-            firstFramePending = true;
             reconnect = true;
+            WakeWorker();
             renderer.RetryNow();
             rendererNeedsState = true;
             renderer.SetVisible(false, false);
-            EnsureTimer(false, false);
+            EnsureTimer(false);
             if (!diagnostic.empty())
                 MessageBoxW(owner, diagnostic.c_str(), L"TaskBarWidgets",
                     MB_OK | MB_ICONINFORMATION);
@@ -1842,12 +1827,12 @@ NativeMediaHost::NativeMediaHost(HWND owner)
     m_impl->wakeOwner = owner;
     // A fresh host must be able to post its first wake, even when the previous window died
     // with one still pending and the new window reused the same handle.
-    m_impl->uiWakePosted = false;
+    m_impl->uiWake = Impl::WakeStatus::Idle;
     m_impl->wakeWindow = nullptr;
     m_impl->renderer.SetHost(owner);
     m_impl->nextEnvironmentCheck = 0;
     m_impl->rendererNeedsState = true;
-    m_impl->announcePending = true;
+    m_impl->state.Rebind();
     m_impl->PostWake();
 }
 
@@ -1857,7 +1842,9 @@ NativeMediaHost::~NativeMediaHost()
     m_impl->MouseInput(WM_CANCELMODE, 0, 0);
     m_impl->renderer.SetVisible(false, false);
     m_impl->renderer.DetachHost();
-    m_impl->EnsureTimer(false, false);
+    if (m_impl->timerInterval && m_impl->owner)
+        KillTimer(m_impl->owner, MEDIA_ANIMATION_TIMER);
+    m_impl->timerInterval = 0;
     m_impl->visible = false;
     m_impl->mediaPresented = false;
     m_impl->owner = nullptr;
@@ -1892,11 +1879,16 @@ bool NativeMediaHost::CardsVisible()
     return instance && instance->cards && instance->cards->Visible();
 }
 
+void NativeMediaHost::RetryMissedWake()
+{
+    if (m_impl && m_impl->uiWake == Impl::WakeStatus::Retry) m_impl->PostWake();
+}
+
 void NativeMediaHost::TickShared()
 {
     // The queue is process-wide and outlives any window: drain it even when a wake reached a
     // window whose per-window host is not (or no longer) bound, so a consumed wake can never
-    // leave uiWakePosted stuck and block every later request until restart.
+    // leave the posted state stuck and block every later request until restart.
     if (auto instance = Shared()) instance->Tick();
 }
 

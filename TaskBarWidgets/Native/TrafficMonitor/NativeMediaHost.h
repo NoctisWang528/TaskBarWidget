@@ -10,6 +10,7 @@ public:
     explicit NativeMediaHost(HWND owner);
     ~NativeMediaHost();
     void Tick();
+    void RetryMissedWake();
     void Wheel(int delta);
     void TogglePanel();
     void Menu();

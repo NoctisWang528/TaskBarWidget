@@ -5,6 +5,57 @@
 #include "../TrafficMonitor/TrafficHistorySnapshot.h"
 #include <cassert>
 #include <limits>
+#include <vector>
+
+static void TestMediaIdleWake()
+{
+    MediaDisplayState state;
+    std::vector<bool> sent;
+    bool queueReady = true;
+    const auto notify = [&](bool value) {
+        if (queueReady) sent.push_back(value);
+        return queueReady;
+    };
+    assert(!state.NeedsRetry(false));
+    state.PublishVisibility(false, notify);
+    assert(sent.empty());
+
+    state.Frame(L"", false, false);
+    queueReady = false;
+    state.PublishVisibility(false, notify);
+    assert(state.NeedsRetry(false) && state.NeedsRetry(true));
+    queueReady = true;
+    state.PublishVisibility(false, notify);
+    assert(sent.size() == 1 && !sent.back());
+    for (int tick = 0; tick < 240; ++tick)
+    {
+        state.Frame(L"", false, false);
+        state.PublishVisibility(false, notify);
+        assert(!state.NeedsRetry(false));
+    }
+    assert(sent.size() == 1);
+
+    state.Frame(L"Player", true, true);
+    assert(state.NeedsRetry(false)); // First frame or a failed device.
+    state.PublishVisibility(true, notify);
+    assert(!state.NeedsRetry(true) && sent.size() == 2 && sent.back());
+    state.Rebind();
+    assert(state.NeedsRetry(true));
+    state.PublishVisibility(true, notify);
+    assert(!state.NeedsRetry(true) && sent.size() == 3 && sent.back());
+    state.Wheel(-120);
+    state.PublishVisibility(false, notify);
+    assert(!state.NeedsRetry(false) && !sent.back());
+    state.Wheel(120);
+    assert(state.NeedsRetry(false));
+    state.PublishVisibility(true, notify);
+    state.Disconnect();
+    state.PublishVisibility(false, notify);
+    assert(!state.NeedsRetry(false) && !sent.back());
+    state.Frame(L"Player", false, true);
+    state.PublishVisibility(false, notify);
+    assert(!state.NeedsRetry(false) && sent.size() == 7 && !sent.back());
+}
 
 void TestTrafficHistory()
 {
@@ -201,5 +252,6 @@ int main()
     assert(!Unexpired(1699999999999.0, 1700000000000LL));
     assert(!Unexpired(std::numeric_limits<double>::quiet_NaN(), 1700000000000LL));
     TestMediaDisplayState();
+    TestMediaIdleWake();
     TestTrafficHistory();
 }
