@@ -161,6 +161,28 @@ internal sealed class SettingsDraft
                 edits[retained] = value;
         }
     }
+    private void RetirePeripheralEdits(SaveSnapshot? saved, Dictionary<string, JsonNode?> newer)
+    {
+        if (saved is null) { _peripheralEdits.Clear(); return; }
+        var submitted = saved.Values.GetValueOrDefault("peripheralBattery") as JsonObject;
+        var confirmed = _base.GetValueOrDefault("peripheralBattery") as JsonObject;
+        foreach (var (key, edit) in _peripheralEdits.ToArray())
+        {
+            if (Math.Max(edit.Revision, edit.Migrated) > saved.Revision) continue;
+            // Media may resolve an old ID before WinUI receives the next alias snapshot.
+            // An inherited icon on a cleared ID is not confirmation of automatic mode.
+            // Replay the clear against the canonical map, without resending the old key.
+            if (edit.Value is null && submitted?[key.Map] is JsonObject sent && !sent.ContainsKey(key.Id) &&
+                confirmed?[key.Map] is JsonObject accepted && accepted[key.Id] is { } inherited &&
+                sent.Any(pair => !accepted.ContainsKey(pair.Key) && JsonNode.DeepEquals(pair.Value, inherited)))
+            {
+                newer.TryAdd("peripheralBattery", confirmed.DeepClone());
+                continue;
+            }
+            _peripheralEdits.Remove(key);
+        }
+    }
+
     private void RebasePeripheralEdits(Dictionary<string, JsonNode?> newer)
     {
         if (!newer.TryGetValue("peripheralBattery", out var current) ||
@@ -184,9 +206,6 @@ internal sealed class SettingsDraft
         foreach (var pair in Pending)
             if (preservePending || (saved is not null && MissingModuleKey(pair.Key) && !saved.Values.ContainsKey(pair.Key)))
                 newer.TryAdd(pair.Key, pair.Value?.DeepClone());
-        if (!(preservePending && Pending.ContainsKey("peripheralBattery")))
-            foreach (var (key, edit) in _peripheralEdits.ToArray())
-                if (saved is null || Math.Max(edit.Revision, edit.Migrated) <= saved.Revision) _peripheralEdits.Remove(key);
         // An older reply must not restore a device preference already cleared by a later save.
         var keepPeripheral = saved is not null && saved.Revision < _lastPeripheralSave
             ? _base.GetValueOrDefault("peripheralBattery") : null;
@@ -197,6 +216,8 @@ internal sealed class SettingsDraft
         _base.Clear();
         foreach (var pair in values) _base[pair.Key] = pair.Key == "peripheralBattery" ? NormalizePeripheral(pair.Value) : pair.Value?.DeepClone();
         if (keepPeripheral is not null) _base["peripheralBattery"] = keepPeripheral;
+        if (!(preservePending && Pending.ContainsKey("peripheralBattery")))
+            RetirePeripheralEdits(saved, newer);
         RebasePeripheralEdits(newer);
         RebindModuleEdits(newer);
         Pending.Clear();

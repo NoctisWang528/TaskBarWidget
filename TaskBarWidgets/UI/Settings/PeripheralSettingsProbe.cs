@@ -256,6 +256,9 @@ public sealed partial class SettingsWindow
             var save = window.SaveAsync();
             await WaitPeripheralProbeAsync(() => saveStarted.Task.IsCompleted);
             page.Mode.SelectedIndex = 0; // New edit while the previous revision is saving.
+            window.SetPeripheralIcon(page, mouse, "tablet");
+            if (!window._busy || page.Rows[mouse].IconKind != "tablet")
+                throw new InvalidOperationException("An icon selection disappeared during automatic save.");
             snapshot["version"] = 2;
             snapshot["revision"] = 4;
             snapshot["aliases"] = new JsonObject { [mouse] = canonicalMouse };
@@ -265,7 +268,7 @@ public sealed partial class SettingsWindow
             snapshot["devices"]!.AsArray().Add(canonicalDevice); // Old row may still be present during migration.
             await window.ReadPeripheralBatteriesAsync(session);
             AssertOrder(earbuds, canonicalMouse, keyboard);
-            if (page.Rows[canonicalMouse].IconKind != "pen" || page.Rows[canonicalMouse].DetectedKind != "mouse")
+            if (page.Rows[canonicalMouse].IconKind != "tablet" || page.Rows[canonicalMouse].DetectedKind != "mouse")
                 throw new InvalidOperationException("Icon changed identity or did not migrate to the surviving device.");
             if (page.Rows.Count != 3 || page.Rows.ContainsKey(mouse) || page.Rows[canonicalMouse].Name.Text != "无线鼠标" ||
                 page.Rows[canonicalMouse].Visible.IsOn || !window.PeripheralDraft.Order([]).SequenceEqual([earbuds, missing, canonicalMouse, keyboard]))
@@ -275,7 +278,7 @@ public sealed partial class SettingsWindow
             if (submittedMedia?["peripheralBattery"] is not JsonObject submitted || Text(submitted["mode"]) != "detailed" ||
                 submittedMedia.Count != 1 || window.PeripheralDraft.Mode != "compact" || !window._media.Pending.ContainsKey("peripheralBattery"))
                 throw new InvalidOperationException("Global Apply lost the whole-object payload or a newer nested edit.");
-            if (window.PeripheralDraft.Icon(canonicalMouse) != "pen")
+            if (Text(submitted["iconOverrides"]?[mouse]) != "pen" || window.PeripheralDraft.Icon(canonicalMouse) != "tablet")
                 throw new InvalidOperationException("An earlier settings reply reverted the device icon.");
             window.SetPeripheralIcon(page, canonicalMouse, null);
             saveRelease = null;

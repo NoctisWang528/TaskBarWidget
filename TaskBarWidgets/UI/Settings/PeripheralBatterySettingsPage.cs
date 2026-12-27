@@ -604,8 +604,12 @@ public sealed partial class SettingsWindow
             Visible = visible, Handle = handle, Position = position, More = more, Up = up, Down = down };
     }
 
-    private bool CanReorderPeripheral(PeripheralBatteryPage page) =>
-        !_closed && !_busy && !page.Updating && ReferenceEquals(page, _peripheralPage) && _pointerReorder?.IsActive != true;
+    // A pending save only blocks positional changes. The revisioned draft
+    // can accept a new visibility or icon choice while an earlier edit saves.
+    private bool CanEditPeripheral(PeripheralBatteryPage page) =>
+        !_closed && !page.Updating && ReferenceEquals(page, _peripheralPage) && _pointerReorder?.IsActive != true;
+
+    private bool CanReorderPeripheral(PeripheralBatteryPage page) => !_busy && CanEditPeripheral(page);
 
     private void MovePeripheralBy(PeripheralBatteryPage page, string id, int delta)
     {

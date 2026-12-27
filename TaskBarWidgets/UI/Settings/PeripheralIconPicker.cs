@@ -14,7 +14,7 @@ public sealed partial class SettingsWindow
 
     private void ShowPeripheralIcons(PeripheralBatteryPage page, string id, Button anchor)
     {
-        if (!CanReorderPeripheral(page) || !page.Rows.TryGetValue(id, out var row) || row.More != anchor) return;
+        if (!CanEditPeripheral(page) || !page.Rows.TryGetValue(id, out var row) || row.More != anchor) return;
         // Keep the picker out of the row template. The glyphs are only realized for an open menu.
         var popup = ThemeFlyout(new Flyout());
         popup.Content = PeripheralIconPicker(row, PeripheralDraft.Icon(id), kind =>
@@ -27,7 +27,7 @@ public sealed partial class SettingsWindow
 
     private void SetPeripheralIcon(PeripheralBatteryPage page, string id, string? choice)
     {
-        if (!CanReorderPeripheral(page)) return;
+        if (!CanEditPeripheral(page)) return;
         var current = _media.PeripheralId(id);
         if (!page.Rows.ContainsKey(current) || choice == PeripheralDraft.Icon(current)) return;
         PeripheralDraft.SetIcon(current, choice);

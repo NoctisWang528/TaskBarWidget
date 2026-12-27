@@ -161,6 +161,27 @@ public sealed class PeripheralIconDraftTests
     }
 
     [Fact]
+    public void ServerMergingBeforeTheAliasSnapshotCannotUndoAutomaticMode()
+    {
+        var draft = new SettingsDraft();
+        draft.Readback(Settings(new JsonObject { [Old] = "mouse", [Retained] = "watch" }));
+        var devices = new PeripheralSettingsDraft(draft);
+        devices.SetIcon(Retained, null);
+        var beforeMerge = draft.Capture();
+        // Media has resolved Old -> Retained but WinUI has not received this alias yet.
+        draft.Readback(Settings(new JsonObject { [Retained] = "mouse" }), beforeMerge);
+        draft.SetPeripheralAliases(Aliases());
+        Assert.Null(devices.Icon(Retained));
+        var merged = draft.Capture();
+        Assert.Empty(merged.Values["peripheralBattery"]!["iconOverrides"]!.AsObject());
+        draft.Readback(merged.Values, merged);
+        Assert.Empty(draft.Pending);
+        var reopened = new SettingsDraft();
+        reopened.Readback(new JsonObject { ["peripheralBattery"] = draft.GetSaved("peripheralBattery") });
+        Assert.Null(new PeripheralSettingsDraft(reopened).Icon(Retained));
+    }
+
+    [Fact]
     public void RevertedLegacyIconStillWinsWhenIdentitiesMergeDuringSave()
     {
         var draft = new SettingsDraft();
