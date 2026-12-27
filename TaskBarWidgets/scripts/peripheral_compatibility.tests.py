@@ -49,7 +49,10 @@ class InventoryTests(unittest.TestCase):
             block = re.search(r'<script type="application/json" id="inventory">(.*?)</script>', page, re.S)
             self.assertIsNotNone(block)
             self.assertNotIn("<", block[1])
-            self.assertEqual(json.loads(block[1]), {
+            rendered = json.loads(block[1])
+            for row in rendered["devices"] + rendered["hardwareChecks"]:
+                row.pop("searchHints")
+            self.assertEqual(rendered, {
                 "devices": data["devices"], "hardwareChecks": data["hardwareChecks"],
                 "vigilWatt": {"rules": data.get("vigilWatt", {}).get("rules", [])}})
             self.assertEqual(page.count("</script>"), 2)
@@ -57,6 +60,23 @@ class InventoryTests(unittest.TestCase):
             self.assertNotIn("__INVENTORY_JSON__", page)
         with self.assertRaises(ValueError):
             BROWSER["render"]({"schemaVersion": 3})
+
+    def test_search_aliases_do_not_change_device_evidence(self):
+        def hints(name, **fields):
+            return BROWSER["searchable"]({"name": name, **fields})["searchHints"]
+
+        self.assertIn("罗技", hints("Logitech G502 X"))
+        self.assertIn("g502x", hints("LOGITECH G５０２ X"))
+        self.assertIn("华硕", hints("ROG Azoth X"))
+        self.assertIn("夜魔", hints("ROG Azoth X"))
+        self.assertNotIn("华硕", hints("Frog"))
+        self.assertNotIn("罗技", hints("Receiver", limit="Logitech", hardwareEvidence="Logitech", identity="046D:C547"))
+        self.assertNotIn("苹果", hints("Beats Fit Pro", sourceProtocol="apple-ble-proximity"))
+        self.assertIn("mchose", hints("迈从鼠标"))
+        self.assertNotIn("夜魔", hints("ROG Claymore II", sourceProtocol="rog_azoth_x"))
+        elite = next(row for row in self.rows if row["identity"] == "045E:0B05")
+        self.assertIn("精英二代", BROWSER["searchable"](elite)["searchHints"])
+        self.assertTrue(all("searchHints" not in row for row in self.rows))
 
     def test_unknown_database_and_invalid_table_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

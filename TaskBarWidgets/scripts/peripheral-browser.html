@@ -134,11 +134,12 @@ const labels = {
   title: ["外设电量兼容性", "Peripheral battery compatibility"],
   scope: ["离线查询，不读取设备。数量按记录统计，同一设备可能出现多次。实测仅适用于证据所述场景。",
           "Offline lookup. No device access. Counts refer to records and may include the same device more than once. Tests cover only the conditions shown. Source notes stay in their original language."],
-  search: ["搜索名称、VID:PID、协议、限制或证据", "Search name, VID:PID, protocol, limits or evidence"],
+  search: ["搜索品牌、型号、协议或粘贴硬件 ID", "Search brand, model or protocol, or paste a hardware ID"],
   clear: ["清空", "Clear all"], all: ["全部", "All"],
   devices: ["设备记录", "Device records"], hardwareChecks: ["独立实测", "Hardware checks"],
   rules: ["VigilWatt 规则", "VigilWatt rules"], matches: ["匹配记录", "Matching records"],
-  empty: ["本页没有匹配记录。请切换列表、更换关键词或清空筛选条件。", "No matches in this list. Switch lists, try another search or clear the filters."],
+  empty: ["未找到匹配记录。请尝试型号或硬件 ID，或清空筛选。部分未列出的设备仍可通过 Windows、标准蓝牙或 HID 提供电量。",
+          "No matches. Try the model or hardware ID, or clear the filters. Unlisted devices may still report a battery level through Windows, standard Bluetooth or HID."],
   name: ["名称与标识", "Name and identity"], section: ["分类", "Category"],
   protocol: ["协议", "Protocol"], adapter: ["协议与适配器", "Protocol and adapter"],
   state: ["状态", "Status"], source: ["来源", "Source"], type: ["规则类型", "Rule type"],
@@ -170,19 +171,21 @@ function options(select, values, label) {
   select.value = previous;
 }
 
-function terms(text) {
+function searchQuery(text) {
   const value = text.normalize("NFKC").toLowerCase();
   // Ignore the bus prefix, interface and instance suffix in Windows hardware IDs.
   const vid = value.match(/vid_([a-f0-9]{4})(?![a-f0-9])/);
   const pid = value.match(/pid_([a-f0-9]{4})(?![a-f0-9])/);
-  if (vid && pid) return [vid[1] + ":" + pid[1]];
+  if (vid && pid) return { identity: vid[1] + ":" + pid[1] };
   const bluetooth = value.match(/vid&(?:00)?(0[12])([a-f0-9]{4})_pid&([a-f0-9]{4})(?![a-f0-9])/);
   if (bluetooth) {
     const [, source, vendor, product] = bluetooth;
     const prefix = source === "01" && vendor === "004c" ? "bluetooth " : "";
-    return [prefix + vendor + ":" + product];
+    return { identity: prefix + vendor + ":" + product };
   }
-  return value.trim().replace(/\s*:\s*/g, ":").split(/\s+/);
+  const words = value.trim().replace(/\s*:\s*/g, ":").split(/\s+/).filter(Boolean);
+  return { groups: words.map(word =>
+    /^[a-z0-9]+(?:[-._/][a-z0-9]+)+$/.test(word) ? [word, word.replace(/[-._/]+/g, "")] : [word]) };
 }
 
 // Search all three lists independently. Never join a test to a device by a shared ID.
@@ -241,11 +244,16 @@ function makeRow(row) {
 }
 
 function filter() {
-  const words = terms(query.value);
+  const { identity, groups } = searchQuery(query.value);
   for (const [key, list] of Object.entries(views)) {
     let count = 0;
     list.forEach((row, i) => {
-      const matches = words.every(word => indexes[key][i].includes(word)) &&
+      const text = indexes[key][i];
+      // A pasted path must match the actual ID, not a similar product mentioned in a note.
+      const found = identity
+        ? (key === "rules" ? text.includes(identity) : row.identity?.toLowerCase() === identity)
+        : groups.every(group => group.some(part => text.includes(part)));
+      const matches = found &&
         (key !== "devices" || (
           (!section.value || row.section === section.value) &&
           (!protocol.value || row.sourceProtocol === protocol.value) &&
