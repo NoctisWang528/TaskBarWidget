@@ -1,6 +1,7 @@
 // Synthetic pipe peer for the managed acquisition owner. No device APIs.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -27,6 +28,8 @@ int main()
         const int request = yyjson_get_int(yyjson_obj_get(root, "requestId"));
         const char* operation = yyjson_get_str(yyjson_obj_get(root, "operation"));
         const std::string op = operation ? operation : "";
+        std::string mode;
+        { std::ifstream input(directory / "mode.txt"); input >> mode; }
         if (managedFixture)
         {
             auto ids = yyjson_obj_get(root, "deviceIds");
@@ -38,23 +41,52 @@ int main()
                 return false;
             };
             const bool full = op == "discover" && yyjson_arr_size(ids) == 0;
+            const bool recovery = op == "discover" && !full;
+            if (recovery && mode == "fail")
+            {
+                std::cout << "{\"version\":1,\"requestId\":" << request << ",\"devices\":[],\"error\":\"fixture_failure\"}\n" << std::flush;
+                yyjson_doc_free(doc);
+                continue;
+            }
+            FILETIME time;
+            GetSystemTimePreciseAsFileTime(&time);
+            SYSTEMTIME utc;
+            FileTimeToSystemTime(&time, &utc);
+            ULARGE_INTEGER ticks;
+            ticks.LowPart = time.dwLowDateTime;
+            ticks.HighPart = time.dwHighDateTime;
+            char timestamp[40];
+            std::snprintf(timestamp, sizeof(timestamp), "%04d-%02d-%02dT%02d:%02d:%02d.%07lluZ",
+                utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute, utc.wSecond, ticks.QuadPart % 10000000);
             std::cout << "{\"version\":1,\"requestId\":" << request << ",\"devices\":[";
             bool first = true;
             for (const std::string unit : {"first", "second"})
             {
-                if (!full && (!contains(ids, "vigil:fixture:" + unit) || !contains(queries, "query:" + unit))) continue;
+                if (!full && mode != "extra" && (!contains(ids, "vigil:fixture:" + unit) || !contains(queries, "query:" + unit))) continue;
+                if (mode == "missing") continue;
                 if (!first) std::cout << ',';
                 first = false;
-                std::cout << "{\"identity\":\"vigil:fixture:" << unit << "\",\"queryId\":\"query:" << unit
-                    << "\",\"name\":\"Synthetic " << unit
-                    << R"(","source":"vigil-watt:fixture","kind":"mouse","state":"online","canRead":true,"batteries":[{"role":"main","percentage":42}]})";
+                std::cout << "{\"identity\":\"vigil:fixture:" << unit << '"';
+                if (mode != "no-query") std::cout << ",\"queryId\":\"query:" << unit << '"';
+                std::cout << ",\"legacyIdentities\":[\"legacy:" << unit << "\"],\"name\":\"Synthetic " << unit
+                    << "\",\"source\":\"" << (recovery && mode == "source" ? "vigil-watt:other" : "vigil-watt:fixture")
+                    << R"(","kind":"mouse","canRead":true,"state":")" << (mode == "offline" ? "unavailable" : "online") << '"';
+                if (!recovery || mode != "undated")
+                    std::cout << ",\"updatedAt\":\"" << (recovery && mode == "old" ? "2000-01-01T00:00:00Z" : timestamp) << '"';
+                if (recovery && mode == "stale" && unit == "second") std::cout << ",\"stale\":true";
+                std::cout << ",\"batteries\":[";
+                if (recovery && mode == "charging") std::cout << R"({"role":"main","charging":true})";
+                else if (mode != "offline") std::cout << R"({"role":"main","percentage":)" << (full ? 41 : recovery ? 42 : 43) << '}';
+                std::cout << "]}";
             }
-            std::cout << "],\"claimedPaths\":[],\"diagnostics\":[],\"error\":\"\"}\n" << std::flush;
+            std::cout << "],\"claimedPaths\":";
+            if (recovery && yyjson_arr_size(ids) == 1)
+                std::cout << (contains(ids, "vigil:fixture:first") ? R"(["path:first"])" : R"(["path:second"])");
+            else std::cout << R"(["path:first","path:second"])";
+            std::cout << ",\"diagnostics\":[],\"error\":\"\"}\n" << std::flush;
             yyjson_doc_free(doc);
             continue;
         }
-        std::string mode;
-        { std::ifstream input(directory / "mode.txt"); input >> mode; }
         if (op == "read" && mode == "stall")
         {
             std::cout << "{\"version\":1,\"requestId\":" << request

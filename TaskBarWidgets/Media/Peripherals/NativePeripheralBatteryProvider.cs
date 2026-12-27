@@ -20,6 +20,7 @@ internal sealed class NativePeripheralBatteryProvider(string applicationRoot, bo
     private readonly SemaphoreSlim _serial = new(1, 1);
     private readonly Dictionary<string, string> _identities = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _queryIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _hostRoutes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PeripheralDeviceSnapshot> _known = new(StringComparer.Ordinal);
     private readonly HashSet<string> _initializations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _quarantine = new(StringComparer.Ordinal);
@@ -53,13 +54,19 @@ internal sealed class NativePeripheralBatteryProvider(string applicationRoot, bo
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            if (operation == "read" && !ids.Any()) return [];
+            var requested = vigilWatt && operation == "read" ? ResolveHostIds(ids) : null;
+            if (requested is { Count: 0 }) return [];
             if (!File.Exists(_executable)) throw new FileNotFoundException("外设采集组件缺失。", _executable);
             var expired = _quarantine.Where(p => p.Value <= DateTimeOffset.UtcNow).Select(p => p.Key).ToArray();
             foreach (var identity in expired) _quarantine.Remove(identity);
             var started = StartProcess();
-            if ((started || expired.Length != 0) && operation == "read")
-                await ExecuteAsync("discover", vigilWatt ? ids : [], vendorExtensions, linked.Token).ConfigureAwait(false);
-            var result = await ExecuteAsync(operation, ids, vendorExtensions, linked.Token).ConfigureAwait(false);
+            if (vigilWatt && (started || expired.Length != 0 || operation == "discover")) _hostRoutes.Clear();
+            if (!vigilWatt && (started || expired.Length != 0) && operation == "read")
+                await ExecuteAsync("discover", [], vendorExtensions, linked.Token).ConfigureAwait(false);
+            var result = requested is null
+                ? await ExecuteAsync(operation, ids, vendorExtensions, linked.Token).ConfigureAwait(false)
+                : await ReadHostAsync(requested, vendorExtensions, linked.Token).ConfigureAwait(false);
             if (operation == "discover" && !vigilWatt)
             {
                 var receivers = result.Where(d => d.Source is "hidpp20" or "razer-dock" &&
@@ -97,6 +104,45 @@ internal sealed class NativePeripheralBatteryProvider(string applicationRoot, bo
         finally { _serial.Release(); }
     }
 
+    // Empty deviceIds means full discovery to PeripheralHost. Resolve aliases
+    // before launch and require a known child query for cold recovery.
+    private Dictionary<string, string> ResolveHostIds(IEnumerable<string> ids)
+    {
+        var requested = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var id in ids)
+        {
+            if (!_identities.TryGetValue(id, out var identity)) continue;
+            var canonical = _queryIds.ContainsKey(id) ? id : PeripheralIdentity.FromKey(identity);
+            if (_identities.GetValueOrDefault(canonical) != identity) continue;
+            if (_queryIds.ContainsKey(canonical) || _hostRoutes.Contains(canonical) && HasLiveProcess)
+                requested.TryAdd(canonical, id);
+        }
+        return requested;
+    }
+
+    private async Task<IReadOnlyList<PeripheralDeviceSnapshot>> ReadHostAsync(
+        Dictionary<string, string> requested, bool vendorExtensions, CancellationToken token)
+    {
+        // A restarted host only knows the slots requested since that restart.
+        var missing = requested.Keys.Where(id => !_hostRoutes.Contains(id) && _queryIds.ContainsKey(id)).ToArray();
+        var result = new List<PeripheralDeviceSnapshot>();
+        if (missing.Length != 0)
+        {
+            // HostEngine polls during discovery. Only this call's bounded recovery
+            // can satisfy a read. A separate DiscoverAsync has no cycle guarantee.
+            var since = DateTimeOffset.UtcNow;
+            var found = await ExecuteAsync("discover", missing, vendorExtensions, token).ConfigureAwait(false);
+            var now = DateTimeOffset.UtcNow;
+            result.AddRange(found.Where(d => d is { State: "online", Stale: false, CanRead: true } &&
+                d.UpdatedAt >= since && d.UpdatedAt <= now &&
+                d.Batteries.Any(b => b.Percentage is >= 0 and <= 100)));
+        }
+        var remaining = requested.Keys.Except(result.Select(d => d.Id), StringComparer.Ordinal).ToArray();
+        if (remaining.Length != 0)
+            result.AddRange(await ExecuteAsync("read", remaining, vendorExtensions, token).ConfigureAwait(false));
+        return result.Select(d => requested[d.Id] == d.Id ? d : d with { Id = requested[d.Id] }).ToArray();
+    }
+
     private async Task<IReadOnlyList<PeripheralDeviceSnapshot>> ExecuteAsync(string operation,
         IEnumerable<string> ids, bool vendorExtensions, CancellationToken token)
     {
@@ -104,6 +150,7 @@ internal sealed class NativePeripheralBatteryProvider(string applicationRoot, bo
             var requestId = ++_requestId;
             var selectedIds = ids.Where(_identities.ContainsKey).ToArray();
             var selected = selectedIds.Select(id => _identities[id]).ToArray();
+            var recovery = vigilWatt && operation == "discover" && selected.Length != 0;
             var request = JsonSerializer.Serialize(new { version = 1, requestId, operation, deviceIds = selected,
                 queryIds = selectedIds.Where(_queryIds.ContainsKey).Select(id => _queryIds[id]).ToArray(),
                 vendorExtensionsEnabled = vendorExtensions, attemptedInitializations = _initializations.ToArray(),
@@ -138,9 +185,12 @@ internal sealed class NativePeripheralBatteryProvider(string applicationRoot, bo
                     throw new InvalidDataException("外设采集响应不匹配。");
                 break;
             }
-            if (vigilWatt) ClaimedPaths = (reply.ClaimedPaths ?? []).Where(p => p is { Length: > 0 and <= 4096 }).Take(4096).ToArray();
+            // Bounded discovery reports claims only for the requested paths.
+            var additionalRoutes = recovery && _hostRoutes.Count != 0;
+            if (vigilWatt) ClaimedPaths = (reply.ClaimedPaths ?? []).Where(p => p is { Length: > 0 and <= 4096 })
+                .Union(additionalRoutes ? ClaimedPaths : [], StringComparer.OrdinalIgnoreCase).Take(4096).ToArray();
             var diagnostics = (reply.Diagnostics ?? []).Where(d => d.ValueKind == JsonValueKind.Object).Take(512).Select(d => d.Clone()).ToArray();
-            Diagnostics = operation == "discover" ? diagnostics : Diagnostics.Concat(diagnostics)
+            Diagnostics = operation == "discover" && !additionalRoutes ? diagnostics : Diagnostics.Concat(diagnostics)
                 .GroupBy(d => d.TryGetProperty("path", out var path) ? path.ToString() : d.ToString(), StringComparer.OrdinalIgnoreCase)
                 .Take(512).Select(group => JsonSerializer.SerializeToElement(group.SelectMany(d => d.EnumerateObject())
                     .GroupBy(p => p.Name, StringComparer.Ordinal).ToDictionary(p => p.Key, p => p.Last().Value.Clone()), Json)).ToArray();
@@ -154,8 +204,10 @@ internal sealed class NativePeripheralBatteryProvider(string applicationRoot, bo
                 if (operation == "identify" && !selectedIds.Any(selectedId =>
                     _known.GetValueOrDefault(selectedId)?.Source == item.Source &&
                     IsReceiverChild(item.Source, _identities[selectedId], item.Identity))) continue;
-                if (operation == "read" && !selected.Contains(item.Identity, StringComparer.Ordinal)) continue;
+                if ((operation == "read" || recovery) && !selected.Contains(item.Identity, StringComparer.Ordinal)) continue;
                 var id = PeripheralIdentity.FromKey(item.Identity);
+                if (recovery && (item.QueryId != _queryIds.GetValueOrDefault(id) ||
+                    item.Source != _known.GetValueOrDefault(id)?.Source || !string.IsNullOrEmpty(reply.Error))) continue;
                 if (!_identities.ContainsKey(id) && _identities.Count >= 1024)
                 {
                     var retired = _identities.Keys.First(key => !_known.ContainsKey(key));
@@ -163,7 +215,12 @@ internal sealed class NativePeripheralBatteryProvider(string applicationRoot, bo
                     _queryIds.Remove(retired);
                 }
                 _identities[id] = item.Identity;
-                if (vigilWatt && item.QueryId is { Length: > 0 and <= 1024 }) _queryIds[id] = item.QueryId;
+                if (vigilWatt)
+                {
+                    _hostRoutes.Add(id);
+                    if (item.QueryId is { Length: > 0 and <= 1024 }) _queryIds[id] = item.QueryId;
+                    else if (operation == "discover") _queryIds.Remove(id);
+                }
                 var legacyIds = new List<string>(4);
                 foreach (var key in (item.LegacyIdentities ?? []).Take(4))
                 {
@@ -211,7 +268,7 @@ internal sealed class NativePeripheralBatteryProvider(string applicationRoot, bo
                     .Take(256).Select(PeripheralIdentity.FromKey).ToHashSet(StringComparer.Ordinal);
                 foreach (var retired in RetiredDeviceIds) { _known.Remove(retired); _identities.Remove(retired); _queryIds.Remove(retired); }
             }
-            if (operation == "discover" && _quarantine.Count != 0)
+            if (operation == "discover" && !recovery && _quarantine.Count != 0)
             {
                 // Quarantined interfaces weren't inspected; their absence is not
                 // evidence of a physical disconnect. A complete later discovery resolves it.

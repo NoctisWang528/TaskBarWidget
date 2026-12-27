@@ -84,7 +84,8 @@ await provider.SuspendAsync();
 reading = await provider.ReadAsync(ids, new(), CancellationToken.None);
 Require(reading.Single().Batteries.Single().Percentage == 42, "A restarted worker must rediscover before reading cached identities.");
 var restart = ReadTranscript(transcript).Skip(beforeRestart).Select(Parse).ToArray();
-Require(restart[0].GetProperty("operation").GetString() == "discover" && restart[1].GetProperty("operation").GetString() == "read", "Restart discovery ordering.");
+Require(restart.Length == 2 && restart[0].GetProperty("operation").GetString() == "discover" &&
+    restart[1].GetProperty("operation").GetString() == "read", "Native restart must discover then read exactly once.");
 
 File.WriteAllText(Path.Combine(directory, "mode.txt"), "stall");
 using (var cancellation = new CancellationTokenSource())
@@ -147,22 +148,91 @@ var managedTranscript = Path.Combine(managedDirectory, "requests.jsonl");
 File.WriteAllText(managedTranscript, "");
 await using (var managed = new NativePeripheralBatteryProvider(directory, vigilWatt: true))
 {
+    var mode = Path.Combine(managedDirectory, "mode.txt");
+    File.WriteAllText(mode, "normal");
+    var offset = 0;
+    void Expect(params string[] expected)
+    {
+        var sent = ReadTranscript(managedTranscript).Skip(offset).Select(Parse).ToArray();
+        Require(sent.Length == expected.Length, $"Unexpected request count for [{string.Join(", ", expected)}]: {sent.Length}.");
+        offset += sent.Length;
+        for (var i = 0; i < sent.Length; i++)
+        {
+            var parts = expected[i].Split(' ');
+            var units = parts.Skip(1);
+            Require(sent[i].GetProperty("operation").GetString() == parts[0] &&
+                sent[i].GetProperty("deviceIds").EnumerateArray().Select(v => v.GetString()).Order().SequenceEqual(units.Select(u => "vigil:fixture:" + u)) &&
+                sent[i].GetProperty("queryIds").EnumerateArray().Select(v => v.GetString()).Order().SequenceEqual(units.Select(u => "query:" + u)),
+                "Unexpected operation, identity or child query for " + expected[i]);
+        }
+    }
+
+    var unknown = PeripheralIdentity.FromKey("fixture:unknown");
+    var first = PeripheralIdentity.FromKey("vigil:fixture:first");
+    var second = PeripheralIdentity.FromKey("vigil:fixture:second");
+    var alias = PeripheralIdentity.FromKey("legacy:first");
+    Task<IReadOnlyList<PeripheralDeviceSnapshot>> Read(params string[] keys) =>
+        managed.ReadAsync(keys.ToHashSet(StringComparer.Ordinal), new(), default);
+    static void Check(PeripheralDeviceSnapshot item, string id, int percentage) =>
+        Require(item.Id == id && item.Source == "vigil-watt:fixture" && item.State == "online" && !item.Stale &&
+            item.UpdatedAt.HasValue && item.Batteries.Single().Percentage == percentage, "Expected a current reading from the selected source.");
+
+    Require((await Read()).Count == 0 && (await Read(unknown)).Count == 0 && !managed.HasLiveProcess,
+        "Empty or unresolved demand must not launch the host.");
+    Expect();
     var found = await managed.DiscoverAsync(default);
     Require(found.Count == 2, "Full discovery inventories both fixture devices.");
-    var selected = found.Where(d => d.Name == "Synthetic first").Select(d => d.Id).ToHashSet();
-    Require(selected.Count == 1, "Select exactly one device for restart.");
+    Check(found.Single(d => d.Id == first), first, 41);
+    Check((await Read(first)).Single(), first, 43);
+    Expect("discover", "read first");
+
     await managed.SuspendAsync();
-    var offset = ReadTranscript(managedTranscript).Length;
-    var selectedReadings = await managed.ReadAsync(selected, new(), default);
-    Require(selectedReadings.Count == 1 && selectedReadings[0].Batteries.Single().Percentage == 42,
-        "Selected managed device remains readable after restart.");
-    foreach (var request in ReadTranscript(managedTranscript).Skip(offset).Select(Parse))
+    File.WriteAllText(mode, "extra");
+    Check((await Read(alias, unknown)).Single(), alias, 42);
+    Expect("discover first");
+    File.WriteAllText(mode, "normal");
+    Check((await Read(second)).Single(), second, 42);
+    Require(managed.ClaimedPaths.Order().SequenceEqual(["path:first", "path:second"]),
+        "Recovering another slot must keep previously claimed paths excluded from native probing.");
+    Check((await Read(alias)).Single(), alias, 43);
+    Expect("discover second", "read first");
+
+    await managed.SuspendAsync();
+    File.WriteAllText(mode, "stale");
+    var mixed = await Read(first, second);
+    Check(mixed.Single(d => d.Id == first), first, 42);
+    Check(mixed.Single(d => d.Id == second), second, 43);
+    Expect("discover first second", "read second");
+    foreach (var failure in new[] { "old", "undated", "charging", "source" })
     {
-        Require(request.GetProperty("deviceIds").EnumerateArray().Select(v => v.GetString()).SequenceEqual(["vigil:fixture:first"]),
-            "Restart discovery and reads must retain selected identities.");
-        Require(request.GetProperty("queryIds").EnumerateArray().Select(v => v.GetString()).SequenceEqual(["query:first"]),
-            "Restart discovery must retain the selected protocol child boundary.");
+        await managed.SuspendAsync();
+        File.WriteAllText(mode, failure);
+        Check((await Read(alias)).Single(), alias, 43);
+        Expect("discover first", "read first");
     }
+
+    File.WriteAllText(mode, "offline");
+    Require((await Read(first)).Single() is { State: "unavailable", Stale: true, Batteries.Length: 0 },
+        "An offline transition must be visible on the next read.");
+    Expect("read first");
+    await managed.SuspendAsync();
+    File.WriteAllText(mode, "fail");
+    try { await Read(first); throw new InvalidOperationException("Failed recovery returned a reading."); }
+    catch (IOException) { }
+    Expect("discover first");
+    File.WriteAllText(mode, "missing");
+    Require((await Read(first)).Count == 0, "A missing device must not return an earlier sample.");
+    Expect("discover first", "read first");
+    File.WriteAllText(mode, "normal");
+    Check((await Read(first)).Single(), first, 42);
+    Expect("discover first");
+
+    File.WriteAllText(mode, "no-query");
+    await managed.DiscoverAsync(default);
+    await managed.SuspendAsync();
+    Require((await Read(alias)).Count == 0 && !managed.HasLiveProcess,
+        "Discovery without a child query must not authorize a restart using an old query.");
+    Expect("discover");
 }
 Console.WriteLine("Managed peripheral restart demand boundary passed.");
 
