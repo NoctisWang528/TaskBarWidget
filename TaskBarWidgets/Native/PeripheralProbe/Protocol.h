@@ -10,6 +10,7 @@
 namespace peripheral
 {
 using Bytes = std::vector<unsigned char>;
+std::string LowerAscii(std::string text);
 enum class Report { Input, Output, Feature };
 enum class Protocol { None, Standard, Compx, Nordic, Hidpp, Razer, Rog, RogStandard,
     Mhub, MhubV2, Sonix, Incott, Rapoo, X23, X23Passive, Steelseries, Blackshark, Xiberia,

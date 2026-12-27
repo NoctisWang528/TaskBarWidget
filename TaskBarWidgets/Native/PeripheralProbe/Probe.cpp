@@ -68,11 +68,6 @@ std::wstring Wide(const std::string& text)
     MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), result.data(), n);
     return result;
 }
-std::string Lower(std::string s)
-{
-    for (auto& ch : s) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
-    return s;
-}
 std::string Now()
 {
     SYSTEMTIME t{}; GetSystemTime(&t);
@@ -168,7 +163,7 @@ std::string UsbParentSerial(const Candidate& c)
         wchar_t instance[MAX_DEVICE_ID_LEN]{};
         if (CM_Get_Device_IDW(node, instance, MAX_DEVICE_ID_LEN, 0) != CR_SUCCESS) return {};
         auto id = Utf8(instance);
-        if (Lower(id).rfind(prefix, 0) == 0)
+        if (LowerAscii(id).rfind(prefix, 0) == 0)
         {
             DWORD caps = 0, size = sizeof(caps), type = 0;
             if (CM_Get_DevNode_Registry_PropertyW(node, CM_DRP_CAPABILITIES, &type, &caps, &size, 0) != CR_SUCCESS ||
@@ -270,7 +265,7 @@ std::string Container(HDEVINFO list, SP_DEVINFO_DATA& info)
         type != DEVPROP_TYPE_GUID || IsEqualGUID(id, GUID_NULL)) return {};
     wchar_t value[40]{};
     if (!StringFromGUID2(id, value, int(std::size(value)))) return {};
-    return Lower(Utf8(value));
+    return LowerAscii(Utf8(value));
 }
 bool ParsePath(Candidate& c)
 {
@@ -348,7 +343,7 @@ std::vector<Channel> Discover(yyjson_val* requestId, const std::set<std::string>
         SP_DEVINFO_DATA info{}; info.cbSize = sizeof(info);
         if (!SetupDiGetDeviceInterfaceDetailW(list, &iface, detail, size, nullptr, &info)) continue;
         Channel ch;
-        ch.c.path = Lower(Utf8(detail->DevicePath));
+        ch.c.path = LowerAscii(Utf8(detail->DevicePath));
         if (!ParsePath(ch.c)) continue;
         if (Excluded(excluded, ch.c)) continue;
         Event(requestId, "progress", "hid-path:v1|" + ch.c.path);
@@ -356,8 +351,8 @@ std::vector<Channel> Discover(yyjson_val* requestId, const std::set<std::string>
         // also expose a system alias in compatible IDs. Neither grants a vendor query.
         const bool known = ch.c.bluetoothVendor == BluetoothVendor::None ? KnownIdentity(ch.c.vid, ch.c.pid)
             : headset_controller::KnownBluetoothInput(ch.c);
-        if (!known && !StandardCandidate(Lower(Utf8(Property(list, info, SPDRP_HARDWAREID)))) &&
-            !StandardCandidate(Lower(Utf8(Property(list, info, SPDRP_COMPATIBLEIDS))))) continue;
+        if (!known && !StandardCandidate(LowerAscii(Utf8(Property(list, info, SPDRP_HARDWAREID)))) &&
+            !StandardCandidate(LowerAscii(Utf8(Property(list, info, SPDRP_COMPATIBLEIDS))))) continue;
         ch.c.physical = Container(list, info);
         if (ch.c.physical.empty()) continue; // No name/index identity fallback.
         ch.c.name = Utf8(Property(list, info, SPDRP_FRIENDLYNAME));
@@ -1103,7 +1098,7 @@ int InspectHid()
     {
         if (item->vendor_id != 0x0b05 && !(item->vendor_id == 0x046d && item->product_id == 0xc547) &&
             item->vendor_id != 0x1532) continue;
-        Channel ch; ch.c.path = Lower(item->path); ParsePath(ch.c);
+        Channel ch; ch.c.path = LowerAscii(item->path); ParsePath(ch.c);
         bool metadata = Metadata(ch);
         Response r(nullptr); auto d = r.doc; auto o = r.root;
         r.String(o, "path", ch.c.path); r.String(o, "product", ch.c.usbProduct); r.String(o, "serial", ch.c.serial);

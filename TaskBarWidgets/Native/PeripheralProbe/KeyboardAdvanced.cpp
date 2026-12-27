@@ -3,9 +3,9 @@
 #include <windows.h>
 #include "hidapi.h"
 #include "KeyboardAdvanced.h"
+#include "ReportBytes.h"
 #include <algorithm>
 #include <array>
-#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -14,14 +14,7 @@ namespace peripheral::keyboard_advanced
 namespace
 {
 using Value = std::optional<Bytes>;
-unsigned Sum(const Bytes& b, size_t first, size_t end)
-{ return std::accumulate(b.begin() + first, b.begin() + end, 0u); }
-unsigned U16(const Bytes& b, size_t at) { return b[at] | unsigned(b[at + 1]) << 8; }
 unsigned U32(const Bytes& b, size_t at) { return U16(b, at) | U16(b, at + 2) << 16; }
-bool Prefix(const Bytes& b, std::initializer_list<unsigned char> prefix)
-{ return b.size() >= prefix.size() && std::equal(prefix.begin(), prefix.end(), b.begin()); }
-Bytes Packet(size_t size, std::initializer_list<unsigned char> prefix)
-{ Bytes b(size); std::copy(prefix.begin(), prefix.end(), b.begin()); return b; }
 std::string Key(std::string s)
 {
     auto first = s.find_first_not_of(" \t\r\n"), last = s.find_last_not_of(" \t\r\n");
@@ -161,7 +154,7 @@ Bytes DareuRequest(bool flex, unsigned target, bool power)
 Value DareuPayload(const Bytes& b, bool flex, unsigned target, bool power)
 {
     if (b.size() != 65 || b[0] != (flex ? 10 : 0) || b[3] != (power ? 7 : 0) ||
-        b[4] != (power ? 0x80 : 0xa0) || ((b[1] & 0xf0) != 0 && (b[1] & 0xf0) != target) ||
+        b[4] != (power ? 0x80 : 0xa0) || ((b[1] & 0xf0) != 0 && (b[1] & 0xf0u) != target) ||
         (b[1] & 15) != 2 || b == DareuRequest(flex, target, power)) return {};
     return Bytes(b.begin() + 1, b.end());
 }
@@ -206,7 +199,7 @@ std::optional<Reading> ReadDareu(Session& s)
 Bytes TitanRequest(unsigned command)
 {
     auto b = Packet(32, {6, static_cast<unsigned char>(command), 0, 0, 24});
-    const unsigned checksum = Sum(b, 1, b.size()); b[5] = checksum & 255; b[6] = checksum >> 8;
+    PutU16(b, 5, ByteSum(b, 1, b.size()));
     return b;
 }
 Value TitanPayload(const Bytes& b, unsigned command)
@@ -247,7 +240,7 @@ Bytes GlwRequest(unsigned command, unsigned offset, unsigned count)
 {
     auto b = Packet(65, {0, 0x55, static_cast<unsigned char>(command), 0, 0,
         static_cast<unsigned char>(count), static_cast<unsigned char>(offset), static_cast<unsigned char>(offset >> 8), 0});
-    b[4] = Sum(b, 5, 9) & 255; return b;
+    b[4] = Sum8(b, 5, 9); return b;
 }
 Value GlwPayload(const Bytes& b, unsigned command, unsigned offset, unsigned count)
 {
@@ -462,7 +455,7 @@ Bytes IpiFragment(const Fragment& f, unsigned size)
         static_cast<unsigned char>(f.current | ((f.sync & 2) << 6)),
         static_cast<unsigned char>(f.payload.size() | ((f.sync & 1) << 7))});
     std::copy(f.payload.begin(), f.payload.end(), b.begin() + 5);
-    b[5 + f.payload.size()] = Sum(b, 1, 5 + f.payload.size()) & 255;
+    b[5 + f.payload.size()] = Sum8(b, 1, 5 + f.payload.size());
     return b;
 }
 std::optional<Fragment> IpiParse(const Bytes& b, unsigned size)
@@ -472,7 +465,7 @@ std::optional<Fragment> IpiParse(const Bytes& b, unsigned size)
         unsigned((b[2] & 128) >> 5 | (b[3] & 128) >> 6 | (b[4] & 128) >> 7), {}};
     const unsigned count = b[4] & 127;
     if (!f.total || f.total > 5 || !f.current || f.current > f.total || count > 14 ||
-        b[5 + count] != (Sum(b, 1, 5 + count) & 255)) return {};
+        b[5 + count] != Sum8(b, 1, 5 + count)) return {};
     f.payload.assign(b.begin() + 5, b.begin() + 5 + count); return f;
 }
 struct Assembly
@@ -495,14 +488,14 @@ Bytes IpiRequest(unsigned command)
 {
     auto b = Packet(64, {9, static_cast<unsigned char>(command), static_cast<unsigned char>(command == 0x82), 0, 1, 0,
         static_cast<unsigned char>(command == 0x82 ? 6 : 0)});
-    b[63] = 255 - (Sum(b, 0, 63) & 255); return b;
+    b[63] = static_cast<unsigned char>(255 - Sum8(b, 0, 63)); return b;
 }
 Value IpiBusiness(const Bytes& b, unsigned command)
 {
     const auto request = IpiRequest(command);
     const unsigned count = command == 0x82 ? 6 : 2;
     if (b.size() != 63 || !std::equal(b.begin(), b.begin() + 5, request.begin() + 1) ||
-        std::equal(b.begin(), b.end(), request.begin() + 1) || ((9 + Sum(b, 0, b.size())) & 255) != 255 || b[5] != count) return {};
+        std::equal(b.begin(), b.end(), request.begin() + 1) || ((9 + ByteSum(b, 0, b.size())) & 255) != 255 || b[5] != count) return {};
     return Bytes(b.begin() + 6, b.begin() + 6 + count);
 }
 unsigned IpiNextSync(unsigned& sync) { sync = (sync + 1) & 7; return sync; }
@@ -853,7 +846,7 @@ void OfflineSelfTests()
         (*payload)[6] = 3; check(!DareuBattery(*payload, flex), "DAREU invalid state");
     }
     Bytes pairs(64); pairs[6] = 1; pairs[7] = 1; pairs[8] = 0; pairs[9] = 0x51;
-    check(DareuTarget(pairs, 0x51) == 0x10, "DAREU paired identity");
+    check(DareuTarget(pairs, 0x51) == 0x10u, "DAREU paired identity");
     pairs[6] = 2; pairs[10] = 1; pairs[11] = 0; pairs[12] = 0x51;
     check(!DareuTarget(pairs, 0x51), "DAREU duplicate pairing rejected");
     pairs[6] = 16; check(!DareuTarget(pairs, 0x51) && !DareuTarget({}, 0x51), "DAREU pairing bounds");
@@ -872,9 +865,9 @@ void OfflineSelfTests()
     auto glw = Packet(64, {0xaa, 5, 0, 0, 56, 192, 0, 0});
     check(GlwPayload(glw, 5, 192, 56) && !GlwPayload(glw, 5, 128, 56) && !GlwPayload(glw, 4, 192, 56), "GLW command/range correlation");
     Bytes base(56); base[0] = 1; base[1] = 4; base[2] = 3; base[3] = 2; base[4] = 1; base[5] = 0;
-    check(GlwSlot(base) == 2, "GLW active physical slot");
-    base[1] = 0; check(GlwSlot(base) == 2, "GLW zero count independent of active index");
-    base[5] = 3; check(GlwSlot(base) == base[0], "GLW direct-index firmware fallback");
+    check(GlwSlot(base) == 2u, "GLW active physical slot");
+    base[1] = 0; check(GlwSlot(base) == 2u, "GLW zero count independent of active index");
+    base[5] = 3; check(GlwSlot(base) == unsigned(base[0]), "GLW direct-index firmware fallback");
     Bytes config(56), tail(8); config[32] = 128;
     check(GlwBattery(config, tail)->percentage == 0 && GlwBattery(config, tail)->charging == true, "GLW zero charging");
     check(!GlwBattery(config, {}), "GLW incomplete profile");
@@ -888,13 +881,13 @@ void OfflineSelfTests()
     check(PmoPayload(pmo, pmoRequest, 0x30) && PmoBattery(pmo)->percentage == 0 && !PmoBattery(pmo)->charging, "PMO zero and unknown charging");
     pmo[9] = 2; check(!PmoBattery(pmo), "PMO invalid status");
     pmo[9] = 0xb0; pmo[10] = 0x36; pmo[11] = 9; pmo[12] = 0x30; pmo[13] = 4;
-    check(PmoIdentity(pmo) == 0x3009, "PMO downstream keyboard identity");
+    check(PmoIdentity(pmo) == 0x3009u, "PMO downstream keyboard identity");
     pmo[10] = 0; check(!PmoIdentity(pmo), "PMO foreign downstream VID");
 
     check(!LofreeValue(LofreeRequest(0x1a), 0x1a), "Lofree query echo");
     auto lofree = Packet(9, {4, 1, 0, 0x1a, 0, 0, 0, 0, 0});
-    check(LofreeValue(lofree, 0x1a) == 0, "Lofree zero present");
-    lofree[8] = 50; lofree[3] = 0; check(LofreeValue(lofree, 0x1a) == 50, "Lofree neutral reply header");
+    check(LofreeValue(lofree, 0x1a) == 0u, "Lofree zero present");
+    lofree[8] = 50; lofree[3] = 0; check(LofreeValue(lofree, 0x1a) == 50u, "Lofree neutral reply header");
     lofree[3] = 0x19; check(!LofreeValue(lofree, 0x1a), "Lofree wrong command header"); lofree[3] = 0x1a;
     lofree[8] = 101; check(!LofreeValue(lofree, 0x1a), "Lofree invalid percentage");
     lofree[8] = 50; lofree[5] = 1; check(!LofreeValue(lofree, 0x1a), "Lofree reserved bytes");
@@ -924,7 +917,7 @@ void OfflineSelfTests()
     auto ipi = IpiRequest(0x87); Bytes business(ipi.begin() + 1, ipi.end());
     check(!IpiBusiness(business, 0x87), "IPI business echo");
     business[5] = 2; business[6] = 85; business[7] = 0x90;
-    business[62] = 255 - ((9 + Sum(business, 0, 62)) & 255);
+    business[62] = 255 - ((9 + ByteSum(business, 0, 62)) & 255);
     check(IpiBusiness(business, 0x87) == Value(Bytes{85, 0x90}) && !IpiBusiness(business, 0x82), "IPI business command / checksum / payload");
     check(IpiBattery({85, 0x90})->percentage == 85 && !IpiBattery({85, 0x90})->charging &&
         !IpiBattery({0, 0}) && !IpiBattery({101, 0}) && !IpiBattery({}), "IPI online range / missing / charging unknown");
@@ -934,12 +927,12 @@ void OfflineSelfTests()
     auto omni = Packet(64, {1, 0xa0});
     check(!OmniIdentity(omni, 0x1ace), "Omni query echo");
     omni[5] = 0x06; omni[6] = 0x1b;
-    check(OmniIdentity(omni, 0x1ace) == 0x1b06, "Omni legacy downstream identity");
+    check(OmniIdentity(omni, 0x1ace) == 0x1b06u, "Omni legacy downstream identity");
     auto power = Packet(64, {2, 0x12, 1}); power[11] = 90;
     check(OmniBattery(power, 0x1ace, 0x1b06)->percentage == 90 && !OmniBattery(power, 0x1ace, 0x1b06)->charging, "Omni model-specific offset / charging unknown");
     power[5] = 0xff; power[6] = 0xaa; check(!OmniBattery(power, 0x1ace, 0x1b06), "Omni explicit FFAA error");
     omni = Packet(64, {1, 0xa0, 0, 1, 0, 0x12, 0x1c, 2, 4});
-    check(OmniIdentity(omni, 0x1ad0) == 0x1c12, "Omni modern count and routing");
+    check(OmniIdentity(omni, 0x1ad0) == 0x1c12u, "Omni modern count and routing");
     omni[8] = 3; check(!OmniIdentity(omni, 0x1ad0), "Omni wrong notification channel");
     omni[8] = 4; omni[3] = 15; check(!OmniIdentity(omni, 0x1ad0), "Omni pair-list bounds");
     auto connection = Packet(64, {2, 0x12, 3, 0, 0, 1});

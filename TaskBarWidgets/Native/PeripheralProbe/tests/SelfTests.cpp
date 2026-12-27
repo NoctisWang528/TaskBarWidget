@@ -4,6 +4,7 @@
 #include "../HeadsetController.h"
 #include "../ExtraMouse.h"
 #include "../Protocol.h"
+#include "../ReportBytes.h"
 #include <iostream>
 #include <algorithm>
 #include <stdexcept>
@@ -167,7 +168,7 @@ void IndependentChargeTests()
             return CollectSamples(BatteryQuery(c), failure, [&](unsigned field, unsigned round)
             {
                 ++calls;
-                Check(field == (calls == 3) && round == (calls == 2), "primary validation must precede status");
+                Check(field == (calls == 3 ? 1u : 0u) && round == (calls == 2 ? 1u : 0u), "primary validation must precede status");
                 return Decode(c, field ? secondary : primary, field);
             });
         };
@@ -257,6 +258,24 @@ void PassiveReceiverTests()
 }
 void Tests()
 {
+    {
+        auto bytes = Packet<4>(4, {0xff, 2});
+        Check(bytes == Bytes({0xff, 2, 0, 0}) && Prefix(bytes, {0xff, 2}) &&
+            !Prefix(bytes, {0xff, 2, 0, 0, 1}), "report prefix and padding");
+        Check(Packet<4>(5, {1}).empty() && Packet(1, {1, 2}).empty(), "report bounds");
+        Check(ByteSum(bytes, 0, 2) == 257 && Sum8(bytes, 0, 2) == 1 && Xor(bytes, 0, 2) == 253,
+            "report sum widths");
+        PutU16(bytes, 2, 0x42ab);
+        Check(bytes[2] == 0xab && bytes[3] == 0x42 && U16(bytes, 2) == 0x42ab, "little-endian word");
+        auto rejects = [](auto operation) {
+            try { operation(); } catch (const std::out_of_range&) { return true; }
+            return false;
+        };
+        Check(rejects([&] { U16(bytes, 3); }) && rejects([&] { PutU16(bytes, 3, 1); }) &&
+            rejects([&] { PutU16(bytes, 0, 65536); }) && rejects([&] { Xor(bytes, 3, 2); }) &&
+            rejects([&] { Sum8(bytes, 0, 5); }), "invalid byte operations must fail closed");
+        Check(LowerAscii("VID_0AbC") == "vid_0abc", "case-independent ASCII path tokens");
+    }
     AtkNkFf05Tests();
     PassiveReceiverTests();
     IndependentChargeTests();

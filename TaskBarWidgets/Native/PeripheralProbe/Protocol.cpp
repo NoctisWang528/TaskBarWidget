@@ -1,4 +1,5 @@
 #include "Protocol.h"
+#include "ReportBytes.h"
 #include "ExtraKeyboard.h"
 #include "KeyboardAdvanced.h"
 #include "HeadsetController.h"
@@ -12,6 +13,12 @@
 
 namespace peripheral
 {
+std::string LowerAscii(std::string text)
+{
+    for (auto& c : text) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return text;
+}
+
 bool Layout::Has(Report type, unsigned id, unsigned length) const
 {
     auto it = bytes.find({type, id});
@@ -483,7 +490,7 @@ Query BatteryQuery(const Candidate& c, unsigned field)
 {
     Query q;
     auto packet = [&](unsigned length, std::initializer_list<unsigned char> prefix) {
-        q.packet.assign(length, 0); std::copy(prefix.begin(), prefix.end(), q.packet.begin()); q.replyLength = length;
+        q.packet = Packet(length, prefix); q.replyLength = length;
     };
     q.transport = Transport::Output;
     switch (c.protocol)
@@ -557,11 +564,6 @@ Query BatteryQuery(const Candidate& c, unsigned field)
     }
     return q;
 }
-static bool Prefix(const Bytes& b, std::initializer_list<unsigned char> prefix)
-{
-    return b.size() >= prefix.size() && std::equal(prefix.begin(), prefix.end(), b.begin());
-}
-static unsigned U16(const Bytes& b, unsigned offset) { return b[offset] | (unsigned(b[offset + 1]) << 8); }
 static Reading Sleep() { Reading r; r.state = "sleeping"; return r; }
 std::optional<Reading> CollectSamples(const Query& query, std::string& failure,
     const std::function<std::optional<Reading>(unsigned field, unsigned round)>& exchange)

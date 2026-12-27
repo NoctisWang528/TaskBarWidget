@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
-#include <numeric>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -17,6 +16,7 @@
 #include "hidapi.h"
 #include "tests/HidTrace.h"
 #include "HeadsetController.h"
+#include "ReportBytes.h"
 #include "../Builtins/utilities/yyjson/yyjson.h"
 
 // Independent implementations of the battery-only protocol facts recorded in
@@ -32,22 +32,13 @@ struct Target { unsigned vid,pid; int mi; unsigned page,usage,revision; const ch
 const Target targets[] = {
 #include "HeadsetControllerTargets.inc"
 };
-bool Prefix(const Bytes& b,std::initializer_list<unsigned char> p)
-{ return b.size()>=p.size()&&std::equal(p.begin(),p.end(),b.begin()); }
-Bytes Packet(unsigned size,std::initializer_list<unsigned char> p)
-{ if(size<p.size()||size>1024)return {};Bytes b(size,0);std::copy(p.begin(),p.end(),b.begin());return b; }
-unsigned Xor(const Bytes& b,size_t first,size_t last)
-{ unsigned v=0;for(size_t i=first;i<last;++i)v^=b[i];return v; }
-unsigned Sum(const Bytes& b,size_t first,size_t last)
-{ return std::accumulate(b.begin()+first,b.begin()+last,0u)&255; }
-unsigned U16(const Bytes& b,unsigned at){return b[at]|(unsigned(b[at+1])<<8);}
+constexpr auto Packet = peripheral::Packet<1024>;
 unsigned Crc16(const Bytes& b)
 { unsigned crc=0;for(auto v:b){crc^=v;for(unsigned i=0;i<8;++i)crc=(crc>>1)^((crc&1)?0xa001:0);}return crc; }
 unsigned Crc8(const Bytes& b)
 { unsigned crc=255;for(auto v:b){crc^=v;for(unsigned i=0;i<8;++i)crc=((crc<<1)^((crc&128)?7:0))&255;}return crc; }
 uint32_t Crc32(const Bytes& b)
 { uint32_t crc=~0u;for(auto v:b){crc^=v;for(unsigned i=0;i<8;++i)crc=(crc>>1)^((crc&1)?0xedb88320u:0);}return ~crc; }
-std::string Lower(std::string s){for(auto& c:s)if(c>='A'&&c<='Z')c+='a'-'A';return s;}
 // Keep device type, Bluetooth eligibility and input cadence together.
 // PID/layout checks stay with the target registry and its individual decoders.
 struct InputFamily
@@ -83,12 +74,12 @@ bool InterfaceMatches(const Candidate& c,const hid_device_info& info)
     // Accept that equivalence only on the exact original path for input-only profiles.
     return c.mi==-1&&info.interface_number==0&&info.bus_type==HID_API_BUS_USB&&
         InputFor(c.adapter)&&c.adapter!="nintendo_bt"&&c.path.rfind(R"(\\?\hid#vid_)",0)==0&&c.path.find("&mi_")==c.path.npos&&
-        info.path&&Lower(info.path)==c.path;
+        info.path&&LowerAscii(info.path)==c.path;
 }
 bool Bluetooth(const Candidate& c)
-{ auto p=Lower(c.path);return p.find("vid&")!=p.npos||p.find("bth")!=p.npos||p.find("{00001124-0000-1000-8000-00805f9b34fb}")!=p.npos; }
+{ auto p=LowerAscii(c.path);return p.find("vid&")!=p.npos||p.find("bth")!=p.npos||p.find("{00001124-0000-1000-8000-00805f9b34fb}")!=p.npos; }
 bool Collection(const std::string& path,const char* number)
-{ auto p=Lower(path),token=std::string("&col")+number;auto at=p.find(token);return at!=p.npos&&at+token.size()<p.size()&&(p[at+token.size()]=='#'||p[at+token.size()]=='&'||p[at+token.size()]=='\\'); }
+{ auto p=LowerAscii(path),token=std::string("&col")+number;auto at=p.find(token);return at!=p.npos&&at+token.size()<p.size()&&(p[at+token.size()]=='#'||p[at+token.size()]=='&'||p[at+token.size()]=='\\'); }
 bool Io(const Candidate& c,unsigned id,unsigned size)
 {return c.input==size&&c.output==size&&c.layout.Has(Report::Input,id,size)&&c.layout.Has(Report::Output,id,size);}
 bool Only(const Candidate& c,Report type,unsigned id,unsigned size)
@@ -245,13 +236,13 @@ Bytes Request(const Candidate& c,unsigned command=0,unsigned sequence=1)
     if(p=="ikf")
     {
         unsigned report=c.pid==0x3412?3:2;
-        if(command==0){auto b=Packet(64,{static_cast<unsigned char>(report),7,0x5a,0xaa,0xa5});unsigned crc=Crc16({1,10});b[5]=crc&255;b[6]=crc>>8;b[7]=1;b[8]=10;return b;}
+        if(command==0){auto b=Packet(64,{static_cast<unsigned char>(report),7,0x5a,0xaa,0xa5});PutU16(b,5,Crc16({1,10}));b[7]=1;b[8]=10;return b;}
         Bytes payload=command==0xef?Bytes{0xef,1}:command==12?Bytes{0xfa,12}:Bytes{};if(payload.empty())return {};
         auto b=Packet(64,{static_cast<unsigned char>(report),0x55,0x80,0,static_cast<unsigned char>(payload.size()+4),0,255,static_cast<unsigned char>(sequence),static_cast<unsigned char>(payload.size())});
         std::copy(payload.begin(),payload.end(),b.begin()+9);b[9+payload.size()]=0xaa;return b;
     }
     if(p=="leadjoy_zhiwan")
-    {const char text[]="{\"c\":14}";auto b=Packet(65,{0,0xa5,12,0xcc});std::copy(text,text+8,b.begin()+4);b[12]=static_cast<unsigned char>(Sum(b,1,12));return b;}
+    {const char text[]="{\"c\":14}";auto b=Packet(65,{0,0xa5,12,0xcc});std::copy(text,text+8,b.begin()+4);b[12]=Sum8(b,1,12);return b;}
     return {};
 }
 std::optional<Reading> Value(unsigned value,std::optional<bool> charging={},bool estimated=false)
@@ -268,7 +259,7 @@ bool UniqueJson(yyjson_val* value,unsigned depth=0)
 }
 std::optional<Reading> Leadjoy(const Bytes& b)
 {
-    if(b.size()!=64||!Prefix(b,{0xa5})||b[2]!=0xcc||b[1]<5||b[1]>64||Sum(b,0,b[1]-1)!=b[b[1]-1])return {};
+    if(b.size()!=64||!Prefix(b,{0xa5})||b[2]!=0xcc||b[1]<5||b[1]>64||Sum8(b,0,b[1]-1)!=b[b[1]-1])return {};
     yyjson_doc* doc=yyjson_read(reinterpret_cast<const char*>(b.data()+3),b[1]-4,0);if(!doc)return {};
     struct Free{yyjson_doc* p;~Free(){yyjson_doc_free(p);}}free{doc};auto root=yyjson_doc_get_root(doc);
     if(!yyjson_is_obj(root)||!UniqueJson(root))return {};
@@ -536,7 +527,7 @@ std::string Container(const std::string& path)
     GUID id{};DEVPROPTYPE type=0;DWORD size=0;wchar_t text[40]{};
     if(!SetupDiGetDevicePropertyW(list,&info,&DEVPKEY_Device_ContainerId,&type,reinterpret_cast<PBYTE>(&id),sizeof(id),&size,0)||
         type!=DEVPROP_TYPE_GUID||IsEqualGUID(id,GUID_NULL)||!StringFromGUID2(id,text,40))return {};
-    return Lower(Utf8(text));
+    return LowerAscii(Utf8(text));
 }
 bool Caps(Candidate& c,hid_device* h)
 {
@@ -1134,18 +1125,18 @@ void OfflineSelfTests()
         mixed.layout.bytes[{Report::Input,0x30}]=2;
         check(Admit(mixed)&&!DecodeBattery(mixed,Packet(49,{0x30,0})),
             "Nintendo short declared report treated padding as zero");
-        auto ack=Packet(49,{0x21,0,0x50});ack[13]=0x82;ack[14]=2;
-        checkValue(mixed,ack,50);
+        auto reply=Packet(49,{0x21,0,0x50});reply[13]=0x82;reply[14]=2;
+        checkValue(mixed,reply,50);
         mixed.layout.bytes.erase({Report::Input,0x30});
         check(!DecodeBattery(mixed,Packet(49,{0x30,0,0x50})),"Nintendo undeclared report accepted");
         mixed=c;mixed.layout.bytes[{Report::Input,0x21}]=15;
-        check(Admit(mixed)&&!DecodeBattery(mixed,ack),"Nintendo short ACK declaration");
+        check(Admit(mixed)&&!DecodeBattery(mixed,reply),"Nintendo short ACK declaration");
         checkValue(mixed,Packet(49,{0x30,0,0}),0);
     }
     c.path="usb#vid_057e";check(!Admit(c),"Nintendo USB admitted");
     c=candidate("flydigi_apex5");b=Packet(32,{4,0x5a,0xa5,1});b[6]=128;b[12]=2;auto bands=DecodeBattery(c,b);check(bands&&bands->levelText=="3/5"&&!bands->percentage,"Apex band semantics");b[6]=130;check(!DecodeBattery(c,b),"Vader model accepted as Apex");
     c=candidate("flydigi_vader5");b=Packet(64,{0x5a,0xa5,1});b[5]=130;b[11]=0x13;b[15]=0x71;b[16]=0x41;bands=DecodeBattery(c,b);check(bands&&bands->levelText=="4/5"&&bands->charging==true,"Vader firmware metadata used as battery gate");
-    auto jsonFrame=[](const char* json){size_t n=std::strlen(json);auto v=Packet(64,{0xa5,static_cast<unsigned char>(n+4),0xcc});std::copy(json,json+n,v.begin()+3);v[n+3]=static_cast<unsigned char>(Sum(v,0,n+3));return v;};
+    auto jsonFrame=[](const char* json){size_t n=std::strlen(json);auto v=Packet(64,{0xa5,static_cast<unsigned char>(n+4),0xcc});std::copy(json,json+n,v.begin()+3);v[n+3]=Sum8(v,0,n+3);return v;};
     c=candidate("leadjoy_zhiwan");b=jsonFrame("{\"c\":14,\"e\":0,\"r\":{\"mb\":82,\"sb\":255,\"cs\":1}}");checkValue(c,b,82);
     check(!DecodeBattery(c,jsonFrame("{\"c\":14,\"c\":14,\"e\":0,\"r\":{\"mb\":82,\"sb\":0,\"cs\":0}}")),"LeadJoy duplicate key accepted");
     check(!DecodeBattery(c,jsonFrame("{\"c\":14,\"e\":0,\"r\":{\"mb\":true,\"sb\":0,\"cs\":0}}")),"LeadJoy bool battery accepted");
@@ -1155,7 +1146,7 @@ void OfflineSelfTests()
     b=appReply(0xef,37,{0x1f,0x38,0x11,0x34});auto identity=IkfApp(b,37,0xef);check(identity&&U16(*identity,0)==0x381f&&U16(*identity,2)==0x3411,"iKF model envelope");
     check(!IkfApp(b,38,0xef),"iKF sequence mismatch accepted");b.back()=1;check(!IkfApp(b,37,0xef),"iKF trailing payload accepted");
     b=appReply(12,38,{80,0,0});auto ikf=IkfApp(b,38,12);check(ikf&&ikf->size()==3&&ikf->at(0)==80,"iKF battery envelope");
-    b=Packet(64,{3,0xd6,0xbe,0,1,0,10});unsigned statusCrc=Crc16({1});b[7]=statusCrc&255;b[8]=statusCrc>>8;b[9]=1;check(IkfStatus(b)==1,"iKF link CRC");b[8]^=1;check(!IkfStatus(b),"iKF corrupt link accepted");
+    b=Packet(64,{3,0xd6,0xbe,0,1,0,10});PutU16(b,7,Crc16({1}));b[9]=1;check(IkfStatus(b)==1u,"iKF link CRC");b[8]^=1;check(!IkfStatus(b),"iKF corrupt link accepted");
     unsigned journals=0,writes=0;bool attempted=false;
     auto initialize=[&](){++journals;if(attempted)return false;attempted=true;return true;};
     auto send=[&](){check(attempted&&journals==1,"write preceded journal");++writes;return false;};

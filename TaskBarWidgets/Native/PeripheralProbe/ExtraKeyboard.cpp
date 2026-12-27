@@ -8,12 +8,12 @@
 #include <hidpi.h>
 #include <algorithm>
 #include <memory>
-#include <numeric>
 #include <random>
 #include <stdexcept>
 #include "hidapi.h"
 #include "tests/HidTrace.h"
 #include "ExtraKeyboard.h"
+#include "ReportBytes.h"
 
 namespace peripheral::extra_keyboard
 {
@@ -23,17 +23,9 @@ struct Target { unsigned vid,pid; int mi; unsigned page,usage,revision; const ch
 const Target targets[] = {
 #include "ExtraKeyboardTargets.inc"
 };
-bool Prefix(const Bytes& b,std::initializer_list<unsigned char> p)
-{return b.size()>=p.size()&&std::equal(p.begin(),p.end(),b.begin());}
-unsigned Sum(const Bytes& b,size_t begin,size_t end)
-{return std::accumulate(b.begin()+begin,b.begin()+end,0u)&255;}
-unsigned Xor(const Bytes& b,size_t begin,size_t end)
-{unsigned value=0;for(size_t i=begin;i<end;++i)value^=b[i];return value;}
-unsigned U16(const Bytes& b,size_t at){return b[at]|(unsigned(b[at+1])<<8);}
 bool Zeros(const Bytes& b,size_t at)
 {return at<=b.size()&&std::all_of(b.begin()+at,b.end(),[](unsigned char v){return v==0;});}
-Bytes Packet(unsigned size,std::initializer_list<unsigned char> prefix)
-{if(size<prefix.size()||size>4096)return {};Bytes b(size,0);std::copy(prefix.begin(),prefix.end(),b.begin());return b;}
+constexpr auto Packet = peripheral::Packet<4096>;
 bool TargetMatches(const Candidate& c,const Target& t)
 {
     return c.vid==t.vid&&c.pid==t.pid&&(t.mi<0||c.mi==t.mi)&&(!t.page||c.page==t.page)&&
@@ -144,13 +136,13 @@ Bytes Request(const Candidate& c,unsigned command,unsigned token=1)
     {
         if(p=="kzzi_k75v2_input"&&command!=5)return {};
         auto b=Packet(20,{0x13,static_cast<unsigned char>(command),1,0,static_cast<unsigned char>(p=="kzzi_k75v2_input"?6:0)});
-        b[19]=static_cast<unsigned char>(Sum(b,0,19));return b;
+        b[19]=Sum8(b,0,19);return b;
     }
     if(p=="vgn_v98pro_v4"||p=="exx_alpha87")
     {
         unsigned id=V4Report(c);if(!id)return {};
         auto b=Packet(c.output,{static_cast<unsigned char>(id),0x87,0,0,1,0,0});
-        b[63]=static_cast<unsigned char>(255-Sum(b,0,63));return b;
+        b[63]=static_cast<unsigned char>(255-Sum8(b,0,63));return b;
     }
     if(p=="mchose_qhw")
     {
@@ -161,7 +153,7 @@ Bytes Request(const Candidate& c,unsigned command,unsigned token=1)
     return {};
 }
 bool Framed19(const Bytes& b)
-{return b.size()==20&&b[0]==0x13&&b[2]==1&&!b[3]&&Sum(b,0,19)==b[19];}
+{return b.size()==20&&b[0]==0x13&&b[2]==1&&!b[3]&&Sum8(b,0,19)==b[19];}
 bool Invalidates(const Candidate& c,const Bytes& b)
 {
     if(c.adapter=="aula_hub_keyboard"&&Prefix(b,{0x55,0xfc})&&b.size()>=3)
@@ -561,12 +553,12 @@ Bytes FixtureReply(const Candidate& c,unsigned command,unsigned token)
     if(p=="atk_v75x"||p=="cherry_mx2pro"||p=="vgn_v98pro")
     {auto b=Request(c,command,token);b.resize(ReportLength(c,Report::Input,4));b[8]=66;if(p=="atk_v75x")b[9]=2;return b;}
     if(p=="mchose_g87"||p=="vgn_v98pro_v3")
-    {auto b=Packet(20,{0x13,0x4a,1,0,0,66,0x11});b[19]=static_cast<unsigned char>(Sum(b,0,19));return b;}
+    {auto b=Packet(20,{0x13,0x4a,1,0,0,66,0x11});b[19]=Sum8(b,0,19);return b;}
     if(p=="aula_f99pro"||p=="kzzi_k75v2_input")
     {
         auto b=Packet(20,{0x13,static_cast<unsigned char>(command),1,0,static_cast<unsigned char>(command==5?6:command==0x4a?1:4)});
         Bytes data=command==5?(p=="aula_f99pro"?Bytes{3,0,0,0,1,0x58}:Bytes{3,0,0,0,3,0xa2}):command==0x4a?Bytes{66}:Bytes{5,66,0,0};
-        std::copy(data.begin(),data.end(),b.begin()+5);b[19]=static_cast<unsigned char>(Sum(b,0,19));return b;
+        std::copy(data.begin(),data.end(),b.begin()+5);b[19]=Sum8(b,0,19);return b;
     }
     if(p=="aula_nova75"||p=="valkyrie_vk75")return Packet(c.input-1,{0x20,1,0,66});
     if(IsInfo(c))
@@ -647,7 +639,7 @@ void OfflineSelfTests()
         if(c.adapter=="vgn_neon75_air"){auto missingCollection=c;missingCollection.path="fixture#mi_01#fixture";check(!Admit(missingCollection),"Neon requires explicit col01");}
         check(batteries==(IsInfo(c)?2*((InfoSize(c)+c.output-10)/(c.output-9)):2),"all battery/info rounds completed");
         if(c.adapter=="aula_f99pro"||c.adapter=="kzzi_k75v2_input")check(identities==3,"two initial plus final FA09 identities");
-        if(c.adapter=="atk_a87")check(status==(c.wired?0:3),"wireless final link guard and no wired status request");
+        if(c.adapter=="atk_a87")check(status==(c.wired?0u:3u),"wireless final link guard and no wired status request");
         unsigned seen=0;
         Call interrupted=[&](unsigned cmd,unsigned seq,bool)->std::optional<Bytes>
         {if(cmd==command&&++seen==2)return {};return Payload(c,FixtureReply(c,cmd,seq),cmd,seq);};
@@ -682,10 +674,10 @@ void OfflineSelfTests()
     c=find("aula_f99pro");b=FixtureReply(c,0x4a,1);b[19]^=1;check(!Payload(c,b,0x4a),"FA09 checksum");
     unsigned identities=0;
     Call replaced=[&](unsigned cmd,unsigned seq,bool)->std::optional<Bytes>
-    {auto raw=FixtureReply(c,cmd,seq);if(cmd==5&&++identities==3){raw[10]^=1;raw[19]=static_cast<unsigned char>(Sum(raw,0,19));}return Payload(c,raw,cmd,seq);};
+    {auto raw=FixtureReply(c,cmd,seq);if(cmd==5&&++identities==3){raw[10]^=1;raw[19]=Sum8(raw,0,19);}return Payload(c,raw,cmd,seq);};
     check(!Run(c,replaced,1),"FA09 model changed after battery reads");
-    c=find("kzzi_k75v2_input");b=FixtureReply(c,0x0a,1);b[5]=2;b[19]=static_cast<unsigned char>(Sum(b,0,19));check(Invalidates(c,b),"KZZI link event invalidates identity");
-    b=FixtureReply(c,0x0a,1);b[7]=0x10;b[19]=static_cast<unsigned char>(Sum(b,0,19));p=Payload(c,b,0x0a);check(p&&!DecodeBattery(c,*p),"KZZI no-current-level notification");
+    c=find("kzzi_k75v2_input");b=FixtureReply(c,0x0a,1);b[5]=2;b[19]=Sum8(b,0,19);check(Invalidates(c,b),"KZZI link event invalidates identity");
+    b=FixtureReply(c,0x0a,1);b[7]=0x10;b[19]=Sum8(b,0,19);p=Payload(c,b,0x0a);check(p&&!DecodeBattery(c,*p),"KZZI no-current-level notification");
     check(Request(c,0x0a).empty(),"no KZZI notification initialization write");
     for(const char* name:{"weikav_nut75","aula_hub_keyboard"})
     {
@@ -701,7 +693,7 @@ void OfflineSelfTests()
     }
     c=find("aula_hub_keyboard");b=FixtureInfo(c);b[6]^=1;check(!DecodeBattery(c,b),"AULA exact board identity");
     check(Invalidates(c,{0x55,0xfc,4})&&Invalidates(c,{0x55,0xfc,5})&&Invalidates(c,{0x55,0xfc,6}),"AULA disconnect sleep reset events");
-    c=find("vgn_v98pro_v4");b=Request(c,0x87);check(Sum(b,0,64)==255,"V4 command checksum");
+    c=find("vgn_v98pro_v4");b=Request(c,0x87);check(Sum8(b,0,64)==255,"V4 command checksum");
     b=FixtureReply(c,0x87,1);b[4]=2;check(!Payload(c,b,0x87),"V4 length header");
     c=find("exx_alpha87");b=FixtureReply(c,0x87,1);b[8]=0x20;p=Payload(c,b,0x87);check(p&&!DecodeBattery(c,*p),"EXX charge state enum");
     c=find("mchose_qhw");b=FixtureReply(c,0x904,0x23);check(!Payload(c,b,0x904,0x24),"QHW stale sequence");

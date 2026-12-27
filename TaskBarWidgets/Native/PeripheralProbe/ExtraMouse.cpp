@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include "hidapi.h"
 #include "ExtraMouse.h"
+#include "ReportBytes.h"
 
 namespace peripheral::extra_mouse
 {
@@ -26,13 +27,6 @@ const CompxModel compxModels[] = {
 #include "ExtraMouseModels.inc"
 };
 enum class Mode { Output, Feature, ControlFeature, ControlInput, FeatureThenInput };
-bool Prefix(const Bytes& b,std::initializer_list<unsigned char> p)
-{return b.size()>=p.size()&&std::equal(p.begin(),p.end(),b.begin());}
-unsigned Sum(const Bytes& b,size_t first,size_t last)
-{return std::accumulate(b.begin()+first,b.begin()+last,0u)&255;}
-unsigned U16(const Bytes& b,unsigned at){return b[at]|(unsigned(b[at+1])<<8);}
-Bytes Packet(unsigned size,std::initializer_list<unsigned char> p)
-{if(size<p.size())return {};Bytes b(size,0);std::copy(p.begin(),p.end(),b.begin());return b;}
 std::string Upper(std::string text)
 {for(auto& ch:text)if(ch>='a'&&ch<='z')ch-=32;return text;}
 std::string MloongModel(const std::string& product)
@@ -98,7 +92,7 @@ Bytes Request(const Candidate& c,unsigned command,unsigned sequence=0)
     {
         Bytes b=command==0xfd?Bytes{8,0xfd,0}:Bytes{8,static_cast<unsigned char>(command),static_cast<unsigned char>(command==1?1:0),0,static_cast<unsigned char>(sequence?1:0)};
         if(command!=0xfd&&sequence)b.push_back(static_cast<unsigned char>(sequence));
-        b.push_back(static_cast<unsigned char>(255-Sum(b,0,b.size())));b.resize(c.output,0);return b;
+        b.push_back(static_cast<unsigned char>(255-Sum8(b,0,b.size())));b.resize(c.output,0);return b;
     }
     if(p=="aula_x5")return Packet(64,{0x0b,static_cast<unsigned char>(command)});
     if(p=="valkyrie_m5"||p=="royuan_mouse")return Packet(c.feature,{static_cast<unsigned char>(ReportId(c,Report::Feature)),0xf7});
@@ -117,7 +111,7 @@ Bytes Request(const Candidate& c,unsigned command,unsigned sequence=0)
     if(p=="gwolves_feature")return Packet(65,{0,0,0,2,2,0,0x83});
     if(p=="gwolves_legacy")return Packet(65,{0,0,2,0x8f,1});
     if(p=="finalmouse")return Packet(64,{static_cast<unsigned char>(route),2,static_cast<unsigned char>(0x80|command),0});
-    if(p=="scyrox_s"){auto b=Packet(64,{static_cast<unsigned char>(route),0x2e,0,3});b[63]=static_cast<unsigned char>(Sum(b,0,63));return b;}
+    if(p=="scyrox_s"){auto b=Packet(64,{static_cast<unsigned char>(route),0x2e,0,3});b[63]=Sum8(b,0,63);return b;}
     if(p=="atk_hechi"||p=="ausdom_g03")return Packet(64,{0x0b,static_cast<unsigned char>(command)});
     if(p=="atk_nk")return Packet(c.output,{8,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x49});
     if(p=="vaxee")return Packet(64,{0x0e,0xa5,static_cast<unsigned char>(command),1,1});
@@ -130,7 +124,7 @@ Bytes Request(const Candidate& c,unsigned command,unsigned sequence=0)
     if(p=="vgn_kc2")return Packet(command==3?c.layout.bytes.at({Report::Output,0xb5}):64,{static_cast<unsigned char>(command==3?0xb5:0xb3),static_cast<unsigned char>(command)});
     if(p=="vgn_ld")return Packet(c.output,{0xa0,2,0x25});
     if(p=="waizowl_8k")
-    {auto b=Packet(65,{0,static_cast<unsigned char>(command),0,0x81,1});b[64]=static_cast<unsigned char>(0xa1-Sum(b,1,64));return b;}
+    {auto b=Packet(65,{0,static_cast<unsigned char>(command),0,0x81,1});b[64]=static_cast<unsigned char>(0xa1-Sum8(b,1,64));return b;}
     if(p=="keychron_status")return Packet(64,{0xb3,6});
     if(p=="nzxt_telemetry")return Packet(64,{0x4e,2,0x81,0,0xb0});
     if(p=="rapoo_office")return PassiveRapoo(c)?Bytes{}:Packet(c.output,{0xba,0xa5,0xaa});
@@ -138,12 +132,12 @@ Bytes Request(const Candidate& c,unsigned command,unsigned sequence=0)
     if(p=="xiberia_x7")return Packet(65,{0,0xaa,0x12,0,0});
     if(p=="vgn_dragonfly3_se")return Packet(65,{0,0x55,static_cast<unsigned char>(command)});
     if(p=="vgn_dragonfly3_master"||p=="x23_compx")
-    {auto b=Packet(17,{8,static_cast<unsigned char>(command)});if(command==1){b[5]=8;for(unsigned i=0;i<4;++i)b[6+i]=static_cast<unsigned char>(sequence>>(8*i));}b[16]=static_cast<unsigned char>(0x55-Sum(b,0,16));return b;}
+    {auto b=Packet(17,{8,static_cast<unsigned char>(command)});if(command==1){b[5]=8;for(unsigned i=0;i<4;++i)b[6+i]=static_cast<unsigned char>(sequence>>(8*i));}b[16]=static_cast<unsigned char>(0x55-Sum8(b,0,16));return b;}
     if(p=="corsair_bragi")return Packet(65,{0,static_cast<unsigned char>(8|sequence),2,static_cast<unsigned char>(command)});
     if(p=="eweadn_s9"||p=="valkyrie_m2")
     {
         auto b=Packet(64,{3,0,0x50,0,static_cast<unsigned char>(p=="valkyrie_m2"?(command==0x47?1:2):0),static_cast<unsigned char>(command),static_cast<unsigned char>(sequence)});
-        b[1]=static_cast<unsigned char>(Sum(b,2,64));return b;
+        b[1]=Sum8(b,2,64);return b;
     }
     if(p=="razer_carbon")
     {auto b=Packet(91,{0,0,static_cast<unsigned char>(sequence%31)});b[6]=2;b[7]=7;b[8]=static_cast<unsigned char>(command);for(unsigned i=3;i<89;++i)b[89]^=b[i];return b;}
@@ -171,11 +165,11 @@ std::optional<Bytes> Payload(const Candidate& c,Bytes b,unsigned command,unsigne
     if(p=="ipi_uni")
     {
         if(b.size()!=c.input||!Prefix(b,{8,static_cast<unsigned char>(command),static_cast<unsigned char>(command==1?1:0)}))return {};
-        if(command==0xfd){if(b.size()<14||Sum(b,0,14)!=255||b[12]<10||b[12]>std::min(c.input,c.output))return {};return b;}
+        if(command==0xfd){if(b.size()<14||Sum8(b,0,14)!=255||b[12]<10||b[12]>std::min(c.input,c.output))return {};return b;}
         if(b.size()<9||(b[3]!=0&&b[3]!=16))return {};
         unsigned start=b[3]?8:5,length=b[3]?b[7]:b[4];
         unsigned total=b[3]?(b[4]|((b[6]>>4)<<8)):1,current=b[3]?(b[5]|((b[6]&15)<<8)):0;
-        if(!total||total>8||current>=total||!length||length>64||start+length>=std::min(c.input,packageSize)||Sum(b,0,start+length+1)!=255)return {};
+        if(!total||total>8||current>=total||!length||length>64||start+length>=std::min(c.input,packageSize)||Sum8(b,0,start+length+1)!=255)return {};
         return b;
     }
     if(p=="aula_x5")
@@ -208,7 +202,7 @@ std::optional<Bytes> Payload(const Candidate& c,Bytes b,unsigned command,unsigne
         if(b.size()==33&&b[0]==0)b.erase(b.begin());
         if(b.size()!=32)return {};
         if(Prefix(b,{0x10,0,1,0x0b,'M','1','8','3'}))return b;
-        if(c.vid==0x249a&&c.pid==0x5c2f&&c.revision==0x183&&Prefix(b,{0x10,0,1,0x0b,'M','1','7','9'})&&Sum(b,4,31)==b[31])return b;
+        if(c.vid==0x249a&&c.pid==0x5c2f&&c.revision==0x183&&Prefix(b,{0x10,0,1,0x0b,'M','1','7','9'})&&Sum8(b,4,31)==b[31])return b;
         if(Prefix(b,{0x10,0,1,0x0b,'M','6','2','0'}))return b;
         return {};
     }
@@ -282,7 +276,7 @@ std::optional<Bytes> Payload(const Candidate& c,Bytes b,unsigned command,unsigne
     if(p=="vgn_dragonfly3_master"||p=="x23_compx")
     {
         if(b.size()!=17||!Prefix(b,{8,static_cast<unsigned char>(command),0}))return {};
-        if(p=="x23_compx"&&(Sum(b,0,17)!=0x55||!b[5]||b[5]>10||(command==1&&b[5]<7)||(command==4&&b[5]<2)))return {};
+        if(p=="x23_compx"&&(Sum8(b,0,17)!=0x55||!b[5]||b[5]>10||(command==1&&b[5]<7)||(command==4&&b[5]<2)))return {};
         return b;
     }
     if(p=="corsair_bragi")

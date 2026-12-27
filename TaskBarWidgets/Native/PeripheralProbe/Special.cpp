@@ -11,7 +11,6 @@
 #include <algorithm>
 #include <cwctype>
 #include <map>
-#include <numeric>
 #include "Special.h"
 
 namespace peripheral
@@ -29,7 +28,6 @@ std::wstring Wide(const std::string& input)
     int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,input.data(),int(input.size()),nullptr,0);
     std::wstring result(n,0);if(n)MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,input.data(),int(input.size()),result.data(),n);return result;
 }
-std::string Lower(std::string s) { for(auto& ch:s)if(ch>='A'&&ch<='Z')ch+='a'-'A';return s; }
 struct Handle
 {
     HANDLE h=INVALID_HANDLE_VALUE;
@@ -41,7 +39,7 @@ std::string Container(HDEVINFO list,SP_DEVINFO_DATA& info)
     GUID id{};DEVPROPTYPE type=0;DWORD size=0;wchar_t text[40]{};
     if(!SetupDiGetDevicePropertyW(list,&info,&DEVPKEY_Device_ContainerId,&type,reinterpret_cast<PBYTE>(&id),sizeof(id),&size,0)||
         type!=DEVPROP_TYPE_GUID||IsEqualGUID(id,GUID_NULL)||!StringFromGUID2(id,text,40))return {};
-    return Lower(Text(text));
+    return LowerAscii(Text(text));
 }
 struct Interface{std::string path,container,instance;unsigned vid=0,pid=0;int mi=-1;std::string port;};
 std::vector<Interface> Interfaces(const GUID& guid, const std::set<std::string>& excluded = {}, const std::function<void(const std::string&)>& progress = {})
@@ -60,7 +58,7 @@ std::vector<Interface> Interfaces(const GUID& guid, const std::set<std::string>&
         if(!SetupDiGetDeviceInterfaceDetailW(list,&iface,detail,size,nullptr,&info))continue;
         wchar_t instance[2048]{};
         if(!SetupDiGetDeviceInstanceIdW(list,&info,instance,2048,nullptr))continue;
-        Interface entry;entry.path=Lower(Text(detail->DevicePath));entry.instance=Lower(Text(instance));
+        Interface entry;entry.path=LowerAscii(Text(detail->DevicePath));entry.instance=LowerAscii(Text(instance));
         if(excluded.count(entry.path)||excluded.count("pnp-path:v1|"+entry.path)||excluded.count(entry.path+"\\xmosctl"))continue;
         if(progress)progress("pnp-path:v1|"+entry.path);
         entry.container=Container(list,info);
@@ -221,7 +219,7 @@ std::vector<Candidate> DiscoverSpecial(const std::set<std::string>& excluded, co
     {
         do
         {
-            std::string name=Text(info.szName),lower=Lower(name);
+            std::string name=Text(info.szName),lower=LowerAscii(name);
             if(lower.find("mmx 230")==std::string::npos||!info.fAuthenticated||!info.fConnected)continue;
             Candidate c;c.protocol=Protocol::Gaia;c.identityOnly=true;c.name=name;c.kind="headset";char address[20]{};
             std::snprintf(address,sizeof(address),"%012llx",info.Address.ullLong);c.physical=address;c.path="service=54943f52-bd0d-48a0-855a-3b5471a6b4ab";
