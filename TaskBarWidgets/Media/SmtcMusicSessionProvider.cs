@@ -12,11 +12,15 @@ namespace TaskbarLyrics.App;
 
 internal static class CoverIdentity
 {
-    public static string FromTrack(TrackInfo? track)
+    public static string FromSnapshot(PlaybackSnapshot snapshot)
     {
-        return track is null
-            ? string.Empty
-            : FromMetadata(track.SourceApp, track.SongId, track.Title, track.Artist, track.Album);
+        if (snapshot.Track is not { } track) return string.Empty;
+        var metadata = FromMetadata(track.SourceApp, track.SongId, track.Title, track.Artist, track.Album);
+        // Different browsers can expose identical normalized metadata. The
+        // artwork belongs to the originating session, not the generic source.
+        return string.IsNullOrWhiteSpace(snapshot.SourceAppUserModelId)
+            ? metadata
+            : Compose("session", snapshot.SourceAppUserModelId, metadata);
     }
 
     public static string FromMetadata(
@@ -146,9 +150,22 @@ internal sealed class CoverVisualTransitionState
                _utcNow() < _fallbackSettleDeadlineUtc;
     }
 
-    internal void MarkVisual(string? identity)
+    // The frame holds the encoded visual. Do not keep its raw input alive
+    // just to recognize repeated SMTC samples or an identical replacement.
+    private WeakReference<byte[]>? _visualBytes;
+
+    internal bool CanReuseImage(string identity, byte[]? incoming)
     {
-        VisualIdentity = (identity ?? string.Empty).Trim();
+        if (_visualBytes is null || !IsVisualFor(identity)) return false;
+        if (incoming is not { Length: > 0 and <= MaximumImageBytes }) return true;
+        return _visualBytes.TryGetTarget(out var previous) &&
+            (ReferenceEquals(previous, incoming) || previous.AsSpan().SequenceEqual(incoming));
+    }
+
+    internal void MarkVisual(string identity, byte[]? bytes)
+    {
+        VisualIdentity = identity;
+        _visualBytes = bytes is { Length: > 0 and <= MaximumImageBytes } ? new(bytes) : null;
     }
 }
 

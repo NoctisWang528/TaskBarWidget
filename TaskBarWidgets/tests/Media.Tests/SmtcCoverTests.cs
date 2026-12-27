@@ -12,6 +12,33 @@ public sealed class SmtcCoverTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch;
 
+    [Fact]
+    public void PresentationDoesNotKeepAStaleImageAcrossBrowserSessions()
+    {
+        var track = new TrackInfo("clip", "Same", "Author", "Album", "Browser", TimeSpan.FromSeconds(20));
+        var first = new PlaybackSnapshot(true, TimeSpan.Zero, track, [1, 2], SourceAppUserModelId: "BrowserA");
+        var second = first with { SourceAppUserModelId = "BrowserB", CoverImageBytes = [3, 4] };
+        var a = CoverIdentity.FromSnapshot(first);
+        var b = CoverIdentity.FromSnapshot(second);
+        Assert.NotEqual(a, b);
+        var transition = new CoverVisualTransitionState(TimeSpan.FromMilliseconds(1000), () => Now);
+        Assert.True(transition.Begin(a));
+        transition.MarkVisual(a, first.CoverImageBytes);
+        Assert.True(transition.CanReuseImage(a, null));
+        Assert.True(transition.CanReuseImage(a, [1, 2]));
+        Assert.False(transition.CanReuseImage(a, [1, 3]));
+        Assert.True(transition.Begin(b));
+        Assert.True(transition.ShouldRetainPreviousVisual());
+        Assert.False(transition.CanReuseImage(b, null));
+        transition.MarkVisual(b, second.CoverImageBytes);
+        Assert.True(transition.CanReuseImage(b, second.CoverImageBytes));
+        Assert.False(transition.ShouldRetainPreviousVisual());
+        transition.MarkVisual(b, null);
+        Assert.False(transition.CanReuseImage(b, [3, 4]));
+        Assert.Empty(CoverIdentity.FromSnapshot(second with { Track = null }));
+        GC.KeepAlive(first);
+    }
+
     [Theory]
     [InlineData(0UL)]
     [InlineData(512UL * 1024 + 1)]

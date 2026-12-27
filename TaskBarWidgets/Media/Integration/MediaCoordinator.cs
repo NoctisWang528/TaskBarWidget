@@ -59,10 +59,6 @@ internal sealed class MediaCoordinator : IDisposable
     private DateTimeOffset _lastAuthorityUtc;
     private int _presentationFailureCount;
     private int _invalidationPosted;
-    private string _coverData = "";
-    private string _coverIcon = "";
-    private string _coverTrackId = "";
-    private byte[]? _coverBytes;
     private string? _localCoverIdentity;
     private DateTimeOffset _nextLocalCover;
 
@@ -76,7 +72,7 @@ internal sealed class MediaCoordinator : IDisposable
     internal CardFrame CardFrame => Volatile.Read(ref _card);
     private MediaControlState _controls =
         new("没有媒体", "", "", 0, 0, false, false, false, false, false);
-    internal MediaControlPayload CaptureControls() => new(_controls, _coverData, SourceIcon);
+    internal MediaControlPayload CaptureControls() => new(_controls, _coverFrame.dataUri, SourceIcon);
     internal CurrentTrackLyricsContext? CurrentTrackContext => MediaSourcePolicy.LyricsInput(_playback).Track is not { } track
         ? null
         : new(track, Lyrics.CurrentLyricSourceApp ?? "");
@@ -656,16 +652,10 @@ internal sealed class MediaCoordinator : IDisposable
         PlaybackSnapshot snapshot,
         CancellationToken cancellationToken)
     {
-        var identity = CoverIdentity.FromTrack(snapshot.Track);
-        var changed = _coverTransition.Begin(identity);
-        if (!changed &&
-            _coverTransition.IsVisualFor(identity) &&
-            _coverBytes is { Length: > 0 })
-        {
-            return;
-        }
-
+        var identity = CoverIdentity.FromSnapshot(snapshot);
         var bytes = snapshot.CoverImageBytes;
+        if (!_coverTransition.Begin(identity) && _coverTransition.CanReuseImage(identity, bytes)) return;
+
         if (bytes is not { Length: > 0 } &&
             _localCover is { } localCover &&
             snapshot.Track is not null &&
@@ -678,53 +668,27 @@ internal sealed class MediaCoordinator : IDisposable
                 cancellationToken);
         }
 
+        if (_disposed || cancellationToken.IsCancellationRequested) return;
+        var data = "";
+        var icon = "";
         if (bytes is { Length: > 0 and <= CoverVisualTransitionState.MaximumImageBytes })
         {
-            _coverBytes = bytes;
-            var mime = bytes.Length > 3 && bytes[0] == 0xff && bytes[1] == 0xd8
-                ? "image/jpeg"
-                : "image/png";
-            _coverData = $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
-            _coverIcon = "";
+            var mime = bytes.Length > 3 && bytes[0] == 0xff && bytes[1] == 0xd8 ? "image/jpeg" : "image/png";
+            data = $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
         }
-        else
+        else if (snapshot.Track is { } track)
         {
-            if (snapshot.Track is not null &&
-                ((snapshot.IsCoverLoading && _coverTransition.ShouldRetainPreviousVisual()) ||
-                 _coverTransition.ShouldDebounceFallback()))
-            {
-                return;
-            }
-            _coverBytes = null;
-            _coverData = "";
-            _coverIcon = snapshot.Track is null
-                ? ""
-                : _fallbackIcon.Resolve(
-                    snapshot.SourceAppUserModelId,
-                    snapshot.Track.SourceApp);
-            _coverFrame = snapshot.Track is null
-                ? NativeMediaPayloadFactory.EmptyCover()
-                : NativeMediaPayloadFactory.CreateCover(
-                    "",
-                    snapshot.Track.SourceApp == "QQMusic" ? "Q" : "N",
-                    "rgba(67,160,71,1)",
-                    _coverIcon,
-                    LyricSyncService.BuildStableTrackIdentity(snapshot.Track));
+            if ((snapshot.IsCoverLoading && _coverTransition.ShouldRetainPreviousVisual()) ||
+                _coverTransition.ShouldDebounceFallback()) return;
+            icon = _fallbackIcon.Resolve(snapshot.SourceAppUserModelId, track.SourceApp);
         }
 
-        _coverTrackId = snapshot.Track is null
-            ? ""
-            : LyricSyncService.BuildStableTrackIdentity(snapshot.Track);
-        _coverTransition.MarkVisual(identity);
-        if (_coverData.Length > 0 || _coverIcon.Length > 0)
-        {
-            _coverFrame = NativeMediaPayloadFactory.CreateCover(
-                _coverData,
-                snapshot.Track?.SourceApp == "QQMusic" ? "Q" : "N",
-                "rgba(67,160,71,1)",
-                _coverIcon,
-                _coverTrackId);
-        }
+        _coverFrame = snapshot.Track is null && data.Length == 0
+            ? NativeMediaPayloadFactory.EmptyCover()
+            : NativeMediaPayloadFactory.CreateCover(data, snapshot.Track?.SourceApp == "QQMusic" ? "Q" : "N",
+                "rgba(67,160,71,1)", icon,
+                snapshot.Track is null ? "" : LyricSyncService.BuildStableTrackIdentity(snapshot.Track));
+        _coverTransition.MarkVisual(identity, bytes);
     }
 
     internal async Task CommandAsync(string action, double? position)
