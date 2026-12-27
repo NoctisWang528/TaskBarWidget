@@ -48,10 +48,31 @@ unsigned Crc8(const Bytes& b)
 uint32_t Crc32(const Bytes& b)
 { uint32_t crc=~0u;for(auto v:b){crc^=v;for(unsigned i=0;i<8;++i)crc=(crc>>1)^((crc&1)?0xedb88320u:0);}return ~crc; }
 std::string Lower(std::string s){for(auto& c:s)if(c>='A'&&c<='Z')c+='a'-'A';return s;}
-bool InputOnly(std::string_view adapter)
+// Keep device type, Bluetooth eligibility and input cadence together.
+// PID/layout checks stay with the target registry and its individual decoders.
+struct InputFamily
 {
-    return adapter=="sony_b0"||adapter=="sony_ds4"||adapter=="sony_dualsense"||adapter=="eightbitdo_input"||
-        adapter=="amazon_luna"||adapter=="hori_steam"||adapter=="hhl_sinput"||adapter=="jbl910"||adapter=="aula_g9";
+    std::string_view name;
+    const char* kind;
+    bool bluetooth;
+    unsigned samples;
+};
+constexpr InputFamily inputFamilies[] = {
+    {"sony_b0",         "headset", false, 1},
+    {"jbl910",          "headset", false, 2},
+    {"aula_g9",         "headset", false, 2},
+    {"sony_ds4",        "gamepad", true,  2},
+    {"sony_dualsense",  "gamepad", true,  2},
+    {"eightbitdo_input","gamepad", true,  2},
+    {"amazon_luna",     "gamepad", true,  1},
+    {"hori_steam",      "gamepad", true,  2},
+    {"hhl_sinput",      "gamepad", false, 2},
+    {"nintendo_bt",     "gamepad", true,  2},
+};
+const InputFamily* InputFor(std::string_view adapter)
+{
+    for(const auto& family:inputFamilies)if(family.name==adapter)return &family;
+    return nullptr;
 }
 bool InterfaceMatches(const Candidate& c,const hid_device_info& info)
 {
@@ -60,7 +81,7 @@ bool InterfaceMatches(const Candidate& c,const hid_device_info& info)
     // hidapi on Windows reports 0 for a single USB interface with no MI token.
     // Accept that equivalence only on the exact original path for input-only profiles.
     return c.mi==-1&&info.interface_number==0&&info.bus_type==HID_API_BUS_USB&&
-        InputOnly(c.adapter)&&c.path.rfind(R"(\\?\hid#vid_)",0)==0&&c.path.find("&mi_")==c.path.npos&&
+        InputFor(c.adapter)&&c.adapter!="nintendo_bt"&&c.path.rfind(R"(\\?\hid#vid_)",0)==0&&c.path.find("&mi_")==c.path.npos&&
         info.path&&Lower(info.path)==c.path;
 }
 bool Bluetooth(const Candidate& c)
@@ -96,12 +117,15 @@ bool EightBitDoInput(const Candidate& c,unsigned id)
 }
 bool BluetoothInput(const Candidate& c,std::string_view p)
 {
-    // The SIG and USB-IF vendor number spaces overlap. Only the assigned
-    // Amazon VID is known here outside of the USB-IF space.
+    const auto* route=InputFor(p);
+    if(!route||!route->bluetooth)return false;
+    // The SIG and USB-IF vendor number spaces overlap.
     if(c.bluetoothVendor==BluetoothVendor::Sig)return p=="amazon_luna"&&c.vid==0x0171;
-    return c.bluetoothVendor==BluetoothVendor::Usb&&(
-        (p=="amazon_luna"&&c.vid==0x1949)||p=="eightbitdo_input"||p=="sony_dualsense"||
-        p=="nintendo_bt"||(p=="sony_ds4"&&c.pid!=0x0ba0)||(p=="hori_steam"&&c.pid==0x0196));
+    if(c.bluetoothVendor!=BluetoothVendor::Usb)return false;
+    if(p=="amazon_luna")return c.vid==0x1949;
+    if(p=="sony_ds4")return c.pid!=0x0ba0;
+    if(p=="hori_steam")return c.pid==0x0196;
+    return true;
 }
 bool Geometry(const Candidate& c,const std::string& p)
 {
@@ -638,13 +662,12 @@ bool Admit(Candidate& c)
     }
     if(!found)return false;
     c.protocol=Protocol::HeadsetController;c.adapter=found->adapter;c.identityOnly=false;
-    const bool controller=c.adapter=="sony_ds4"||c.adapter=="sony_dualsense"||c.adapter=="eightbitdo_input"||
-        c.adapter=="amazon_luna"||c.adapter=="hori_steam"||c.adapter=="nintendo_bt"||c.adapter=="flydigi_apex5"||
-        c.adapter=="flydigi_vader5"||c.adapter=="leadjoy_zhiwan"||c.adapter=="hhl_sinput";
-    c.kind=controller?"gamepad":c.adapter=="hecate_gx03"?"earbuds":"headset";
+    if(const auto* route=InputFor(c.adapter))c.kind=route->kind;
+    else if(c.adapter=="flydigi_apex5"||c.adapter=="flydigi_vader5"||c.adapter=="leadjoy_zhiwan")c.kind="gamepad";
+    else c.kind=c.adapter=="hecate_gx03"?"earbuds":"headset";
     if(!c.usbProduct.empty())c.name=c.usbProduct;
     else if(found->model)c.name=found->model;
-    else if(c.name.empty())c.name=controller?"Wireless controller":"Wireless headset";
+    else if(c.name.empty())c.name=c.kind=="gamepad"?"Wireless controller":"Wireless headset";
     return true;
 }
 
@@ -672,7 +695,7 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
             return io.Exchange(command);
         });
     }
-    if(InputOnly(p)||p=="nintendo_bt")
+    if(const auto* route=InputFor(p))
     {
         auto decode=[&](const Bytes& b){return DecodeBattery(c,b);};
         // B0 is change-driven. Some receivers also expose the current status
@@ -693,8 +716,8 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
             if(!SendOnce(initialize,[&](){return io.Send(Request(c));}))return {};
             result=io.Wait(decode,2000);
         }
-        // Luna and PULSE 3D may send only one event. Never replay a cached level.
-        if(!result||result->state!="online"||p=="amazon_luna"||p=="sony_b0")return result;
+        // A change-driven report may arrive only once. Never replay a cached level.
+        if(!result||result->state!="online"||route->samples==1)return result;
         return io.Wait(decode,1400);
     }
     std::optional<Reading> result;
@@ -800,6 +823,14 @@ void OfflineSelfTests()
         if(!request.empty())check(!DecodeBattery(c,request,c.adapter=="cloud3s"?6:0),"query echo accepted");
     }
     check(families.size()==37,"family fixture coverage changed");
+    for(const auto& input:inputFamilies)
+    {
+        check(families.count(std::string(input.name))==1&&InputFor(input.name)==&input,"input family not uniquely registered");
+        check(input.samples==1||input.samples==2,"unsupported sample count");
+        auto admitted=candidate(input.name.data());
+        check(Admit(admitted)&&admitted.kind==input.kind,"input family device kind");
+        check(input.name=="nintendo_bt"||Request(admitted).empty(),"unexpected input adapter output command");
+    }
     for(auto id:{0x0ebfu,0x0e53u})check(!KnownIdentity(0x054c,id),"Sony extension/existing serial duplicated");
     for(auto id:{0x057au})check(!KnownIdentity(0x1532,id),"existing passive BlackShark duplicated");
     check(!KnownIdentity(0x0b05,0x1b84)&&!KnownIdentity(0x0b05,0x1afa),"existing ROG duplicated");
