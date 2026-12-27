@@ -133,7 +133,6 @@
 {0x0b05, 0x1af3, Protocol::RogStandard, 0, 0xff00, 1, 0, true, "TX Gaming Mouse Mini"},
 {0x0b05, 0x1c57, Protocol::RogStandard, 0, 0xff00, 1, 0, false, "TUF Gaming Mini Miku Edition"},
 {0x0b05, 0x1c56, Protocol::RogStandard, 0, 0xff00, 1, 0, true, "TUF Gaming Mini Miku Edition"},
-{0x0b05, 0x1ace, Protocol::Rog, 2, 0xff01, 1, 0, false, "ROG receiver"},
 {0x0b05, 0x1ad0, Protocol::Rog, 2, 0xff01, 1, 0, false, "ROG receiver"},
 {0x3837, 0x1014, Protocol::MhubV2, -1, 0xff01, 1, 0, false, "MCHOSE M HUB receiver"},
 {0x3837, 0x1014, Protocol::MhubV2, -1, 0xff0b, 196, 0, false, "MCHOSE M HUB receiver"},

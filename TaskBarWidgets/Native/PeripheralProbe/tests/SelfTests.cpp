@@ -185,6 +185,7 @@ void Tests()
     {
         Candidate dock; dock.path="dock-v2-control"; dock.physical="dock-v2-container";
         dock.serial="DOCK12345678901"; dock.vid=0x1532; dock.pid=0x00f1;
+        Check(KnownIdentity(dock.vid,dock.pid) && NeedsDescriptor(dock.vid,dock.pid), "Dock V2 Pro remains catalogued");
         dock.mi=3; dock.page=0x0c; dock.usage=1; dock.feature=91;
         dock.layout=ParseDescriptor({0x05,0x0c,0x09,0x01,0xa1,0x01,0x06,0x00,0xff,0x09,0x02,
             0x15,0x00,0x25,0x01,0x75,0x08,0x95,0x5a,0xb1,0x02,0xc0});

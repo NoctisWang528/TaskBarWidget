@@ -78,7 +78,6 @@ static const Profile profiles[] = {
 };
 bool KnownIdentity(unsigned vid, unsigned pid)
 {
-    if (vid == 0x1532 && pid == 0x00f1) return true;
     if (extra_keyboard::KnownIdentity(vid, pid)) return true;
     if (keyboard_advanced::KnownIdentity(vid, pid) || headset_controller::KnownIdentity(vid, pid) || extra_mouse::KnownIdentity(vid, pid)) return true;
     if ((vid == 0x373b && (pid == 0x11cb || pid == 0x1204)) || (vid == 0x054c && pid == 0x0e53)) return true;
@@ -91,7 +90,6 @@ bool KnownIdentity(unsigned vid, unsigned pid)
 }
 bool NeedsDescriptor(unsigned vid, unsigned pid)
 {
-    if (vid == 0x1532 && pid == 0x00f1) return true;
     if (extra_keyboard::KnownIdentity(vid, pid)) return true;
     if (keyboard_advanced::KnownIdentity(vid, pid) || headset_controller::KnownIdentity(vid, pid) || extra_mouse::KnownIdentity(vid, pid)) return true;
     for (const auto& profile : profiles) if (profile.vid == vid && profile.pid == pid) return true;
@@ -179,7 +177,7 @@ Protocol Classify(Candidate& c)
                 c.layout.Has(Report::Input, 0x11, 20) && c.input >= 20 && c.input <= 64 && c.output >= 7 && c.output <= 64; break;
         case Protocol::Razer: accept = Feature(c, 0, 90, 91); break;
         case Protocol::RazerDock: accept = c.input == 0 && c.output == 0 && Feature(c, 0, 90, 91); break;
-        case Protocol::Rog: accept = Io(c, 3, 64) && (c.pid != 0x1ace || c.path.find("mi_02&col03") != std::string::npos); break;
+        case Protocol::Rog: accept = Io(c, 3, 64); break;
         case Protocol::RogStandard:
         case Protocol::Steelseries:
             accept = c.input == 65 && c.output == 65 && c.layout.Has(Report::Input, 0, 64) &&
