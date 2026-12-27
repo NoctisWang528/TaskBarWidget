@@ -176,7 +176,7 @@ std::string UsbParentSerial(const Candidate& c)
     }
     return {};
 }
-bool Metadata(Channel& ch, bool descriptor)
+bool Metadata(Channel& ch)
 {
     auto path = Wide(ch.c.path);
     if (path.empty()) return false;
@@ -229,7 +229,9 @@ bool Metadata(Channel& ch, bool descriptor)
     if (ch.c.vid == 0x0b05 && (ch.c.pid == 0x1a83 || ch.c.pid == 0x1a85))
     { ch.c.hidSerial = ch.c.serial; ch.c.serial = UsbParentSerial(ch.c); }
     ch.c.uniqueSerial = UsbParentSerial(ch.c);
-    if (descriptor && NeedsDescriptor(ch.c.vid, ch.c.pid))
+    // Discovery and validation must inspect the same layout, including
+    // known devices that fall back to a standard battery collection.
+    if (NeedsDescriptor(ch.c.vid, ch.c.pid))
     {
         ch.c.layout = {};
         HidHandle hid(ch.c.path);
@@ -328,7 +330,7 @@ std::vector<Channel> Discover(yyjson_val* requestId, const std::set<std::string>
         ch.c.name = Utf8(Property(list, info, SPDRP_FRIENDLYNAME));
         if (ch.c.name.empty()) ch.c.name = Utf8(Property(list, info, SPDRP_DEVICEDESC));
         ch.c.identity = CanonicalIdentity(ch.c);
-        if (!Metadata(ch, true))
+        if (!Metadata(ch))
         {
             auto old = std::find_if(previous.begin(), previous.end(), [&](const auto& cached) {
                 return cached.c.path == ch.c.path && cached.c.physical == ch.c.physical;
@@ -409,10 +411,10 @@ std::vector<Channel> Discover(yyjson_val* requestId, const std::set<std::string>
     }
     return channels;
 }
-bool Revalidate(const Channel& channel)
+bool Revalidate(const Channel& channel, decltype(&Metadata) inspect = Metadata)
 {
     Channel fresh; fresh.c = channel.c; fresh.c.layout = {}; fresh.c.standard = false;
-    if (!Metadata(fresh, channel.c.protocol != Protocol::Standard)) return false;
+    if (!inspect(fresh)) return false;
     fresh.c.pointer |= channel.c.pointer; fresh.c.keyboard |= channel.c.keyboard;
     Classify(fresh.c);
     return fresh.c.protocol == channel.c.protocol && fresh.c.adapter == channel.c.adapter && fresh.c.mi == channel.c.mi && fresh.c.page == channel.c.page &&
@@ -736,6 +738,30 @@ void Device(Response& response, yyjson_mut_val* devices, const Candidate& c, con
     if (yyjson_mut_arr_size(batteries)) response.String(item, "updatedAt", Now());
     else yyjson_mut_obj_add_val(d, item, "updatedAt", yyjson_mut_null(d));
 }
+bool StandardFallbackTest()
+{
+    // The earlier Ultimate 2 input report has no vendor battery byte. A standard
+    // battery on this same collection is still readable and must be revalidated.
+    const auto describe = [](Channel& ch) {
+        ch.c.input = 12; ch.c.feature = 2;
+        ch.c.page = 1; ch.c.usage = 5;
+        ch.c.layout.valid = true;
+        ch.c.layout.bytes = {{{Report::Input, 1}, 12}, {{Report::Feature, 2}, 2}};
+        AddStandardBattery(ch.batteries, Report::Feature, 6, 0, 2, 8);
+        ch.hasBattery = ch.c.standard = true;
+        return true;
+    };
+    Channel ch;
+    ch.c.path = R"(\\?\hid#vid_2dc8&pid_6011&mi_01#fixture)";
+    ch.c.physical = "fixture";
+    if (!ParsePath(ch.c) || !NeedsDescriptor(ch.c.vid, ch.c.pid) || !describe(ch) ||
+        Classify(ch.c) != Protocol::Standard || !Revalidate(ch, describe)) return false;
+    ch.c.layout.bytes[{Report::Feature, 2}] = 3;
+    if (Revalidate(ch, describe)) return false;
+    ch.c.layout.bytes[{Report::Feature, 2}] = 2;
+    ch.batteries.clear();
+    return !Revalidate(ch, describe);
+}
 bool ReceiverConnectionTests()
 {
     auto check = [](const Candidate& c, const char* expected) {
@@ -976,7 +1002,7 @@ int InspectHid()
         if (item->vendor_id != 0x0b05 && !(item->vendor_id == 0x046d && item->product_id == 0xc547) &&
             item->vendor_id != 0x1532) continue;
         Channel ch; ch.c.path = Lower(item->path); ParsePath(ch.c);
-        bool metadata = Metadata(ch, true);
+        bool metadata = Metadata(ch);
         Response r(nullptr); auto d = r.doc; auto o = r.root;
         r.String(o, "path", ch.c.path); r.String(o, "product", ch.c.usbProduct); r.String(o, "serial", ch.c.serial);
         yyjson_mut_obj_add_bool(d, o, "metadata", metadata);
@@ -1046,6 +1072,7 @@ int wmain(int argc, wchar_t** argv)
 {
     if (argc == 2 && std::wstring(argv[1]) == L"--self-test")
     {
+        if (!StandardFallbackTest()) { std::cerr << "Peripheral probe selftest failed: standard fallback\n"; return 1; }
         if (!ReceiverConnectionTests()) { std::cerr << "Peripheral probe selftest failed: receiver connection\n"; return 1; }
         return RunPeripheralSelfTests();
     }
