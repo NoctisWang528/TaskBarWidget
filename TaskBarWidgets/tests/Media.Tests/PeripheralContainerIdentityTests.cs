@@ -22,6 +22,85 @@ public sealed class PeripheralContainerIdentityTests
             Identity = Device(container) with { EndpointPath = key } });
     }
 
+    private static Observation Bluetooth(int provider, string key, string container, string address)
+    {
+        var id = PeripheralIdentity.FromKey(key);
+        return new(new(provider, id), new() { Id = id, Name = "Synthetic Bluetooth",
+            Identity = Device(container) with { BluetoothAddress = address } });
+    }
+
+    [Theory]
+    [InlineData(0, 0, false)]
+    [InlineData(0, 0, true)]
+    [InlineData(0, 2, false)]
+    [InlineData(2, 0, true)]
+    public void SharedContainerCannotAssignNativeHidToEitherAddress(int firstProvider, int secondProvider, bool reverse)
+    {
+        var first = Bluetooth(firstProvider, "bt-a", Container, "11:22:33:44:55:66");
+        var second = Bluetooth(secondProvider, "bt-b", " ABCDEF01-2345-4678-9ABC-DEF012345678 ", "223344556677");
+        var native = Hid("native-interface", Braced);
+        var resolver = new PeripheralIdentityResolver();
+
+        var routes = resolver.ResolveBatch(reverse ? [second, native, first] : [first, native, second],
+            new Dictionary<string, PeripheralIdentityEvidence[]>(), new Dictionary<Endpoint, string>(),
+            new(), new HashSet<string> { native.Endpoint.Id });
+
+        Assert.Equal(3, routes.Count);
+        Assert.Equal(first.Endpoint.Id, routes[first.Endpoint]);
+        Assert.Equal(second.Endpoint.Id, routes[second.Endpoint]);
+        Assert.Equal(native.Endpoint.Id, routes[native.Endpoint]);
+        Assert.Empty(resolver.Aliases);
+    }
+
+    [Fact]
+    public void OneAddressAcrossProvidersStillAllowsFallbackWhenAnotherContainerIsShared()
+    {
+        var first = Bluetooth(0, "bt-a", Container, "AA:BB:CC:DD:EE:12");
+        var second = Bluetooth(2, "bt-b", Braced, "aabbccddee12");
+        var native = Hid("native-interface", Braced);
+        const string shared = "abcdef01-2345-4678-9abc-def012345679";
+        var otherA = Bluetooth(0, "other-a", shared, "112233445566");
+        var otherB = Bluetooth(0, "other-b", shared, "223344556677");
+        var resolver = new PeripheralIdentityResolver();
+
+        var routes = resolver.ResolveBatch([first, native, second, otherA, otherB],
+            new Dictionary<string, PeripheralIdentityEvidence[]>(), new Dictionary<Endpoint, string>(),
+            new(), new HashSet<string> { native.Endpoint.Id });
+
+        Assert.Equal(native.Endpoint.Id, routes[first.Endpoint]);
+        Assert.Equal(native.Endpoint.Id, routes[second.Endpoint]);
+        Assert.Equal(native.Endpoint.Id, routes[native.Endpoint]);
+        Assert.Equal(otherA.Endpoint.Id, routes[otherA.Endpoint]);
+        Assert.Equal(otherB.Endpoint.Id, routes[otherB.Endpoint]);
+        Assert.Contains(resolver.Decisions, d => d.Merged && d.Reason == "deviceContainer");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(Container)]
+    public void CachedConflictBlocksOnlyContainerFallbackAndKeepsAddressMatch(string currentContainer)
+    {
+        var selected = PeripheralIdentity.FromKey("cached-bt");
+        var legacy = PeripheralIdentity.FromKey("legacy-bt");
+        var history = new Dictionary<string, PeripheralIdentityEvidence[]>
+        {
+            [selected] = [Device(Braced) with { BluetoothAddress = "112233445566" }]
+        };
+        var returning = Bluetooth(0, "bt-a", currentContainer, "11:22:33:44:55:66");
+        var other = Bluetooth(2, "bt-b", Container, "223344556677");
+        var native = Hid("native-interface", Braced);
+        var resolver = new PeripheralIdentityResolver();
+        resolver.LoadAliases(new Dictionary<string, string> { [legacy] = returning.Endpoint.Id });
+
+        var routes = resolver.ResolveBatch([native, other, returning], history, new Dictionary<Endpoint, string>(),
+            new() { Order = [returning.Endpoint.Id] }, new HashSet<string> { selected });
+
+        Assert.Equal(selected, routes[returning.Endpoint]);
+        Assert.Equal(selected, resolver.ResolveId(legacy));
+        Assert.Equal(other.Endpoint.Id, routes[other.Endpoint]);
+        Assert.Equal(native.Endpoint.Id, routes[native.Endpoint]);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -91,6 +91,14 @@ internal sealed class PeripheralIdentityResolver
         }).ToList();
         nodes.AddRange(history.OrderBy(p => p.Key, StringComparer.Ordinal).Take(256)
             .Select(p => new Node(null, p.Key, p.Value.Take(16).ToArray(), [ResolveId(p.Key)])));
+        // A container-only endpoint would otherwise join whichever Bluetooth
+        // address is visited first. Include cached evidence in the same batch.
+        var ambiguousContainerIds = nodes.SelectMany(n => n.Evidence).Where(e => e.ContainerIsDevice)
+            .GroupBy(e => Guid.TryParse(e.ContainerId, out var id) ? id : Guid.Empty)
+            .Where(g => g.Key != Guid.Empty && g.Select(e => Address(e.BluetoothAddress))
+                .Where(address => address.Length != 0).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any())
+            // Index every observed spelling to avoid parsing GUIDs again in the pair scan.
+            .SelectMany(g => g).Select(e => e.ContainerId).ToHashSet(StringComparer.Ordinal);
         var groups = Enumerable.Range(0, nodes.Count).Select(i => new List<int> { i }).ToArray();
         var owners = Enumerable.Range(0, nodes.Count).ToArray();
         var edges = new List<(int A, int B, int Strength, string Reason)>();
@@ -100,7 +108,7 @@ internal sealed class PeripheralIdentityResolver
             for (var b = a + 1; b < nodes.Count; b++)
             {
                 var left = nodes[a]; var right = nodes[b];
-                var strength = left.Evidence.SelectMany(x => right.Evidence.Select(y => Proof(x, y))).DefaultIfEmpty(0).Max();
+                var strength = left.Evidence.SelectMany(x => right.Evidence.Select(y => BatchProof(x, y))).DefaultIfEmpty(0).Max();
                 var reason = strength switch { 5 => "endpoint", 4 => "uniqueSerial", 3 => "unit", 2 => "bluetooth", 1 => "deviceContainer", _ => "" };
                 if (left.Observation is { } l && right.Observation is { } r &&
                     left.Ids.Intersect(right.Ids, StringComparer.Ordinal).Any() &&
@@ -192,6 +200,12 @@ internal sealed class PeripheralIdentityResolver
         }
         LoadAliases(combined, combined.Count > MaximumAliases ? ActiveAliases() : null);
         return routes;
+
+        int BatchProof(PeripheralIdentityEvidence a, PeripheralIdentityEvidence b)
+        {
+            var strength = Proof(a, b);
+            return strength == 1 && ambiguousContainerIds.Contains(a.ContainerId) ? 0 : strength;
+        }
 
         IEnumerable<string> CandidateIds(List<int> group) => group.SelectMany(i => nodes[i].Ids).Distinct(StringComparer.Ordinal)
             .Where(id => !history.TryGetValue(id, out var remembered) ||
