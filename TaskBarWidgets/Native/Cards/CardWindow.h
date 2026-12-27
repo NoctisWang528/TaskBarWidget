@@ -232,6 +232,14 @@ namespace Cards
             bool compositedGlass{};
             std::vector<GlassControl>* glassControls{};
 
+            // Dragging previews a value without overwriting a newer host sample.
+            int sliderId{};
+            float sliderRatio{};
+            double SliderValue(int id, double confirmed, double range = 1.) const
+            {
+                return sliderId == id ? sliderRatio * range : confirmed;
+            }
+
             float Hover(int id) const
             {
                 const auto found = hover.find(id);

@@ -285,7 +285,10 @@ namespace Cards::Paint
         if (dynamic)
         {
             // Progress + times.
-            const std::wstring position = FormatDuration(snapshot.media.position);
+            const double elapsed = snapshot.media.canSeek
+                ? interaction.SliderValue(4, snapshot.media.position, snapshot.media.duration)
+                : snapshot.media.position;
+            const std::wstring position = FormatDuration(elapsed);
             const std::wstring duration = FormatDuration(snapshot.media.duration);
             // Keep the hour form within the same 40 DIP slots on either side of the rail.
             const float timeSize = duration.size() > 5 || position.size() > 5 ? 10.0f : 11.0f;
@@ -295,7 +298,7 @@ namespace Cards::Paint
             const float railRight = left + contentWidth - 44.0f;
             const float railTop = progressTop + 7.0f;
             const float ratio = snapshot.media.duration > 0.0
-                ? static_cast<float>(snapshot.media.position / snapshot.media.duration) : 0.0f;
+                ? static_cast<float>(elapsed / snapshot.media.duration) : 0.0f;
             const float feedback = !snapshot.media.canSeek ? 0.0f
                 : interaction.pressed == 4 ? 0.18f : 0.10f * interaction.Hover(4);
             Draw::Progress(context, Draw::Rect(railLeft, railTop, railRight, railTop + 3.0f), ratio,

@@ -593,6 +593,142 @@ void TestCardSurfaceIsolation(Cards::Graphics& graphics,
     winrt::Windows::UI::Composition::Compositor const& compositor,
     winrt::Windows::UI::Composition::CompositionGraphicsDevice const& device);
 
+static void CheckSliderPainting()
+{
+    using namespace Cards;
+    struct SliderServices : Services
+    {
+        int requests{};
+        std::wstring payload;
+        void OnRequest(const std::wstring& command, const std::wstring& value) override
+        {
+            ++requests;
+            action = command;
+            payload = value;
+        }
+    };
+    const LONG x = GetSystemMetrics(SM_XVIRTUALSCREEN) - 1200;
+    const LONG y = GetSystemMetrics(SM_YVIRTUALSCREEN) - 1200;
+    auto compositor = winrt::Windows::UI::Composition::Compositor();
+    for (auto material : {MaterialKind::Solid, MaterialKind::LiquidGlass})
+    {
+        const bool glass = material == MaterialKind::LiquidGlass;
+        if (glass && !LiquidGlassBrush::EffectsEnabled())
+        {
+            std::cout << "Slider glass checks skipped: advanced effects disabled.\n";
+            continue;
+        }
+        Graphics graphics;
+        std::wstring error;
+        CardEnvironment environment;
+        environment.graphics = &graphics;
+        environment.compositor = compositor;
+        environment.device = graphics.CreateGraphicsDevice(compositor, error, Graphics::DriverFor(material));
+        Require(environment.device != nullptr, "slider composition device");
+        environment.material.kind = material;
+        environment.reducedMotion = true;
+        for (auto kind : {Kind::Device, Kind::Media})
+        {
+            const bool seek = kind == Kind::Media;
+            const int id = seek ? 4 : 202;
+            const std::wstring action = seek ? L"seek" : L"setVolume:output";
+            SliderServices services;
+            Snapshot state;
+            state.media.canSeek = true;
+            state.media.duration = 100;
+            state.audio.outputs.push_back({L"fixture", L"Output", true});
+            CardWindow card(kind, services);
+            Require(card.Create(environment, GetModuleHandleW(nullptr)), "create slider fixture");
+            card.SetSnapshot(state);
+            card.Place({x, y, x + static_cast<LONG>(Layout::WidthDip(kind)),
+                y + static_cast<LONG>(Layout::DefaultHeightDip(kind))}, 1.f);
+            card.Show(false);
+            Require(card.HasLiquidGlass() == glass, "expected slider material");
+            const auto* slider = card.Regions().Find(id);
+            Require(slider && slider->enabled && slider->action == action, "enabled fixture slider");
+            const auto rail = slider->bounds;
+            const POINT center{x + (rail.left + rail.right) / 2, y + (rail.top + rail.bottom) / 2};
+            const POINT end{x + rail.right + 40, center.y};
+            const auto displayed = [&] {
+                const auto& current = card.CurrentSnapshot();
+                const auto interaction = card.CurrentInteraction();
+                return seek ? interaction.SliderValue(id, current.media.position, current.media.duration) / current.media.duration
+                    : interaction.SliderValue(id, current.audio.outputs.front().volume);
+            };
+            const auto press = [&](POINT point) {
+                const auto before = card.ContentPaintCount();
+                card.OnPointer(WM_LBUTTONDOWN, point, true);
+                Require(card.ContentPaintCount() == before + 1 && GetCapture() == card.Handle() &&
+                    card.CurrentInteraction().pressed == id, "press paints once and captures the slider");
+            };
+            press(center);
+            Require(services.requests == (seek ? 0 : 1), "only volume sends on press");
+            const auto pressed = card.ContentPaintCount();
+            for (int i = 0; i < 20; ++i) card.OnPointer(WM_MOUSEMOVE, center, true);
+            Require(card.ContentPaintCount() == pressed, "stationary drag retains painted slider");
+            card.Invalidate();
+            card.OnPointer(WM_MOUSEMOVE, center, true);
+            Require(card.ContentPaintCount() == pressed + 1, "same ratio still paints invalidated content");
+            const auto stable = card.StaticPaintCount();
+            card.OnPointer(WM_MOUSEMOVE, end, true);
+            Require(card.ContentPaintCount() == pressed + 2 && displayed() == 1 &&
+                (!seek || card.StaticPaintCount() == stable), "drag updates the value immediately");
+            card.OnPointer(WM_MOUSEMOVE, {end.x + 1, end.y}, true);
+            Require(card.ContentPaintCount() == pressed + 2, "clamped duplicates do not repaint");
+
+            state.media.position = 25;
+            state.audio.outputs.front().volume = .25;
+            state.statusText = L"Updated";
+            card.AcknowledgeSlider(action);
+            card.SetSnapshot(state);
+            Require(card.ContentPaintCount() == pressed + 3 && displayed() == 1 &&
+                (seek ? card.CurrentSnapshot().media.position == 25 : card.CurrentSnapshot().audio.outputs.front().volume == .25),
+                "external update stays authoritative without displacing the captured thumb");
+            const auto sent = services.requests;
+            card.OnPointer(WM_LBUTTONUP, end, false);
+            Require((!seek || sent == 0) && services.requests == sent + 1 && services.action == action &&
+                services.payload == std::to_wstring(1.f) && card.CurrentInteraction().pressed == 0 &&
+                GetCapture() != card.Handle(), "release commits the last ratio exactly once");
+            const auto released = card.ContentPaintCount();
+            card.AcknowledgeSlider(action);
+            // The reply can carry a revision already seen while dragging. In
+            // that case the host correctly sends no duplicate SetSnapshot.
+            UpdateWindow(card.Handle());
+            Require(displayed() == .25 && card.ContentPaintCount() == released + 1,
+                "acknowledgement alone restores the last authoritative value");
+            press(center);
+            card.OnPointer(WM_LBUTTONUP, center, false);
+            const auto confirmed = card.ContentPaintCount();
+            card.AcknowledgeSlider(action);
+            card.SetSnapshot(state);
+            UpdateWindow(card.Handle());
+            Require(displayed() == .25 && card.ContentPaintCount() == confirmed + 1,
+                "fresh readback and acknowledgement coalesce into one paint");
+
+            press(center);
+            card.OnPointer(WM_MOUSEMOVE, end, true);
+            const auto beforeLoss = services.requests;
+            ReleaseCapture();
+            Require(card.CurrentInteraction().pressed == 0 && services.requests == beforeLoss + 1 &&
+                services.action == action && services.payload == std::to_wstring(1.f), "capture loss commits once");
+            card.OnPointer(WM_LBUTTONUP, end, false);
+            Require(services.requests == beforeLoss + 1, "late release cannot repeat a lost capture commit");
+
+            // Re-grab the pending thumb. Glass preserves the pointer's offset inside it.
+            const POINT grab{x + rail.right - 5, center.y};
+            press(glass ? grab : center);
+            if (glass) Require(displayed() == 1, "pressing inside the glass thumb preserves its position");
+            const auto beforeDisable = services.requests;
+            state.media.canSeek = false;
+            state.audio.outputs.front().canControl = false;
+            card.SetSnapshot(state);
+            card.OnPointer(WM_LBUTTONUP, center, false);
+            Require(GetCapture() != card.Handle() && card.CurrentInteraction().pressed == 0 &&
+                services.requests == beforeDisable && displayed() == .25, "disabled slider cancels without committing");
+        }
+    }
+}
+
 static void CheckTrafficSelectionMotion(const Cards::TrafficState& state)
 {
     const auto& today = state.days.at(96);
@@ -1549,6 +1685,18 @@ int wmain(int argc, wchar_t** argv)
             winrt::uninit_apartment();
             return 0;
         }
+        if (argc == 2 && wcscmp(argv[1], L"--slider-check") == 0)
+        {
+            {
+                Cards::Runtime runtime;
+                winrt::check_hresult(runtime.Initialize());
+                CheckSliderPainting();
+            }
+            appRuntime.Reset();
+            winrt::uninit_apartment();
+            std::cout << "Isolated slider checks passed.\n";
+            return 0;
+        }
         if (argc == 2 && wcscmp(argv[1], L"--ai-usage-check") == 0)
         {
             {
@@ -1737,6 +1885,7 @@ int wmain(int argc, wchar_t** argv)
             CheckCardMotion(environment, snapshot);
             TestCardSnapshotOwnership();
             TestMediaRedraw(environment);
+            CheckSliderPainting();
             CheckRenderingDrivers(graphics);
             {
                 Cards::CardPopup popup;

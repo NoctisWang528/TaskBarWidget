@@ -17,12 +17,6 @@ namespace Cards::Paint
             return endpoints.empty() ? nullptr : &endpoints.front();
         }
 
-        std::wstring VolumeText(const AudioEndpoint* endpoint)
-        {
-            if (!endpoint || !endpoint->canControl) return L"\u2014";
-            return FormatPercent(static_cast<int>(std::lround(endpoint->volume * 100.0)));
-        }
-
         // A footer row appears only when the audio service reports a message or
         // when the current device exposes no volume control. Both the painter and
         // the height measurement derive from this so they can never diverge.
@@ -102,7 +96,8 @@ namespace Cards::Paint
             // A full three-digit volume must fit beside the enlarged glass thumb.
             const float sliderRight = left + width - 40.0f;
             const float railTop = top + muteSize / 2.0f - 1.5f;
-            const float ratio = controllable ? static_cast<float>(current->volume) : 0.0f;
+            const double volume = controllable ? interaction.SliderValue(baseId + 2, current->volume) : 0.;
+            const float ratio = static_cast<float>(volume);
             const float feedback = !controllable || busy ? 0.0f
                 : interaction.pressed == baseId + 2 ? 0.18f : 0.10f * interaction.Hover(baseId + 2);
             // Muting preserves the saved level. Keep it visible without the active accent.
@@ -118,7 +113,8 @@ namespace Cards::Paint
                 L"setVolume:" + flow, title + L"音量", controllable && !busy);
             // Reserve the focused or pressed thumb at 100% without moving the rail or its hit bounds.
             const float valueLeft = sliderRight + (interaction.glass ? 13.0f : 8.0f);
-            const auto value = Draw::FittedValueLayout(graphics, VolumeText(current), environment.fontFamily,
+            const auto text = controllable ? FormatPercent(static_cast<int>(std::lround(volume * 100.0))) : L"\u2014";
+            const auto value = Draw::FittedValueLayout(graphics, text, environment.fontFamily,
                 12.0f, 600, left + width - valueLeft, SliderRowHeight, DWRITE_TEXT_ALIGNMENT_TRAILING);
             const auto brush = graphics.Brush(context, controllable ? palette.primary : palette.secondary);
             if (value && brush)

@@ -874,8 +874,6 @@ namespace Cards
         }
         else if (snapshot.media.isPlaying)
             snapshot.media.position = previousPaintedPosition;
-        if (impl->sliderId && impl->sliderSeeking && snapshot.media.canSeek)
-            snapshot.media.position = impl->sliderRatio * snapshot.media.duration;
         UpdateTimer();
         impl->dirty |= mediaChanged;
         if (visible) Paint();
@@ -1458,8 +1456,6 @@ namespace Cards
                 // Decode covers at the actual content resolution.
                 const float fit = (bounds.right - bounds.left) / std::max(1.0f, widthDip * scale);
 
-                // A dragged slider is painted from the pointer until the gesture ends,
-                // so an older snapshot can never drag the knob back mid-drag.
                 // This is the window's display copy. The host keeps authoritative
                 // snapshots; updating scalar presentation values avoids copying image
                 // strings and all four cards' models on every animation tick.
@@ -1477,16 +1473,6 @@ namespace Cards
                     painted.lyrics.wordScan = std::max(painted.lyrics.wordScan,
                         std::clamp(impl->scanProgress + impl->scanRate *
                             std::min(0.5, (GetTickCount64() - impl->scanTick) / 1000.0), 0.0, 1.0));
-                if (impl->sliderId != 0 && !impl->sliderSeeking)
-                {
-                    auto& endpoints = impl->sliderAction == L"setVolume:input" ? painted.audio.inputs : painted.audio.outputs;
-                    for (auto& endpoint : endpoints)
-                        if (endpoint.isDefault && endpoint.canControl) endpoint.volume = impl->sliderRatio;
-                }
-                else if (impl->sliderId != 0 && impl->sliderSeeking && painted.media.canSeek)
-                {
-                    painted.media.position = impl->sliderRatio * painted.media.duration;
-                }
                 Paint::LyricTransition lyricTransition;
                 if (kind == Kind::Media && impl->lyricLineStarted != 0)
                 {
@@ -1739,6 +1725,8 @@ namespace Cards
         interaction.reducedMotion = environment.reducedMotion;
         interaction.pressed = impl->dragging || impl->hotRegion == impl->capturedRegion ? impl->capturedRegion : 0;
         interaction.focused = impl->keyboardFocus ? impl->focusedRegion : 0;
+        interaction.sliderId = impl->sliderId;
+        interaction.sliderRatio = impl->sliderRatio;
         const auto now = GetTickCount64();
         for (const auto& [id, fade] : impl->hover) interaction.hover.emplace(id, fade.Value(now));
         return interaction;
@@ -1810,17 +1798,18 @@ namespace Cards
             impl->focusedRegion = region.id;
             impl->keyboardFocus = false;
             accessibility.NotifyFocus(&region);
+            impl->dirty = true;
+            impl->mediaStaticDirty = true;
             if (region.type == Layout::RegionType::Slider)
             {
                 impl->dragging = true;
+                impl->sliderPendingUntil = 0;
                 impl->sliderPointerOffset = thumbHit ? dip.x - (thumbHit->bounds.left + thumbHit->bounds.right) / 2 : 0;
                 const float ratio = std::clamp((dip.x - impl->sliderPointerOffset - region.bounds.left) /
                     std::max(1.0f, static_cast<float>(region.bounds.right - region.bounds.left)), 0.0f, 1.0f);
                 UpdateSlider(region, ratio);
             }
-            impl->dirty = true;
-            impl->mediaStaticDirty = true;
-            if (visible) Paint();
+            else if (visible) Paint();
             return true;
         }
         if (message == WM_MOUSEMOVE && impl->dragging)
@@ -1871,16 +1860,23 @@ namespace Cards
     {
         if (impl->dragging || action != impl->sliderAction) return;
         impl->sliderPendingUntil = 0; impl->sliderId = 0; impl->sliderAction.clear();
+        // A newer host value may already have arrived while dragging. The
+        // final reply may be stale and cause no further snapshot notification.
+        // A fresh reply paints synchronously and consumes this invalidation.
+        impl->dirty = true;
+        if (visible) InvalidateRect(window, nullptr, FALSE);
         UpdateTimer();
     }
 
     void CardWindow::UpdateSlider(const Layout::Region& region, float ratio)
     {
+        // Repeated DIP coordinates and clamped moves can reuse the painted value.
+        // Keep pending hover/focus invalidation and volume dispatch independent.
+        impl->dirty |= impl->sliderId != region.id || impl->sliderAction != region.action || impl->sliderRatio != ratio;
         impl->sliderId = region.id;
         impl->sliderAction = region.action;
         impl->sliderRatio = ratio;
         impl->sliderSeeking = region.action == L"seek";
-        impl->dirty = true;
         if (visible) Paint();
         if (impl->sliderSeeking) return; // progress commits on release only
         const ULONGLONG now = GetTickCount64();
