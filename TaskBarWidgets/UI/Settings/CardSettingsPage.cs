@@ -228,7 +228,7 @@ public sealed partial class SettingsWindow
 
     private void RenderQuickCardOrder()
     {
-        var section = Section("显示与排列", "拖动手柄或按 Alt + 方向键排序、换列。关闭卡片后保留位置。");
+        var section = Section("显示与排列", "拖动手柄，或聚焦卡片行后按 Alt + 方向键排序、换列。关闭卡片后保留位置。");
         var list = new Grid { ColumnSpacing = 10, Tag = "quick-card-columns" };
         list.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         list.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -470,8 +470,8 @@ public sealed partial class SettingsWindow
         AddCardRow(row, enabled, 2);
 
         var menu = ThemeFlyout(new MenuFlyout());
-        var up = new MenuFlyoutItem { Text = "上移", KeyboardAcceleratorTextOverride = "Alt + ↑" };
-        var down = new MenuFlyoutItem { Text = "下移", KeyboardAcceleratorTextOverride = "Alt + ↓" };
+        var up = new MenuFlyoutItem { Text = "上移" };
+        var down = new MenuFlyoutItem { Text = "下移" };
         var across = new MenuFlyoutItem();
         up.Click += (_, _) => MoveQuickCardWithinColumn(id, column, -1);
         down.Click += (_, _) => MoveQuickCardWithinColumn(id, column, 1);
@@ -512,7 +512,6 @@ public sealed partial class SettingsWindow
             up.IsEnabled = slot > 0;
             down.IsEnabled = slot + 1 < count;
             across.Text = lane == 0 ? "移到右列末尾" : "移到左列末尾";
-            across.KeyboardAcceleratorTextOverride = lane == 0 ? "Alt + →" : "Alt + ←";
         });
     }
 
