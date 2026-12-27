@@ -1,3 +1,4 @@
+using TaskBarWidgets.Contracts;
 using Endpoint = TaskBarWidgets.Media.Peripherals.PeripheralIdentityResolver.Endpoint;
 
 namespace TaskBarWidgets.Media.Peripherals;
@@ -56,11 +57,10 @@ internal sealed class PeripheralReadings
         return rank != 0 ? rank > 0 : string.CompareOrdinal(source, previousSource) <= 0;
     }
 
-    private static bool Numbered(string role) =>
-        role.Length == 8 && role.StartsWith("battery", StringComparison.Ordinal) && role[7] is >= '1' and <= '8';
+    private static bool Numbered(string role) => PeripheralBatteryRole.Number(role) != 0;
 
     private static bool ExplicitPart(string source, string role) =>
-        role is "left" or "right" or "case" || source == "bluetooth-bas" && Numbered(role);
+        role is "left" or "right" or "case" || (source is "bluetooth-bas" or "standard-hid") && Numbered(role);
 
     private static bool WindowsSet(string source) => source is "windows-pnp" or "bluetooth-bas" or "windows-gamepad";
 
@@ -131,7 +131,7 @@ internal sealed class PeripheralReadings
     // Dictionary slot reuse after a main/numbered transition must not
     // change which cell is chosen automatically by the ring.
     private IEnumerable<Sample> Ordered() => _roles.Count > 1 && _roles.Keys.Any(Numbered)
-        ? _roles.Values.OrderBy(s => Numbered(s.Reading.Role) ? s.Reading.Role[^1] - '0' : 0)
+        ? _roles.Values.OrderBy(s => PeripheralBatteryRole.Number(s.Reading.Role))
         : _roles.Values;
 
     internal Sample[] Export() => Ordered().ToArray();

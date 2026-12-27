@@ -767,9 +767,7 @@ public sealed partial class SettingsWindow
     private static string PeripheralPartLabel(string role) => role switch
     {
         "left" => "左耳", "right" => "右耳", "case" => "充电盒", "main" or "primary" or "" => "",
-        _ when (role.Length == 8 && role.StartsWith("battery", StringComparison.Ordinal) ||
-            role.Length == 9 && role.StartsWith("battery ", StringComparison.Ordinal)) && role[^1] is >= '1' and <= '8'
-            => "电池 " + role[^1],
+        _ when PeripheralBatteryRole.Number(role) != 0 => "电池 " + role[^1],
         _ => role
     };
 

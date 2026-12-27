@@ -17,6 +17,31 @@ public sealed class PeripheralBatteryServiceTests
         UpdatedAt = percent.HasValue ? DateTimeOffset.UtcNow : null
     };
 
+    [Theory]
+    [InlineData("standard-hid", "battery ")]
+    [InlineData("bluetooth-bas", "battery")]
+    public void NumberedCellsKeepTheirWireKeysAndOrderAcrossMissingReports(string source, string prefix)
+    {
+        var endpoint = new PeripheralIdentityResolver.Endpoint(0, Id);
+        var samples = new PeripheralReadings();
+        var time = DateTimeOffset.UtcNow;
+        var secondOnly = Device() with { Source = source, UpdatedAt = time,
+            Batteries = [new() { Role = prefix + "2", Percentage = 80 }] };
+        samples.Observe(endpoint, secondOnly);
+        var both = secondOnly with { UpdatedAt = time.AddSeconds(1), Batteries =
+            [new() { Role = prefix + "1", Percentage = 30 }, secondOnly.Batteries[0]] };
+        samples.Observe(endpoint, both);
+        Assert.Equal(both.Batteries, samples.Export().Select(s => s.Reading));
+        var partial = both with { UpdatedAt = time.AddSeconds(2), Batteries =
+            [new() { Role = prefix + "1" }, new() { Role = prefix + "2", Percentage = 0 }] };
+        samples.Observe(endpoint, partial);
+        samples.Observe(endpoint, both);
+        var view = samples.Present([endpoint], new Dictionary<PeripheralIdentityResolver.Endpoint, PeripheralDeviceSnapshot>
+            { [endpoint] = partial });
+        Assert.Equal(partial.Batteries, view.Batteries);
+        Assert.False(view.Stale);
+    }
+
     [Fact]
     public async Task AutomaticRingAcquiresWithoutAnyEnabledCardAndReleasesDemand()
     {

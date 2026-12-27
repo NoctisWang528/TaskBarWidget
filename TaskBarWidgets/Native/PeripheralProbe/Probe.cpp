@@ -750,9 +750,13 @@ void Device(Response& response, yyjson_mut_val* devices, const Candidate& c, con
         ((c.protocol == Protocol::Hidpp || c.protocol == Protocol::RazerDock) && c.unit.empty()) ? "identityOnly" : c.protocol == Protocol::OHub ? "extension" : "implemented");
     yyjson_mut_obj_add_bool(d, item, "canRead", c.protocol != Protocol::None && !c.identityOnly && !c.presentUnreadable && (c.protocol != Protocol::OHub || extensions));
     auto batteries = yyjson_mut_arr(d); yyjson_mut_obj_add_val(d, item, "batteries", batteries);
-    // Only successful fresh replies carry timestamps and battery values.
+    // Standard HID returns one complete set. Keep missing slots so the next
+    // successful field cannot be mistaken for a different battery.
+    const bool completeSet = c.protocol == Protocol::Standard && reading && reading->components.size() > 1 &&
+        std::any_of(reading->components.begin(), reading->components.end(),
+            [](const Reading& part) { return part.percentage.has_value(); });
     auto battery = [&](const Reading& value) {
-        if (!value.percentage && value.levelText.empty() && !value.charging) return;
+        if (!completeSet && !value.percentage && value.levelText.empty() && !value.charging) return;
         auto b = yyjson_mut_obj(d); yyjson_mut_arr_append(batteries, b);
         response.String(b, "role", value.role);
         yyjson_mut_obj_add_val(d, b, "percentage", value.percentage ? yyjson_mut_int(d, *value.percentage) : yyjson_mut_null(d));
@@ -786,6 +790,27 @@ bool StandardFallbackTest()
     ch.c.physical = "fixture";
     if (!ParsePath(ch.c) || !NeedsDescriptor(ch.c.vid, ch.c.pid) || !describe(ch) ||
         Classify(ch.c) != Protocol::Standard || !Revalidate(ch, describe)) return false;
+    // A valid second field must not move into the first battery's slot on the wire.
+    Response response(nullptr);
+    auto devices = yyjson_mut_arr(response.doc);
+    Reading partial;
+    partial.components.resize(2);
+    partial.components[0].role = "battery 1";
+    partial.components[1].role = "battery 2";
+    partial.components[1].percentage = 0;
+    Device(response, devices, ch.c, partial, false);
+    auto parts = yyjson_mut_obj_get(yyjson_mut_arr_get_first(devices), "batteries");
+    if (yyjson_mut_arr_size(parts) != 2 ||
+        !yyjson_mut_equals_str(yyjson_mut_obj_get(yyjson_mut_arr_get_first(parts), "role"), "battery 1") ||
+        !yyjson_mut_is_null(yyjson_mut_obj_get(yyjson_mut_arr_get_first(parts), "percentage")) ||
+        !yyjson_mut_equals_str(yyjson_mut_obj_get(yyjson_mut_arr_get_last(parts), "role"), "battery 2") ||
+        !yyjson_mut_is_int(yyjson_mut_obj_get(yyjson_mut_arr_get_last(parts), "percentage")) ||
+        yyjson_mut_get_int(yyjson_mut_obj_get(yyjson_mut_arr_get_last(parts), "percentage")) != 0) return false;
+    partial.components[1].percentage.reset();
+    Device(response, devices, ch.c, partial, false);
+    auto invalid = yyjson_mut_arr_get_last(devices);
+    if (yyjson_mut_arr_size(yyjson_mut_obj_get(invalid, "batteries")) != 0 ||
+        !yyjson_mut_is_null(yyjson_mut_obj_get(invalid, "updatedAt"))) return false;
     ch.c.layout.bytes[{Report::Feature, 2}] = 3;
     if (Revalidate(ch, describe)) return false;
     ch.c.layout.bytes[{Report::Feature, 2}] = 2;
