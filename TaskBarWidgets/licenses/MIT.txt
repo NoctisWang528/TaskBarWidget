@@ -17,6 +17,8 @@ This consolidated notice covers the MIT-licensed components listed below. Each c
 - SharpZipLib 1.4.2: Copyright © 2000-2022 SharpZipLib Contributors. https://github.com/icsharpcode/SharpZipLib
 - jige-battery (Glorious Model O battery report): Copyright (c) 2026 几格贡献者. https://github.com/deepfry666/jige-battery/tree/6f54e53162df2b193beb698447705dea37e68823
 - Cheddar (AJAZZ receiver and Glorious report checks): Copyright (c) 2026 Wachitugo. https://github.com/Wachitugo/cheddar/tree/82391fc45ea50d9e470e22cbfd037376c61e25b6
+- Battery Hub (peripheral battery report layouts): Copyright (c) 2026 Battery Hub contributors. https://github.com/battery-hub/battery-hub/tree/b4062f7d57128b92d819fd7f989e29a7dbc31002
+- HyperHeadset (Cloud III S status interpretation): Copyright (c) 2023 Lennard Kittner. https://github.com/LennardKittner/HyperHeadset/tree/45757661fdd7bfcd53601f4ca347c5cf7b505a9d
 - BatteryMonitor (Apple proximity device names): Copyright (c) 2026 JKWTCN. https://github.com/JKWTCN/BatteryMonitor/tree/25c221326391e26b62ae2b7db8e72ce8538ff909
 - taskbar-battery (Beats single-battery product ID mapping): Copyright (c) 2026 Daniele Chiminelli. https://github.com/DaniChimi/taskbar-battery/tree/f2adfaf0c5358c5980ee3503655964a94693c6cc
 - VigilWatt (peripheral HID protocols): Copyright (c) 2026 evren. https://github.com/evren-oct/vigil-watt, pinned revision `4df830043296760f5d5c273f4cdc0ea9456c4bc7`

@@ -193,3 +193,8 @@ The offline cases cover exact identities, declared lengths, report headers,
 padding, levels, charging state, rejection of 12-byte Ultimate 2 firmware
 and empty command generation. Windows hardware, driver-specific descriptors,
 battery cadence and coexistence with games remain unverified.
+
+## Change-driven receiver status and charging
+
+- Sony PULSE 3D (054C:0D5E, MI03) and the licensed Gold (12BA:0035) and Platinum (12BA:0050) receivers expose a status collection FF01:0020. Use only the matching eight-byte B0 input report. Read the current input once on a new handle, then listen within the existing deadline if unavailable. There is no output, feature write or initialization. Events may be infrequent. Never manufacture a fresh reading when silent. A charging event has no percentage and a disconnected report has no current battery. The wired Platinum 12BA:0060 is excluded. See [Battery Hub](https://github.com/battery-hub/battery-hub/blob/b4062f7d57128b92d819fd7f989e29a7dbc31002/src/main/hid/drivers/pulse3d.js) and its [report examples](https://github.com/battery-hub/battery-hub/blob/b4062f7d57128b92d819fd7f989e29a7dbc31002/test/scan-1129.test.js).
+- Cloud III S uses separate replies for remaining capacity and charge state. Code 2 means fully charged. An absent, malformed or echo-like status leaves charging unknown and cannot invalidate a confirmed percentage. See [HyperHeadset](https://github.com/LennardKittner/HyperHeadset/blob/45757661fdd7bfcd53601f4ca347c5cf7b505a9d/src/devices/cloud_iii_s_wireless.rs). These additions are covered by synthetic report fixtures only.

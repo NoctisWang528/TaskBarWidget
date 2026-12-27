@@ -676,6 +676,17 @@ std::optional<Reading> Read(Channel& channel, yyjson_val* id, std::set<std::stri
     }
     return result;
 }
+bool IsHeadsetOrControllerReceiver(const Candidate& c)
+{
+    // Admit already checks the exact IDs and report layout. These USB HID
+    // routes can report a disconnected peer while the receiver remains readable.
+    if (c.protocol != Protocol::HeadsetController || c.path.rfind(R"(\\?\hid#vid_)", 0) != 0) return false;
+    const auto& a = c.adapter;
+    return a == "sony_b0" || a == "atk_n9v2" || a == "mchose_v9turbo" || a == "vgn_siren" || a == "aula_g9" ||
+        a == "hecate_g5max" || a == "hecate_gx03" || a == "moondrop_gm" || a == "cloud_flight2" ||
+        a == "blackshark2020" || (a == "blackshark_v3_pro" && c.pid == 0x101b) ||
+        (a == "sony_ds4" && c.pid == 0x0ba0 && c.input == 64);
+}
 void Device(Response& response, yyjson_mut_val* devices, const Candidate& c, const std::optional<Reading>& reading, bool discovery, bool extensions = false)
 {
     auto d = response.doc; auto item = yyjson_mut_obj(d); yyjson_mut_arr_append(devices, item);
@@ -716,7 +727,8 @@ void Device(Response& response, yyjson_mut_val* devices, const Candidate& c, con
     }
     bool wireless = (c.protocol == Protocol::Hidpp && c.pid == 0xc547) || c.protocol == Protocol::RazerDock ||
         (c.protocol == Protocol::Razer && c.vid == 0x1532 && c.pid == 0x00e6) || c.adapter == "blackshark_v2_hs" ||
-        c.adapter == "rog_omni_keyboard" || (c.adapter == "rog_azoth_x" && (c.pid == 0x1a85 || c.pid == 0x1c25));
+        IsHeadsetOrControllerReceiver(c) || c.adapter == "rog_omni_keyboard" ||
+        (c.adapter == "rog_azoth_x" && (c.pid == 0x1a85 || c.pid == 0x1c25));
     response.String(item, "kind", c.kind); response.String(item, "connection", c.wired ? "usb" : wireless ? "wireless" : "unknown");
     response.String(item, "state", reading ? reading->state : c.presentUnreadable ? "unavailable" : c.protocol == Protocol::None || c.identityOnly ? "unsupported" : "unavailable");
     response.String(item, "source", c.adapter.empty() ? ProtocolName(c.protocol) : c.adapter);
@@ -746,6 +758,66 @@ void Device(Response& response, yyjson_mut_val* devices, const Candidate& c, con
     }
     if (yyjson_mut_arr_size(batteries)) response.String(item, "updatedAt", Now());
     else yyjson_mut_obj_add_val(d, item, "updatedAt", yyjson_mut_null(d));
+}
+bool ReceiverConnectionTests()
+{
+    auto check = [](const Candidate& c, const char* expected) {
+        Response response(nullptr);
+        auto devices = yyjson_mut_arr(response.doc);
+        Reading offline; offline.state = "disconnected";
+        Device(response, devices, c, offline, false);
+        auto item = yyjson_mut_arr_get_first(devices);
+        return yyjson_mut_equals_str(yyjson_mut_obj_get(item, "connection"), expected) &&
+            yyjson_mut_equals_str(yyjson_mut_obj_get(item, "state"), "disconnected") &&
+            yyjson_mut_get_bool(yyjson_mut_obj_get(item, "canRead")) &&
+            yyjson_mut_arr_size(yyjson_mut_obj_get(item, "batteries")) == 0;
+    };
+    Candidate c;
+    c.physical = "fixture"; c.page = 0xff90; c.usage = 1;
+    c.input = c.output = 64; c.layout.valid = true;
+    c.layout.bytes = {{{Report::Input, 0x55}, 64}, {{Report::Output, 0x55}, 64}};
+    for (auto path : {R"(\\?\hid#vid_373b&pid_1262&mi_00#fixture)", R"(\\?\hid#vid_373b&pid_12d6&mi_00#fixture)",
+        R"(\\?\hid#vid_3837&pid_600a&mi_00#fixture)"})
+    {
+        c.path = path;
+        if (!ParsePath(c) || Classify(c) != Protocol::HeadsetController || !check(c, "wireless")) return false;
+    }
+    c.wired = true;
+    if (!check(c, "usb")) return false;
+    c.wired = false;
+    c.path = R"(\\?\hid#vid_291d&pid_385d&mi_00#fixture)";
+    c.usbProduct = "V9 PRO"; c.revision = 3;
+    if (!ParsePath(c) || Classify(c) != Protocol::HeadsetController || !check(c, "unknown")) return false;
+
+    Candidate sony;
+    sony.physical = "fixture"; sony.page = 0xff01; sony.usage = 0x20; sony.input = 8;
+    sony.layout.valid = true; sony.layout.bytes = {{{Report::Input, 0xb0}, 8}};
+    for (auto path : {R"(\\?\hid#vid_054c&pid_0d5e&mi_03#fixture)", R"(\\?\hid#vid_12ba&pid_0035&mi_01#fixture)",
+        R"(\\?\hid#vid_12ba&pid_0050&mi_01#fixture)"})
+    {
+        sony.path = path;
+        if (!ParsePath(sony) || Classify(sony) != Protocol::HeadsetController || !check(sony, "wireless")) return false;
+    }
+
+    Candidate shark;
+    shark.physical = "fixture"; shark.page = 0xff14; shark.usage = 1;
+    shark.input = shark.output = 64; shark.layout.valid = true;
+    shark.layout.bytes = {{{Report::Input, 2}, 64}, {{Report::Output, 2}, 64}};
+    shark.path = R"(\\?\hid#vid_1532&pid_101b&mi_05#fixture)";
+    if (!ParsePath(shark) || Classify(shark) != Protocol::HeadsetController || !check(shark, "wireless")) return false;
+    shark.path = R"(\\?\hid#vid_1532&pid_0577&mi_05#fixture)";
+    if (!ParsePath(shark) || Classify(shark) != Protocol::HeadsetController || !check(shark, "unknown")) return false;
+
+    Candidate pad;
+    pad.physical = "fixture"; pad.page = 1; pad.usage = 5; pad.input = 64;
+    pad.layout.valid = true; pad.layout.bytes = {{{Report::Input, 1}, 64}};
+    pad.path = R"(\\?\hid#vid_054c&pid_0ba0#fixture)";
+    if (!ParsePath(pad) || Classify(pad) != Protocol::HeadsetController || !check(pad, "wireless")) return false;
+    pad.path = R"(\\?\hid#vid_054c&pid_05c4#fixture)";
+    if (!ParsePath(pad) || Classify(pad) != Protocol::HeadsetController || !check(pad, "unknown")) return false;
+    pad.path = R"(\\?\hid#bth&vid_054c&pid_0ba0#fixture)";
+    pad.input = 78; pad.layout.bytes = {{{Report::Input, 0x11}, 78}};
+    return ParsePath(pad) && Classify(pad) == Protocol::HeadsetController && check(pad, "unknown");
 }
 void Diagnostic(Response& response, yyjson_mut_val* diagnostics, const Candidate& c, const char* state, const std::string& reason)
 {
@@ -995,7 +1067,11 @@ int DiagnoseC547Ping()
 
 int wmain(int argc, wchar_t** argv)
 {
-    if (argc == 2 && std::wstring(argv[1]) == L"--self-test") return RunPeripheralSelfTests();
+    if (argc == 2 && std::wstring(argv[1]) == L"--self-test")
+    {
+        if (!ReceiverConnectionTests()) { std::cerr << "Peripheral probe selftest failed: receiver connection\n"; return 1; }
+        return RunPeripheralSelfTests();
+    }
     if (argc == 2 && std::wstring(argv[1]) == L"--inspect-hid") return InspectHid();
 #ifdef PERIPHERAL_HID_TRACE
     hid_trace::ConfigureFile();

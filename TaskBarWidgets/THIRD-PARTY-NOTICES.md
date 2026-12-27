@@ -15,6 +15,11 @@ The single-battery Beats product ID list is adapted from
 Copyright (c) 2026 Daniele Chiminelli, under [MIT](licenses/MIT.txt).
 TaskBarWidgets retains its own paired-device filter, packet validation and observation window.
 
+Sony PULSE 3D, Gold and Platinum receiver status handling adapts the packet description from
+[Battery Hub](https://github.com/battery-hub/battery-hub/blob/b4062f7d57128b92d819fd7f989e29a7dbc31002/src/main/hid/drivers/pulse3d.js).
+Cloud III S charge codes were checked against [HyperHeadset](https://github.com/LennardKittner/HyperHeadset/blob/45757661fdd7bfcd53601f4ca347c5cf7b505a9d/src/devices/mod.rs).
+Both are credited under the [MIT license](licenses/MIT.txt). Only the status formats are used. No external driver is run or installed.
+
 The Bluetooth proximity model registry uses Apple and Beats product labels from
 [BatteryMonitor](https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/bluetooth/AirPodsProvider.cpp)
 under the [MIT license](licenses/MIT.txt). A device's icon and battery layout are separate fields. The decoder is implemented here.

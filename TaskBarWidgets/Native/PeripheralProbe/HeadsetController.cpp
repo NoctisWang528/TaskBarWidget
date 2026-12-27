@@ -81,6 +81,7 @@ bool EightBitDoInput(const Candidate& c,unsigned id)
 bool Geometry(const Candidate& c,const std::string& p)
 {
     if(!c.layout.valid||c.input>1024||c.output>1024||c.feature>1024)return false;
+    if(p=="sony_b0")return !Bluetooth(c)&&c.input==8&&Only(c,Report::Input,0xb0,8);
     if(p=="sony_ds4"||p=="sony_dualsense")
         return c.page==1&&(c.usage==4||c.usage==5)&&c.input==(Bluetooth(c)?78u:64u)&&
             c.layout.Has(Report::Input,Bluetooth(c)?(p=="sony_ds4"?0x11:0x31):1,c.input);
@@ -235,6 +236,18 @@ std::optional<Reading> DecodeBattery(const Candidate& c,Bytes b,unsigned command
 {
     const auto& p=c.adapter;
     auto request=Request(c,command);if(Echo(b,request))return {};
+    // Battery Hub pulse3d.js and scan-1129.test.js; ten-point steps documented
+    // by HeadsetControl. A charging event supplies no fresh percentage.
+    if(p=="sony_b0")
+    {
+        if(b.size()!=8||b[0]!=0xb0)return {};
+        const unsigned level=b[3];
+        if(level!=0x80&&(level>100||(c.vid==0x054c&&level%10)))return {};
+        if(!(b[4]&0x08))return State("disconnected");
+        if(level==0x80){Reading r;r.charging=true;return r;}
+        if(!level)return {}; // Battery Hub withholds zero as an unconfirmed level.
+        return Value(level,false,true);
+    }
     if((p=="mchose_frame"||p=="vgn_zhou"||p=="vgn_siren")&&b.size()>64&&b.size()==c.input&&std::all_of(b.begin()+64,b.end(),[](auto v){return v==0;}))b.resize(64);
     if(p=="sony_ds4"||p=="sony_dualsense")
     {
@@ -342,7 +355,15 @@ std::optional<Reading> DecodeBattery(const Candidate& c,Bytes b,unsigned command
     if(p=="cloud3")return b.size()>=5&&b.size()<=64&&b[0]==0x66&&(b[1]==0x89||b[1]==0x0d)&&(b[2]||b[3])?Value(b[4]):std::nullopt;
     if(p=="cloud2")return b.size()==20&&Prefix(b,{6,255,0xbb,2})&&std::any_of(b.begin()+4,b.end(),[](auto v){return v!=0;})?Value(b[7]):std::nullopt;
     if(p=="cloud3s")
-    {if(b.size()<7||b.size()>64||request.size()!=64||!std::equal(b.begin(),b.begin()+6,request.begin())||(command==0x48&&b[6]>2))return {};return Value(b[6]);}
+    {
+        if(b.size()<7||b.size()>64||request.size()!=64||!std::equal(b.begin(),b.begin()+6,request.begin()))return {};
+        if(command==6)return Value(b[6]);
+        // HyperHeadset 1.10.2 (MIT), cloud_iii_s_wireless.rs and devices/mod.rs:
+        // 0 = idle, 1 = charging, 2 = full. Zero with only padding is also a
+        // query echo, so Echo above leaves that ambiguous state unknown.
+        if(command!=0x48||b[6]>2)return {};
+        Reading status;status.charging=b[6]==1;return status;
+    }
     if(p=="hecate_g5max"||p=="hecate_gx03")
     {
         bool tws=p=="hecate_gx03";
@@ -483,6 +504,15 @@ std::optional<InputCollection> CloudInput(const Candidate& c,const std::function
     return result;
 }
 
+template<class Exchange>
+std::optional<Reading> Cloud3sSample(Exchange exchange)
+{
+    auto battery=exchange(6);
+    if(!battery||!battery->percentage)return {};
+    if(auto status=exchange(0x48))battery->charging=status->charging;
+    return battery;
+}
+
 enum class FlightResult { Continue, Complete, Retry, Offline, Invalid };
 FlightResult FlightFrame(const Candidate& c,const Bytes& b,unsigned command,bool& ack,std::optional<Reading>& response)
 {
@@ -593,10 +623,18 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
     {split=CloudInput(c,progress);if(!split)return {};}
     Session io{device.h,split?split->device->h:device.h,c,progress,deadline};if(!io.Alive())return {};const auto& p=c.adapter;
     if(p=="ikf")return IkfRead(io);
-    if(p=="sony_ds4"||p=="sony_dualsense"||p=="eightbitdo_input"||p=="amazon_luna"||
+    if(p=="sony_b0"||p=="sony_ds4"||p=="sony_dualsense"||p=="eightbitdo_input"||p=="amazon_luna"||
         p=="hori_steam"||p=="hhl_sinput"||p=="jbl910"||p=="aula_g9"||p=="nintendo_bt")
     {
         auto decode=[&](const Bytes& b){return DecodeBattery(c,b);};
+        // B0 is change-driven. Some receivers also expose the current status
+        // as an input report on a newly opened handle. No output or feature writes.
+        if(p=="sony_b0")
+        {
+            auto frame=Packet(8,{0xb0});
+            if(hid_get_input_report(device.h,frame.data(),frame.size())==8)
+                if(auto current=decode(frame))return current;
+        }
         auto result=io.Wait(decode,p=="nintendo_bt"?150:1400);
         if(p=="nintendo_bt"&&!result&&c.output>=49&&c.layout.Has(Report::Output,1,49))
         {
@@ -605,9 +643,8 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
             if(!SendOnce(initialize,[&](){return io.Send(Request(c));}))return {};
             result=io.Wait(decode,2000);
         }
-        // Luna's dedicated battery report may only be sent once, unlike
-        // the repeating state reports of the other controllers.
-        if(!result||result->state!="online"||p=="amazon_luna")return result;
+        // Luna and PULSE 3D may send only one event. Never replay a cached level.
+        if(!result||result->state!="online"||p=="amazon_luna"||p=="sony_b0")return result;
         return io.Wait(decode,1400);
     }
     std::optional<Reading> result;
@@ -636,7 +673,7 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
         else if(p=="cloud3s")
         {
             if(Container(split->candidate.path)!=c.physical||Container(c.path)!=c.physical)return {};
-            result=io.Exchange(6);if(!result)return {};auto charge=io.Exchange(0x48);if(!charge||!charge->percentage)return {};result->charging=*charge->percentage==1||*charge->percentage==2;
+            result=Cloud3sSample([&](unsigned command){return io.Exchange(command);});
         }
         else if(p=="moondrop_gm"||p=="blackshark_v2_hs"||(p=="blackshark_v3_pro"&&c.pid==0x101b))
         {
@@ -661,6 +698,7 @@ void OfflineSelfTests()
         auto io=[&](unsigned id,unsigned n){c.input=c.output=n;report(Report::Input,id,n);report(Report::Output,id,n);};
         const auto& p=c.adapter;
         if(p=="sony_ds4"||p=="sony_dualsense"){c.page=1;c.usage=5;c.input=64;report(Report::Input,1,64);}
+        else if(p=="sony_b0"){c.input=8;c.output=2;report(Report::Input,0xb0,8);report(Report::Output,0xb1,2);}
         else if(p=="eightbitdo_input"){c.page=1;c.usage=5;c.input=64;report(Report::Input,4,64);}
         else if(p=="amazon_luna"){c.page=1;c.usage=5;c.path="bth#vid&1949";c.input=64;report(Report::Input,0x04,2);}
         else if(p=="hhl_sinput")
@@ -705,7 +743,7 @@ void OfflineSelfTests()
     for(const auto& t:targets)
     {
         auto c=fixture(t);check(KnownIdentity(c.vid,c.pid),"known ID missing");check(Admit(c),t.adapter);
-        if(t.model)check(!c.name.empty()&&c.kind=="gamepad"&&Request(c).empty(),"passive controller metadata or command");
+        if(t.model)check(!c.name.empty()&&c.kind==(c.adapter=="sony_b0"?"headset":"gamepad")&&Request(c).empty(),"passive device metadata or command");
         check(c.protocol==Protocol::HeadsetController&&c.adapter==t.adapter&&!c.identityOnly,"admission contract");families.insert(c.adapter);
         auto bad=c;bad.pid=0xffff;check(!Admit(bad),"unknown PID admitted");
         bad=c;bad.layout.valid=false;check(!Admit(bad),"invalid descriptor admitted");
@@ -716,7 +754,7 @@ void OfflineSelfTests()
         auto request=Request(c,c.adapter=="cloud3s"?6:c.adapter=="blackshark_v3_pro"||c.adapter=="blackshark_v2_hs"?0x21:0);
         if(!request.empty())check(!DecodeBattery(c,request,c.adapter=="cloud3s"?6:0),"query echo accepted");
     }
-    check(families.size()==36,"family fixture coverage changed");
+    check(families.size()==37,"family fixture coverage changed");
     for(auto id:{0x0ebfu,0x0e53u})check(!KnownIdentity(0x054c,id),"Sony extension/existing serial duplicated");
     for(auto id:{0x057au})check(!KnownIdentity(0x1532,id),"existing passive BlackShark duplicated");
     check(!KnownIdentity(0x0b05,0x1b84)&&!KnownIdentity(0x0b05,0x1afa),"existing ROG duplicated");
@@ -747,7 +785,36 @@ void OfflineSelfTests()
     c=candidate("aula_g9");b=Packet(64,{0xab,0x47,0x4d,0x86,3,1,77,1});checkValue(c,b,77);b[7]=0;auto offline=DecodeBattery(c,b);check(offline&&offline->state=="disconnected","G9 offline ignored");check(Request(c).empty(),"G9 must be passive");
     c=candidate("cloud2");checkValue(c,Packet(20,{6,255,0xbb,2,0,0,0,65}),65);
     c=candidate("cloud3");checkValue(c,Packet(64,{0x66,0x0d,1,0,54}),54);check(!DecodeBattery(c,Packet(64,{0x66,0x0d,0,0,54})),"unavailable Cloud III accepted");
-    c=candidate("cloud3s");b=Packet(7,{12,2,3,1,0,6,87});checkValue(c,b,87,6);check(!DecodeBattery(c,b,0x48),"Cloud III S command mismatch");
+    c=candidate("cloud3s");
+    {
+        const Bytes level{12,2,3,1,0,6,87},active{12,2,3,1,0,0x48,1};
+        auto replay=[&](const Bytes& primary,const Bytes& secondary)
+        {
+            unsigned calls=0;
+            auto sample=Cloud3sSample([&](unsigned command)->std::optional<Reading>{
+                ++calls;
+                check(command==(calls==1?6u:0x48u),"Cloud III S query order");
+                const auto& frame=calls==1?primary:secondary;
+                if(frame.empty())return {}; // Exchange timeout
+                return DecodeBattery(c,frame,command);
+            });
+            check(calls==(sample?2u:1u),"Cloud III S query count");
+            return sample;
+        };
+        auto sample=replay(level,active);
+        check(sample&&sample->percentage==87&&sample->charging==true,"Cloud III S charging");
+        sample=replay(level,Packet(64,{12,2,3,1,0,0x48,2}));
+        check(sample&&sample->percentage==87&&sample->charging==false,"Cloud III S full changed level or stayed charging");
+        for(const auto& status:{Bytes{},Bytes{12,2,3,1,0,0x48},Bytes{12,2,3,1,0,0x48,0},Request(c,0x48),
+            Bytes{12,2,3,1,0,0x48,3},Bytes{13,2,3,1,0,0x48,1},Bytes{12,2,3,0,0,0x48,1},level})
+        {
+            sample=replay(level,status);
+            check(sample&&sample->percentage==87&&!sample->charging.has_value(),"Cloud III S unconfirmed status");
+        }
+        for(const auto& invalid:{Bytes{},Request(c,6),Bytes{12,2,3,1,0,6,0},Bytes{12,2,3,1,0,6,101},
+            Bytes{12,2,3,1,0,6,255},Bytes{12,2,3,0,0,6,87},active})
+            check(!replay(invalid,active),"Cloud III S invalid primary accepted");
+    }
     c=candidate("cloud_flight2");check(Geometry(c,c.adapter),"Flight2 descriptor");c.path="fixture&col03#device";check(!Admit(c),"Flight2 wrong collection");
     c=candidate("cloud_flight2");bool ack=false;std::optional<Reading> flight;
     b=Packet(17,{255,1});b[14]=0x50;b[15]=2;
@@ -794,6 +861,41 @@ void OfflineSelfTests()
     b[5]=2;ears=DecodeBattery(c,b);check(ears&&ears->components.size()==1&&ears->components[0].role=="right","absent earbud fabricated");
     c=candidate("moondrop_gm");b=Packet(64,{0x4b,0,0x27});b[8]=1;b[9]=92;checkValue(c,b,92,0x27);b[8]=0;check(!DecodeBattery(c,b,0x27),"unavailable GM battery accepted");
     c=candidate("epos_h3pro");b=Packet(19,{1,0xeb,0xfe,1,0});b[9]=6;b[13]=0x12;b[15]=3;b[17]=76;b[11]=static_cast<unsigned char>(Crc8(Bytes(b.begin()+13,b.end())));checkValue(c,b,76);b[11]^=1;check(!DecodeBattery(c,b),"EPOS CRC ignored");
+    {
+        auto pulse=candidate("sony_b0");pulse.physical="fixture";
+        check(pulse.vid==0x054c&&pulse.pid==0x0d5e&&pulse.mi==3&&pulse.page==0xff01&&pulse.usage==0x20&&
+            Classify(pulse)==Protocol::HeadsetController&&pulse.adapter=="sony_b0"&&pulse.name=="Sony PULSE 3D"&&
+            Request(pulse,0xb1).empty(),"PULSE 3D passive route");
+        auto bad=pulse;bad.input=9;check(!Admit(bad),"PULSE 3D oversized input");
+        bad=pulse;bad.layout.bytes[{Report::Input,0xb0}]=7;check(!Admit(bad),"PULSE 3D short descriptor");
+        bad=pulse;bad.layout.bytes.erase({Report::Input,0xb0});check(!Admit(bad),"PULSE 3D missing B0");
+        bad=pulse;bad.path="bth#vid&054c";check(!Admit(bad),"PULSE 3D Bluetooth admitted");
+        for(auto pid:{0x0035u,0x0050u})
+        {
+            auto licensed=pulse;licensed.vid=0x12ba;licensed.pid=pid;licensed.mi=1;licensed.name.clear();
+            check(Classify(licensed)==Protocol::HeadsetController&&licensed.adapter=="sony_b0"&&
+                licensed.kind=="headset"&&Request(licensed,0xb1).empty(),"Gold/Platinum status channel");
+            auto level=DecodeBattery(licensed,Bytes{0xb0,0,0,70,0x08,0,0x11,0});
+            check(level&&level->percentage==70&&!level->charging.value_or(true),"licensed headset status");
+            auto wired=licensed;wired.pid=0x0060;check(!Admit(wired),"Platinum wired device is not a dongle");
+            auto other=licensed;other.page=0xff03;check(!Admit(other),"unrelated Sony usage");
+        }
+        Bytes frame{0xb0,0,0,70,0x28,0,0x11,0};
+        auto sample=DecodeBattery(pulse,frame);
+        check(sample&&sample->percentage==70&&sample->estimated&&sample->charging==false,"PULSE 3D band");
+        frame[3]=100;checkValue(pulse,frame,100);
+        frame[3]=0x80;sample=DecodeBattery(pulse,frame);
+        check(sample&&sample->charging==true&&!sample->percentage,"PULSE 3D charging reused level");
+        frame[4]=0x20;sample=DecodeBattery(pulse,frame);
+        check(sample&&sample->state=="disconnected"&&!sample->charging&&!sample->percentage,"PULSE 3D off while charging");
+        frame[3]=40;sample=DecodeBattery(pulse,frame);
+        check(sample&&sample->state=="disconnected"&&!sample->percentage,"PULSE 3D stale level while off");
+        frame[4]=8;
+        check(!DecodeBattery(pulse,{})&&!DecodeBattery(pulse,Packet(7,{0xb0,0,0,40,8}))&&
+            !DecodeBattery(pulse,Packet(9,{0xb0,0,0,40,8}))&&!DecodeBattery(pulse,Packet(8,{0xb1,0,0,40,8})),"PULSE 3D invalid frame");
+        for(unsigned level:{0u,39u,110u,0xffu})
+        {frame[3]=static_cast<unsigned char>(level);check(!DecodeBattery(pulse,frame),"PULSE 3D missing or invalid band");}
+    }
     c=candidate("sony_ds4");b=Packet(64,{1});b[30]=4;checkValue(c,b,45);b[30]=15;check(!DecodeBattery(c,b),"DS4 reserved level accepted");
     check(Request(c).empty(),"DS4 must be passive");
     c=candidate("sony_dualsense");b=Packet(64,{1});b[53]=0x15;charging=DecodeBattery(c,b);check(charging&&charging->percentage==55&&charging->charging==true&&charging->estimated,"DualSense band semantics");
