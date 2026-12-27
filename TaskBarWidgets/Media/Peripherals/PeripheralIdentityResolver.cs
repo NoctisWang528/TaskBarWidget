@@ -222,8 +222,16 @@ internal sealed class PeripheralIdentityResolver
         if (Same(a.SerialScope, b.SerialScope) && Same(a.UniqueSerial, b.UniqueSerial)) return 4;
         if (UnitScopesMatch(a, b) && Same(a.UnitId, b.UnitId)) return 3;
         if (Same(Address(a.BluetoothAddress), Address(b.BluetoothAddress))) return 2;
-        if (sameUnit && a.ContainerIsDevice && b.ContainerIsDevice && Same(a.ContainerId, b.ContainerId)) return 1;
+        if (sameUnit && a.ContainerIsDevice && b.ContainerIsDevice && SameContainer(a.ContainerId, b.ContainerId)) return 1;
         return 0;
+    }
+
+    private static bool SameContainer(string? a, string? b)
+    {
+        // Native uses braced GUIDs, Windows and VigilWatt use unbraced GUIDs.
+        if (Guid.TryParse(a, out var left) && Guid.TryParse(b, out var right))
+            return left != Guid.Empty && left == right;
+        return Same(a, b);
     }
 
     private static bool UnitScopesMatch(PeripheralIdentityEvidence a, PeripheralIdentityEvidence b) =>
