@@ -32,6 +32,7 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
     private Dictionary<string, ResolvedLyricCacheEntry>? _entries;
     private readonly HashSet<string> _diskEntries = new(StringComparer.Ordinal);
     private bool _loadAttempted;
+    private bool _persistFailed;
     private bool _disposed;
 
     public JsonResolvedLyricCache()
@@ -126,7 +127,9 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
         {
             if (_disposed || !EnsureLoaded())
             {
-                return new(false, "歌词缓存当前不可用，请重启应用后重试。");
+                return new(false, !_disposed && !_loadAttempted
+                    ? "歌词缓存暂时无法读取，请稍后重试。"
+                    : "歌词缓存当前不可用，请重启应用后重试。");
             }
 
             // The generation gate also protects readers. Roll back only the key
@@ -158,6 +161,7 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
         _entries = new Dictionary<string, ResolvedLyricCacheEntry>(StringComparer.Ordinal);
         _diskEntries.Clear();
         _loadAttempted = true;
+        _persistFailed = false;
         DeleteFile(_filePath, "resolved lyric cache");
         if (!string.Equals(_legacyFilePath, _filePath, StringComparison.OrdinalIgnoreCase))
         {
@@ -170,9 +174,9 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
         if (!Monitor.TryEnter(Generation.Gate)) return false;
         try
         {
-            // A failed read stays quarantined. An empty table may represent a
-            // clear whose file deletion failed, so it must not be reloaded.
-            if (_entries is { Count: > 0 })
+            // Preserve the last good snapshot after a failed replacement. An
+            // empty table may represent a clear whose file deletion failed.
+            if (!_persistFailed && _entries is { Count: > 0 })
             {
                 _entries = null;
                 _diskEntries.Clear();
@@ -216,22 +220,12 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
         }
 
         _loadAttempted = true;
-        if (!File.Exists(_filePath))
-        {
-            return TryLoadLegacyOrInitializeEmpty();
-        }
-
         try
         {
             ResolvedLyricCacheEnvelope? envelope;
-            using (var stream = new FileStream(
-                       _filePath,
-                       FileMode.Open,
-                       FileAccess.Read,
-                       FileShare.Read,
-                       4096,
-                       FileOptions.SequentialScan))
+            using (var stream = OpenIfPresent(_filePath))
             {
+                if (stream is null) return TryLoadLegacyOrInitializeEmpty();
                 envelope = JsonSerializer.Deserialize<ResolvedLyricCacheEnvelope>(stream, SerializerOptions);
             }
 
@@ -268,9 +262,12 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
 
             return true;
         }
-        catch (FileNotFoundException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return TryLoadLegacyOrInitializeEmpty();
+            // Retry only on the next explicit lookup or save. Invalid JSON and
+            // unsupported versions stay quarantined until clear or restart.
+            _loadAttempted = false;
+            return MarkLoadFailure(exception.Message);
         }
         catch (Exception exception) when (IsPersistenceFailure(exception))
         {
@@ -278,21 +275,56 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
         }
     }
 
+    // File.Exists also returns false on access errors. Only genuine absence
+    // permits an empty cache or migration from the previous format.
+    private static FileStream? OpenIfPresent(string path)
+    {
+        try
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                4096, FileOptions.SequentialScan);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
     private bool TryLoadLegacyOrInitializeEmpty()
     {
-        if (!File.Exists(_legacyFilePath))
+        var migratedEntries = new Dictionary<string, ResolvedLyricCacheEntry>(StringComparer.Ordinal);
+        using (var stream = OpenIfPresent(_legacyFilePath))
         {
-            _entries = new Dictionary<string, ResolvedLyricCacheEntry>(StringComparer.Ordinal);
-            return true;
-        }
+            if (stream is null)
+            {
+                _entries = migratedEntries;
+                return true;
+            }
 
-        if (!TryReadLegacyEntries(out var migratedEntries))
-        {
-            return MarkLoadFailure("legacy cache migration failed");
+            var envelope = JsonSerializer.Deserialize<LegacyStoreEnvelope>(stream, SerializerOptions);
+            if (envelope is null ||
+                envelope.Version != 1 ||
+                envelope.Bindings is null)
+            {
+                return MarkLoadFailure("legacy cache migration failed");
+            }
+
+            foreach (var binding in envelope.Bindings)
+            {
+                if (!TryConvertLegacyBinding(binding, out var key, out var entry))
+                {
+                    return MarkLoadFailure("legacy cache migration failed");
+                }
+
+                // The old store appended newer selections, so assignment order
+                // intentionally gives the last record precedence.
+                migratedEntries[key] = entry!;
+            }
         }
 
         if (!PersistEntries(migratedEntries))
         {
+            _loadAttempted = false;
             return MarkLoadFailure("legacy cache migration could not be persisted");
         }
 
@@ -306,49 +338,6 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
         return true;
     }
 
-    private bool TryReadLegacyEntries(
-        out Dictionary<string, ResolvedLyricCacheEntry> migratedEntries)
-    {
-        migratedEntries = new Dictionary<string, ResolvedLyricCacheEntry>(StringComparer.Ordinal);
-        try
-        {
-            using var stream = new FileStream(
-                _legacyFilePath,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.Read,
-                4096,
-                FileOptions.SequentialScan);
-            var envelope = JsonSerializer.Deserialize<LegacyStoreEnvelope>(stream, SerializerOptions);
-            if (envelope is null ||
-                envelope.Version != 1 ||
-                envelope.Bindings is null)
-            {
-                return false;
-            }
-
-            foreach (var binding in envelope.Bindings)
-            {
-                if (!TryConvertLegacyBinding(binding, out var key, out var entry))
-                {
-                    migratedEntries = new Dictionary<string, ResolvedLyricCacheEntry>(StringComparer.Ordinal);
-                    return false;
-                }
-
-                // The old store appended newer selections, so assignment order
-                // intentionally gives the last record precedence.
-                migratedEntries[key] = entry!;
-            }
-
-            return true;
-        }
-        catch (Exception exception) when (IsPersistenceFailure(exception))
-        {
-            Log.Warn($"Failed to read legacy user lyric bindings '{_legacyFilePath}': {exception.Message}");
-            return false;
-        }
-    }
-
     private bool PersistEntries(IReadOnlyDictionary<string, ResolvedLyricCacheEntry> entries)
     {
         try
@@ -357,10 +346,12 @@ public sealed class JsonResolvedLyricCache : IContextualResolvedLyricCache, IDis
                 stream,
                 new ResolvedLyricCacheEnvelope(CurrentVersion, entries),
                 SerializerOptions));
+            _persistFailed = false;
             return true;
         }
         catch (Exception exception) when (IsPersistenceFailure(exception))
         {
+            _persistFailed = true;
             Log.Warn($"Failed to persist resolved lyric cache '{_filePath}': {exception.Message}");
             return false;
         }

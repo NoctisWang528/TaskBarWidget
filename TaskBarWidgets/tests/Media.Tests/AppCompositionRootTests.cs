@@ -56,8 +56,42 @@ public sealed class AppCompositionRootTests : IDisposable
         Assert.Equal(LyricAcquisitionKind.MemoryCache, Read());
         composition.ObserveLyricActivity(false, 1200009);
         Assert.Equal(LyricAcquisitionKind.DiskCache, Read());
-        composition.ObserveLyricActivity(false, 2200000);
+        // Reading the cold entry while paused starts another resident snapshot.
+        composition.ObserveLyricActivity(false, 1800008);
         Assert.Equal(LyricAcquisitionKind.MemoryCache, Read());
+        composition.ObserveLyricActivity(false, 1800009);
+        Assert.Equal(LyricAcquisitionKind.DiskCache, Read());
+    }
+
+    [Fact]
+    public async Task RememberWhilePausedDoesNotPinTheReloadedBindings()
+    {
+        using var composition = new AppCompositionRoot();
+        var track = new TrackInfo("id", "Song", "Artist", "", "QQMusic", TimeSpan.FromMinutes(3));
+        var other = track with { Title = "Other" };
+        var lyrics = new ResolvedLyrics(
+            new ParsedLyrics([], LyricTimingKind.Unsynced, LyricTimingProvenance.ProviderSupplied,
+                LyricPayloadFormat.Lrc, isPureMusic: true),
+            KnownLyricProviders.QQMusic, "choice", LyricAcquisitionKind.UserBinding,
+            new Dictionary<string, string>());
+        const string context = LyricSourceSelection.ManualCacheContext;
+
+        composition.ObserveLyricActivity(true, 1);
+        Assert.True((await composition.RememberResolvedLyricsAsync(track, lyrics, default)).IsSaved);
+        composition.ObserveLyricActivity(false, 600001);
+        Assert.True((await composition.RememberResolvedLyricsAsync(other, lyrics, default)).IsSaved);
+        composition.ObserveLyricActivity(false, 1200001);
+
+        // A separate writer adds a disk-only entry after eviction. A stale
+        // snapshot would overwrite it when remembering the next selection.
+        var diskOnly = track with { Title = "Disk only" };
+        using (var writer = JsonResolvedLyricCache.CreateDefault())
+            Assert.True(writer.Store(diskOnly, lyrics, context));
+        Assert.True((await composition.RememberResolvedLyricsAsync(track, lyrics, default)).IsSaved);
+        using var reopened = JsonResolvedLyricCache.CreateDefault();
+        Assert.True(reopened.TryGet(diskOnly, context, out _));
+        Assert.True(reopened.TryGet(other, context, out _));
+        Assert.True(reopened.TryGet(track, context, out _));
     }
 
     [Fact]

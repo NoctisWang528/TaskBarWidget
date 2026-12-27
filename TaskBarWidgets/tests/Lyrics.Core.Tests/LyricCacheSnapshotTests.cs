@@ -71,6 +71,66 @@ public sealed class LyricCacheSnapshotTests : IDisposable
         Assert.Equal(LyricAcquisitionKind.MemoryCache, again!.Acquisition);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LockedSnapshotAfterEvictionRetriesOnNextLookupOrSave(bool saveFirst)
+    {
+        var path = Path.Combine(_root.FullName, JsonResolvedLyricCache.DefaultFileName);
+        using var cache = new JsonResolvedLyricCache(path);
+        const string context = LyricSourceSelection.ManualCacheContext;
+        var result = new ResolvedLyrics(Song(), Provider, "manual", LyricAcquisitionKind.UserBinding,
+            new Dictionary<string, string>());
+        var other = Track with { Title = "Other" };
+        Assert.True(cache.Store(Track, result, context));
+        var expected = File.ReadAllBytes(path);
+        Assert.True(cache.TryReleaseMemory());
+
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.False(cache.TryGet(Track, context, out _));
+            Assert.False(cache.Store(other, result, context));
+            Assert.True(cache.TryReleaseMemory());
+        }
+
+        Assert.Equal(expected, File.ReadAllBytes(path));
+        if (saveFirst) Assert.True(cache.Store(other, result, context));
+        Assert.True(cache.TryGet(Track, context, out var recovered));
+        Assert.Equal("manual", recovered!.CandidateId);
+        Assert.Equal(LyricAcquisitionKind.DiskCache, recovered.Acquisition);
+        Assert.Equal(saveFirst, cache.TryGet(other, context, out _));
+        Assert.True(cache.TryReleaseMemory());
+        Assert.True(cache.TryGet(Track, context, out recovered));
+        Assert.Equal(LyricAcquisitionKind.DiskCache, recovered!.Acquisition);
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{\"version\":999,\"entries\":{}}")]
+    public void InvalidSnapshotAfterEvictionStaysQuarantined(string invalid)
+    {
+        var path = Path.Combine(_root.FullName, JsonResolvedLyricCache.DefaultFileName);
+        using var cache = new JsonResolvedLyricCache(path);
+        var result = new ResolvedLyrics(Song(), Provider, "choice", LyricAcquisitionKind.UserBinding,
+            new Dictionary<string, string>());
+        Assert.True(cache.Store(Track, result, LyricSourceSelection.ManualCacheContext));
+        var original = File.ReadAllBytes(path);
+        Assert.True(cache.TryReleaseMemory());
+        File.WriteAllText(path, invalid);
+        Assert.False(cache.TryGet(Track, LyricSourceSelection.ManualCacheContext, out _));
+        Assert.True(cache.TryReleaseMemory());
+        Assert.False(cache.Store(Track, result));
+        Assert.Equal(invalid, File.ReadAllText(path));
+
+        // A repaired file is usable on restart, but must not silently turn
+        // a quarantined instance back into a writer.
+        File.WriteAllBytes(path, original);
+        Assert.False(cache.Store(Track, result));
+        Assert.Equal(original, File.ReadAllBytes(path));
+        using var reopened = new JsonResolvedLyricCache(path);
+        Assert.True(reopened.TryGet(Track, LyricSourceSelection.ManualCacheContext, out _));
+    }
+
     [Fact]
     public void PipelineRetainsFailedWriteAndReusesColdEntriesAfterVersionMiss()
     {
@@ -133,6 +193,7 @@ public sealed class LyricCacheSnapshotTests : IDisposable
         Directory.CreateDirectory(path);
         Assert.False(cache.Store(Track, Result("rejected"), context));
         Assert.False(cache.Store(other, Result("rejected")));
+        Assert.True(cache.TryReleaseMemory());
         Assert.False(cache.TryGet(other, out _));
         Assert.True(cache.TryGet(Track, context, out var saved));
         Assert.Equal("old", saved!.CandidateId);
@@ -142,6 +203,9 @@ public sealed class LyricCacheSnapshotTests : IDisposable
 
         Directory.Delete(path);
         Assert.True(cache.Store(other, Result("new")));
+        Assert.True(cache.TryReleaseMemory());
+        Assert.True(cache.TryGet(other, out var restored));
+        Assert.Equal(LyricAcquisitionKind.DiskCache, restored!.Acquisition);
         var bytes = File.ReadAllBytes(path);
         var envelope = JsonSerializer.Deserialize<ResolvedLyricCacheEnvelope>(bytes, ResolvedOptions)!;
         Assert.Equal(JsonResolvedLyricCache.CurrentVersion, envelope.Version);
@@ -169,6 +233,11 @@ public sealed class LyricCacheSnapshotTests : IDisposable
         File.WriteAllBytes(legacy, JsonSerializer.SerializeToUtf8Bytes(new { Version = 1, Bindings = bindings }, ResolvedOptions));
         using (var migrated = new JsonResolvedLyricCache(path))
         {
+            using (File.Open(legacy, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Assert.False(migrated.TryGet(Track, out _));
+                Assert.False(File.Exists(path));
+            }
             Assert.True(migrated.TryGet(Track, out var selected));
             Assert.Equal("last", selected!.CandidateId);
             Assert.False(File.Exists(legacy));

@@ -6,8 +6,10 @@ namespace TaskbarLyrics.App;
 
 internal sealed class AppCompositionRoot : IDisposable
 {
+    private const long LyricIdleMilliseconds = 10 * 60 * 1000;
+    private const long BusyRetryMilliseconds = 2_000;
     private readonly JsonResolvedLyricCache _resolvedLyricCache = JsonResolvedLyricCache.CreateDefault();
-    private long? _lastLyricActivity;
+    private long? _nextLyricRelease;
 
     // Called by the existing state refresh. Never start a cleanup timer or
     // block the dispatcher behind an in-progress lyric lookup or save.
@@ -15,13 +17,17 @@ internal sealed class AppCompositionRoot : IDisposable
     {
         if (usingLyrics)
         {
-            _lastLyricActivity = now;
+            _nextLyricRelease = now + LyricIdleMilliseconds;
             return;
         }
 
-        if (_lastLyricActivity is not { } last || now - last < 10 * 60 * 1000) return;
-        if (_resolvedLyricCache.TryReleaseMemory() && LyricPipelineCache.TryReleaseDefaultMemory())
-            _lastLyricActivity = null;
+        if (_nextLyricRelease is not { } due || now < due) return;
+
+        // A paused track can reload either store through a manual binding or
+        // a rebuilt playback service without another playback/track change.
+        // Recheck once per idle interval. Back off briefly if a cache is busy.
+        var released = _resolvedLyricCache.TryReleaseMemory() && LyricPipelineCache.TryReleaseDefaultMemory();
+        _nextLyricRelease = now + (released ? LyricIdleMilliseconds : BusyRetryMilliseconds);
     }
 
 
