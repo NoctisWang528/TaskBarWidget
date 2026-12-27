@@ -23,6 +23,7 @@ public sealed record PeripheralBatteryReading
     [JsonPropertyName("levelText")] public string? LevelText { get; init; }
     [JsonPropertyName("estimated")] public bool Estimated { get; init; }
     [JsonPropertyName("charging")] public bool? Charging { get; init; }
+    internal bool HasValue => Percentage is >= 0 and <= 100 || !string.IsNullOrWhiteSpace(LevelText);
 }
 
 public sealed record PeripheralDeviceSnapshot
@@ -48,6 +49,8 @@ public sealed record PeripheralDeviceSnapshot
     [JsonIgnore] internal PeripheralIdentityEvidence? Identity { get; init; }
     [JsonIgnore] internal int NameQuality { get; init; }
     [JsonIgnore] internal int KindQuality { get; init; }
+
+    internal bool HasReading => Batteries.Any(b => b.HasValue);
 
     internal bool SameReading(PeripheralDeviceSnapshot previous)
     {

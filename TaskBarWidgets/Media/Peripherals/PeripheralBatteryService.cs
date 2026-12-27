@@ -20,7 +20,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
     private readonly PeripheralIdentityResolver _resolver = new();
     private readonly Dictionary<string, PeripheralIdentityEvidence[]> _identities = new(StringComparer.Ordinal);
     private readonly HashSet<string> _historical = new(StringComparer.Ordinal);
-    private readonly Dictionary<(string Id, string Role), CachedReading> _readings = [];
+    private readonly Dictionary<string, PeripheralReadings> _readings = new(StringComparer.Ordinal);
     private readonly HashSet<string> _taskbar = new(StringComparer.Ordinal);
     private readonly object _gate = new();
     private readonly SemaphoreSlim _wake = new(0, 1);
@@ -56,7 +56,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                     if (_disposed || !HasDemandLocked || !_routes.TryGetValue(endpoint, out var id) || !WantedLocked(id)) return;
                     MergeEndpointLocked(reading, endpoint, false);
                     _notificationVersions[endpoint] = ++_notificationVersion;
-                    if (reading.State == "online" && !reading.Stale && HasReading(reading)) _attempts[endpoint] = (_clock.GetUtcNow(), 0);
+                    if (reading.State == "online" && !reading.Stale && reading.HasReading) _attempts[endpoint] = (_clock.GetUtcNow(), 0);
                     PublishLocked(Snapshot.Refreshing, Snapshot.Error);
                 }
             }
@@ -322,12 +322,12 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                         if (batch[provider].Any(d => d.Id == retired) || _resolver.ResolveId(retired) != retired ||
                             _endpoints.Keys.Any(e => e.Id == retired || _routes.GetValueOrDefault(e) == retired) ||
                             !_devices.TryGetValue(retired, out var cached)) continue;
-                        if (HasReading(cached) || cached.UpdatedAt.HasValue)
+                        if (cached.HasReading || cached.UpdatedAt.HasValue)
                             _devices[retired] = cached with { State = "disconnected", Stale = true, CanRead = false };
                         else
                         {
                             _devices.Remove(retired); _identities.Remove(retired); _historical.Remove(retired);
-                            foreach (var key in _readings.Keys.Where(k => k.Id == retired).ToArray()) _readings.Remove(key);
+                            _readings.Remove(retired);
                         }
                         _cacheDirty = true;
                     }
@@ -389,7 +389,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                     var notificationDuringRead = _notificationVersions.GetValueOrDefault(endpoint) > readVersion;
                     var newerNotification = notified is { State: "online", Stale: false } &&
                         notificationDuringRead;
-                    var succeeded = newerNotification || result is { State: "online", Stale: false } && HasReading(result) ||
+                    var succeeded = newerNotification || result is { State: "online", Stale: false } && result.HasReading ||
                         result is { State: "disconnected", Connection: "wireless", CanRead: true } ||
                         result is { Source: "rog_omni_keyboard", ModelIdentityConfirmed: true, ModelIdentity: not null };
                     var failures = succeeded ? 0 : Math.Min(4, _attempts.GetValueOrDefault(endpoint).Failures + 1);
@@ -406,9 +406,6 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         lock (_gate) PublishLocked(false, string.Join("；", errors.Distinct()));
     }
 
-    internal static bool HasReading(PeripheralDeviceSnapshot item) => item.Batteries.Any(b =>
-        b.Percentage is >= 0 and <= 100 || !string.IsNullOrWhiteSpace(b.LevelText));
-
     private static bool SupportsBattery(PeripheralDeviceSnapshot device) =>
         device.Compatibility is "verified" or "implemented" or "extension";
 
@@ -418,12 +415,6 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         item.Batteries is { Length: <= 16 } && item.Batteries.All(b => b is not null &&
             b.Role is { Length: > 0 and <= 64 } && (b.Percentage is null or >= 0 and <= 100) && (b.LevelText?.Length ?? 0) <= 128);
 
-    private static int SourcePriority(string source) => source switch
-    {
-        "" or "windows" => 0,
-        "windows-property" or "windows-battery" or "ble-bas" or "bluetooth-bas" or "xinput" or "winrt-battery" or "battery-report" => 1,
-        _ => source.StartsWith("windows", StringComparison.OrdinalIgnoreCase) ? 1 : 2
-    };
     private static int NameQuality(PeripheralDeviceSnapshot item) => item.NameQuality != 0 ? item.NameQuality :
         item.Name.StartsWith("Logitech HID++ ", StringComparison.Ordinal) ||
         item.Name is "Peripheral" or "HID Keyboard Device" or "HID-compliant mouse" or "USB Input Device" ? 1 : 10;
@@ -439,7 +430,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
     {
         if (existing is not null && incoming.Source == "rog_omni_keyboard" &&
             (existing.Source == incoming.Source || existing.ModelIdentity is not null) &&
-            incoming.ModelIdentity is null && !incoming.ModelIdentityConfirmed && (discovery || !HasReading(incoming)))
+            incoming.ModelIdentity is null && !incoming.ModelIdentityConfirmed && (discovery || !incoming.HasReading))
             return incoming with { ModelIdentity = existing.ModelIdentity,
                 Name = incoming.Name == "ROG Omni keyboard" ? existing.Name : incoming.Name,
                 NameQuality = incoming.Name == "ROG Omni keyboard" ? existing.NameQuality : incoming.NameQuality };
@@ -457,7 +448,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         if (modelChanged && (preserveMetadata || older)) return existing;
         if (existing.Identity is { } oldIdentity && incoming.Identity is { } newIdentity &&
             PeripheralIdentityResolver.Conflicts(oldIdentity, newIdentity)) return preserveMetadata ? existing : incoming;
-        if ((!HasReading(incoming) || older) && !modelChanged)
+        if ((!incoming.HasReading || older) && !modelChanged)
         {
             var batteries = existing.Batteries.Select(old =>
                 !older && incoming.Batteries.FirstOrDefault(value => value.Role == old.Role && value.Charging.HasValue) is { } status
@@ -500,12 +491,11 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         }
         var historical = _historical.Select(_resolver.ResolveId).ToArray();
         _historical.Clear(); _historical.UnionWith(historical);
-        foreach (var (key, reading) in _readings.ToArray())
+        foreach (var id in _readings.Keys.ToArray())
         {
-            var survivor = _resolver.ResolveId(key.Id);
-            if (survivor == key.Id) continue;
-            _readings.Remove(key);
-            StoreReadingLocked(survivor, reading);
+            var survivor = _resolver.ResolveId(id);
+            if (survivor == id || !_readings.Remove(id, out var losing)) continue;
+            foreach (var sample in losing.Export()) ReadingsFor(survivor).Merge(sample);
         }
         var identities = _identities.ToArray(); _identities.Clear();
         foreach (var (id, evidence) in identities)
@@ -522,41 +512,17 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         _cacheDirty = true;
     }
 
-    private void StoreReadingLocked(string id, CachedReading incoming)
+    private PeripheralReadings ReadingsFor(string id)
     {
-        var key = (id, incoming.Reading.Role);
-        if (!_readings.ContainsKey(key) && _readings.Keys.Count(k => k.Id == id) >= 8) return;
-        if (!_readings.TryGetValue(key, out var old)) { _readings[key] = incoming; return; }
-        var merged = old;
-        var freshValue = HasValue(incoming.Reading) && IsCurrent(incoming.UpdatedAt, incoming.Source, old.UpdatedAt, old.Source);
-        if (freshValue)
-            merged = merged with { Reading = incoming.Reading with { Charging = old.Reading.Charging },
-                UpdatedAt = incoming.UpdatedAt, Source = incoming.Source };
-        var chargingAt = incoming.ChargingUpdatedAt;
-        var chargingSource = incoming.ChargingSource;
-        var hasChargingUpdate = incoming.Reading.Charging.HasValue || chargingAt.HasValue || chargingSource.Length > 0;
-        if (!hasChargingUpdate && freshValue && incoming.Source == old.ChargingSource)
-        {
-            hasChargingUpdate = true; chargingAt = incoming.UpdatedAt; chargingSource = incoming.Source;
-        }
-        if (hasChargingUpdate && IsCurrent(chargingAt, chargingSource,
-            old.ChargingUpdatedAt, old.ChargingSource))
-            merged = merged with { Reading = merged.Reading with { Charging = incoming.Reading.Charging },
-                ChargingUpdatedAt = chargingAt, ChargingSource = chargingSource };
-        _readings[key] = merged;
+        if (!_readings.TryGetValue(id, out var readings)) _readings[id] = readings = new();
+        return readings;
     }
-
-    private static bool HasValue(PeripheralBatteryReading reading) => reading.Percentage.HasValue ||
-        !string.IsNullOrWhiteSpace(reading.LevelText);
-    private static bool IsCurrent(DateTimeOffset? at, string source, DateTimeOffset? previousAt, string previousSource) =>
-        !(previousAt.HasValue && (!at.HasValue || previousAt > at) ||
-            previousAt == at && SourcePriority(previousSource) > SourcePriority(source));
 
     private void TrimStateLocked()
     {
         var retained = _devices.Keys.Concat(_routes.Values).ToHashSet(StringComparer.Ordinal);
         foreach (var id in _identities.Keys.Where(id => !retained.Contains(id)).ToArray()) _identities.Remove(id);
-        foreach (var key in _readings.Keys.Where(k => !retained.Contains(k.Id)).ToArray()) _readings.Remove(key);
+        foreach (var id in _readings.Keys.Where(id => !retained.Contains(id)).ToArray()) _readings.Remove(id);
     }
 
     private void MergeEndpointLocked(PeripheralDeviceSnapshot incoming, Endpoint endpoint, bool discovery, bool preserveMetadata = false)
@@ -576,28 +542,22 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         {
             // The receiver endpoint is stable across pairing changes. Samples
             // belong to the confirmed target, not to the receiver's USB identity.
-            foreach (var key in _readings.Keys.Where(k => k.Id == id).ToArray()) _readings.Remove(key);
+            _readings.Remove(id);
             if (_devices.TryGetValue(id, out var old))
                 _devices[id] = old with { Name = incoming.Name, NameQuality = incoming.NameQuality,
                     ModelIdentity = incoming.ModelIdentity, ModelIdentityConfirmed = true, Batteries = [], UpdatedAt = null, Stale = true };
         }
         if (existing is { State: "disconnected" } && incoming.State != "disconnected") _attempts.Remove(endpoint);
         _endpoints[endpoint] = RetainEndpointSample(existing, incoming, discovery, preserveMetadata);
-        foreach (var reading in incoming.Batteries.Take(8))
-        {
-            if (!HasValue(reading) && !reading.Charging.HasValue) continue;
-            StoreReadingLocked(id, new() { Reading = reading,
-                UpdatedAt = HasValue(reading) ? incoming.UpdatedAt : null, Source = HasValue(reading) ? incoming.Source : "",
-                ChargingUpdatedAt = reading.Charging.HasValue ? incoming.UpdatedAt : null,
-                ChargingSource = reading.Charging.HasValue ? incoming.Source : "" });
-        }
+        if (incoming.Batteries.Length > 0) ReadingsFor(id).Observe(endpoint, incoming);
         RebuildEntityLocked(id);
         _cacheDirty = true;
     }
 
     private void RebuildEntityLocked(string id)
     {
-        var endpoints = _routes.Where(p => p.Value == id).Select(p => _endpoints[p.Key]).ToArray();
+        var keys = _routes.Where(p => p.Value == id).Select(p => p.Key).ToArray();
+        var endpoints = keys.Select(e => _endpoints[e]).ToArray();
         var old = _devices.GetValueOrDefault(id);
         if (endpoints.Length == 0)
         {
@@ -613,18 +573,17 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                 .ThenBy(d => d.UpdatedAt).FirstOrDefault();
             if (unused is null) return;
             _devices.Remove(unused.Id); _identities.Remove(unused.Id); _historical.Remove(unused.Id);
-            foreach (var key in _readings.Keys.Where(k => k.Id == unused.Id).ToArray()) _readings.Remove(key);
+            _readings.Remove(unused.Id);
         }
         var metadata = endpoints.Concat(old is null ? [] : new[] { old }).ToArray();
         var model = endpoints.Where(d => d.Source == "rog_omni_keyboard" && d.ModelIdentity is not null)
             .OrderByDescending(d => d.ModelIdentityConfirmed).FirstOrDefault();
         var name = model is { ModelIdentityConfirmed: true } ? model : metadata.OrderByDescending(NameQuality).First();
         var kind = metadata.OrderByDescending(KindQuality).First();
-        var preferred = endpoints.OrderByDescending(d => d.CanRead).ThenByDescending(d => SourcePriority(d.Source))
+        var preferred = endpoints.OrderByDescending(d => d.State == "online").ThenByDescending(d => d.CanRead)
+            .ThenByDescending(d => PeripheralReadings.Priority(d.Source))
             .ThenBy(d => d.Source, StringComparer.Ordinal).First();
-        var readings = _readings.Where(p => p.Key.Id == id).Select(p => p.Value).ToArray();
-        var latest = readings.Where(r => HasValue(r.Reading)).OrderByDescending(r => r.UpdatedAt)
-            .ThenByDescending(r => SourcePriority(r.Source)).FirstOrDefault();
+        var readings = _readings.GetValueOrDefault(id)?.Present(keys, _endpoints);
         var online = endpoints.Any(d => d.State == "online");
         _devices[id] = preferred with
         {
@@ -633,20 +592,11 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
             Brand = metadata.FirstOrDefault(d => d.Brand.Length > 0)?.Brand ?? "",
             CanRead = endpoints.Any(d => d.CanRead),
             State = online ? "online" : endpoints.Any(d => d.State == "unavailable") ? "unavailable" : "disconnected",
-            Stale = !online || !endpoints.Any(d => d.State == "online" && !d.Stale && HasReading(d)),
-            Batteries = readings.Select(r => r.Reading).ToArray(), UpdatedAt = latest?.UpdatedAt,
-            Source = latest?.Source ?? preferred.Source,
+            Stale = readings?.Stale ?? true,
+            Batteries = readings?.Batteries ?? [], UpdatedAt = readings?.UpdatedAt,
+            Source = readings?.Source ?? preferred.Source,
             Compatibility = endpoints.Any(d => d.Compatibility == "implemented") ? "implemented" : preferred.Compatibility
         };
-    }
-
-    private sealed record CachedReading
-    {
-        public PeripheralBatteryReading Reading { get; init; } = new();
-        public DateTimeOffset? UpdatedAt { get; init; }
-        public string Source { get; init; } = "";
-        public DateTimeOffset? ChargingUpdatedAt { get; init; }
-        public string ChargingSource { get; init; } = "";
     }
 
     private void PublishLocked(bool refreshing, string error)
@@ -657,12 +607,12 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         // but expose only devices with a battery source or an explicit selection.
         var devices = _devices.Values.Where(d => !_historical.Contains(d.Id) || _taskbar.Contains(d.Id) ||
             _settings.CardVisibility.GetValueOrDefault(d.Id)).Where(d =>
-            d.CanRead || HasReading(d) || d.Compatibility == "extension" ||
+            d.CanRead || d.HasReading || d.Compatibility == "extension" ||
             _taskbar.Contains(d.Id) || _settings.CardVisibility.GetValueOrDefault(d.Id)).Select(d => d with
         {
             Brand = d.Brand.Length > 0 ? d.Brand : PeripheralIdentity.Brand(d.Name, source: d.Source),
             ShowInCard = _settings.CardVisibility.TryGetValue(d.Id, out var visible) ? visible :
-                HasReading(d) || (d is { CanRead: true, State: "online" } && SupportsBattery(d))
+                d.HasReading || (d is { CanRead: true, State: "online" } && SupportsBattery(d))
         }).OrderBy(d => rank.GetValueOrDefault(d.Id, int.MaxValue)).ThenBy(d => d.Kind, StringComparer.Ordinal)
             .ThenBy(d => d.Name, StringComparer.Ordinal).ThenBy(d => d.Id, StringComparer.Ordinal).ToArray();
         var next = new PeripheralBatterySnapshot { Mode = _settings.Mode, HideDisconnected = _settings.HideDisconnected,
@@ -683,7 +633,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
     {
         public PeripheralDeviceSnapshot Device { get; init; } = new();
         public PeripheralIdentityEvidence[] Evidence { get; init; } = [];
-        public CachedReading[] Readings { get; init; } = [];
+        public PeripheralReadings.Sample[] Readings { get; init; } = [];
         public bool Historical { get; init; }
         public int NameQuality { get; init; }
         public int KindQuality { get; init; }
@@ -721,7 +671,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                     // The on-demand card opens before discovery starts. A previously online
                     // reading is unconfirmed until discovery, not evidence of a disconnect.
                     var pending = !entry.Historical && entry.Device.State is "online" or "sleeping" &&
-                        SupportsBattery(entry.Device) && HasReading(entry.Device);
+                        SupportsBattery(entry.Device) && entry.Device.HasReading;
                     _devices[id] = entry.Device with { Id = id, State = pending ? "unavailable" : "disconnected",
                         Stale = true, CanRead = false,
                         NameQuality = entry.NameQuality, KindQuality = entry.KindQuality };
@@ -730,16 +680,17 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                     var readings = (entry.Readings ?? []).Where(r => r is not null && r.Reading is not null &&
                         r.Reading.Role is { Length: > 0 and <= 64 } && (r.Reading.Percentage is null or >= 0 and <= 100) &&
                         (r.Reading.LevelText?.Length ?? 0) <= 128 && r.Source is not null && r.ChargingSource is not null)
-                        .Take(8).Select(r => r with
+                        .Take(PeripheralReadings.MaximumRoles).Select(r => r with
                         {
                             ChargingUpdatedAt = r.ChargingUpdatedAt ?? (r.Reading.Charging.HasValue ? r.UpdatedAt : null),
                             ChargingSource = r.ChargingSource.Length > 0 ? r.ChargingSource : r.Source
                         }).ToArray();
-                    foreach (var reading in readings.Length > 0 ? readings : entry.Device.Batteries.Select(b =>
-                        new CachedReading { Reading = b, UpdatedAt = HasValue(b) ? entry.Device.UpdatedAt : null,
-                            Source = entry.Device.Source, ChargingUpdatedAt = b.Charging.HasValue ? entry.Device.UpdatedAt : null,
-                            ChargingSource = b.Charging.HasValue ? entry.Device.Source : "" }).ToArray())
-                        StoreReadingLocked(id, reading);
+                    var history = ReadingsFor(id);
+                    if (readings.Length > 0)
+                        foreach (var reading in readings) history.Merge(reading);
+                    else
+                        foreach (var battery in entry.Device.Batteries)
+                            history.Merge(PeripheralReadings.Sample.From(entry.Device, battery, null));
                 }
                 PublishLocked(false, "");
             }
@@ -758,7 +709,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
             {
                 Device = d, Evidence = _identities.GetValueOrDefault(d.Id, []), Historical = _historical.Contains(d.Id),
                 NameQuality = NameQuality(d), KindQuality = KindQuality(d),
-                Readings = _readings.Where(p => p.Key.Id == d.Id).Select(p => p.Value).ToArray()
+                Readings = _readings.GetValueOrDefault(d.Id)?.Export() ?? []
             }).ToArray() };
             _cacheDirty = false;
             _nextCacheWrite = _clock.GetUtcNow().AddMinutes(5);

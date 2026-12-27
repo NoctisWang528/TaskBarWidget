@@ -803,6 +803,59 @@ public sealed class PeripheralBatteryServiceTests
         Assert.Equal(19, service.Snapshot.Devices[0].Batteries[0].Percentage);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EqualQualityProtocolTiesAreIndependentOfEnumerationOrder(bool reversed)
+    {
+        var at = DateTimeOffset.UtcNow;
+        var a = Device() with { Identity = new() { BluetoothAddress = "112233445566" }, Source = "hidpp20", UpdatedAt = at,
+            Batteries = [new() { Percentage = 43, Charging = false }] };
+        var b = a with { Id = PeripheralIdentity.FromKey("second"), Source = "vigil-watt:MouseBattery",
+            Batteries = [new() { Percentage = 82, Charging = true }] };
+        var first = new FakeProvider { DiscoveryResult = a, Result = a };
+        var second = new FakeProvider { DiscoveryResult = b, Result = b };
+        await using var service = new PeripheralBatteryService(reversed ? [second, first] : [first, second], null);
+        service.SetTaskbarDemand([Id]); service.Start();
+        await Until(() => first.ReadCalls == 1 && second.ReadCalls == 1 && !service.Snapshot.Refreshing);
+        var merged = Assert.Single(service.Snapshot.Devices);
+        Assert.Equal("hidpp20", merged.Source);
+        Assert.Equal(a.Batteries, merged.Batteries);
+        second.Notify(b with { UpdatedAt = at.AddSeconds(1) });
+        Assert.Equal(b.Batteries, service.Snapshot.Devices[0].Batteries);
+    }
+
+    [Theory]
+    [InlineData("disconnected")]
+    [InlineData("unavailable")]
+    public async Task LosingOneEndpointDoesNotRefreshItsPartsThroughASibling(string state)
+    {
+        var at = DateTimeOffset.UtcNow;
+        var one = Device() with { Identity = new() { BluetoothAddress = "112233445566" }, Source = "bluetooth-bas", UpdatedAt = at,
+            Batteries = [new() { Role = "left", Percentage = 0 }] };
+        var two = one with { Id = PeripheralIdentity.FromKey("second"), Source = "vendor", UpdatedAt = at.AddSeconds(1),
+            Batteries = [new() { Role = "left", Percentage = 80, Charging = true },
+                         new() { Role = "case", Percentage = 50, Charging = true }] };
+        var a = new FakeProvider { DiscoveryResult = one, Result = one };
+        var b = new FakeProvider { DiscoveryResult = two, Result = two };
+        await using var service = new PeripheralBatteryService([a, b], null);
+        service.SetTaskbarDemand([Id]); service.Start();
+        await Until(() => a.ReadCalls == 1 && b.ReadCalls == 1 && !service.Snapshot.Refreshing);
+        Assert.Equal(2, service.Snapshot.Devices[0].Batteries.Length);
+        b.Notify(two with { State = state, Stale = true, Batteries = [] });
+        var remaining = Assert.Single(service.Snapshot.Devices);
+        Assert.False(remaining.Stale);
+        Assert.Equal(one.Batteries, remaining.Batteries);
+        Assert.Equal(one.Source, remaining.Source);
+        Assert.Equal(one.UpdatedAt, remaining.UpdatedAt);
+        a.Notify(one with { State = "disconnected", Stale = true, Batteries = [] });
+        Assert.True(service.Snapshot.Devices[0].Stale);
+        Assert.Contains(service.Snapshot.Devices[0].Batteries, x => x.Role == "case" && x.Percentage == 50);
+        b.Notify(two with { UpdatedAt = at.AddSeconds(2) });
+        Assert.False(service.Snapshot.Devices[0].Stale);
+        Assert.Equal(two.Batteries, service.Snapshot.Devices[0].Batteries);
+    }
+
     [Fact]
     public async Task NewSettingsWrittenDuringDiscoveryWinAliasMigration()
     {
@@ -858,6 +911,7 @@ public sealed class PeripheralBatteryServiceTests
                 var merged = Assert.Single(restored.Snapshot.Devices);
                 Assert.Equal(Id, merged.Id); Assert.Equal(Id, restored.ResolveId(other));
                 Assert.Equal(at.AddSeconds(5), merged.UpdatedAt);
+                Assert.True(merged.Stale); // left is still an unconfirmed cache sample
                 Assert.Equal(39, merged.Batteries.Single(b => b.Role == "left").Percentage);
                 Assert.Equal(58, merged.Batteries.Single(b => b.Role == "right").Percentage);
                 Assert.Equal(new[] { other }, replacement.ReadIds);
@@ -1033,6 +1087,8 @@ public sealed class PeripheralBatteryServiceTests
             using (var saved = JsonDocument.Parse(await File.ReadAllTextAsync(cache)))
             {
                 var role = saved.RootElement.GetProperty("devices")[0].GetProperty("readings")[0];
+                Assert.False(role.TryGetProperty("valueOwner", out _));
+                Assert.False(role.TryGetProperty("chargingOwner", out _));
                 Assert.Equal(at, role.GetProperty("updatedAt").GetDateTimeOffset());
                 Assert.Equal(at.AddSeconds(10), role.GetProperty("chargingUpdatedAt").GetDateTimeOffset());
             }
