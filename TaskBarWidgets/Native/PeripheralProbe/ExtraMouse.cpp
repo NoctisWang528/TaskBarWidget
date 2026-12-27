@@ -356,6 +356,53 @@ std::optional<Reading> Battery(const Candidate& c,const Bytes& b)
     {if((b[4]!=0&&b[4]!=6)||b[5]||b[6]||b[7]==0xff||b[7]==0xfe||b[9]||!std::any_of(b.begin()+8,b.begin()+14,[](unsigned char x){return x!=0;}))return {};value=b[8];}
     if(value>100)return {};r.percentage=int(value);return r;
 }
+// One Bragi receiver can serve several peripherals. A failed identity
+// lookup must not turn an ambiguous pairing into a unique mouse.
+template<class Property>
+std::optional<Reading> BragiBattery(Property property)
+{
+    constexpr unsigned vendor=0x1b1c, product=0x1b4c;
+    const auto present=property(0,0x36);
+    if(!present||*present>255||!(*present&0xfe))return {};
+    unsigned mouse=0;
+    for(unsigned slot=1;slot<=7;++slot)
+    {
+        if(!(*present&(1u<<slot)))continue;
+        const auto vid=property(slot,0x11);
+        if(!vid)return {};
+        if(*vid!=vendor)continue;
+        const auto pid=property(slot,0x12);
+        if(!pid)return {};
+        if(*pid!=product)continue;
+        if(mouse)return {};
+        mouse=slot;
+    }
+    if(!mouse)return {};
+    const auto first=property(mouse,0x0f);
+    if(!first||*first>1000||property(mouse,0x0f)!=first)return {};
+    if(property(mouse,0x11)!=vendor||property(mouse,0x12)!=product||property(0,0x36)!=present)return {};
+    Reading result;
+    result.percentage=static_cast<int>(*first/10);
+    return result;
+}
+
+std::optional<int> FinalmouseEstimate(int mv)
+{
+    if(mv<2500||mv>4600)return {};
+    static constexpr std::pair<int,int> knots[]={
+        {3000,0},{3620,5},{3660,10},{3740,25},{3880,50},{4170,75},{4380,100}
+    };
+    if(mv<=knots[0].first)return 0;
+    for(size_t i=1;i<std::size(knots);++i)
+    {
+        const auto [high,upper]=knots[i];
+        if(mv>high)continue;
+        const auto [low,lower]=knots[i-1];
+        return lower+(mv-low)*(upper-lower)/(high-low);
+    }
+    return 100;
+}
+
 struct Session
 {
     const Candidate& c;const std::function<void()>& progress;hid_device* h=nullptr;ULONGLONG deadline;unsigned packageSize=65;
@@ -563,15 +610,11 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
     };
     if(!identify())return {};
     if(p=="corsair_bragi")
-    {
-        auto property=[&](unsigned child,unsigned key)->std::optional<unsigned>{auto b=s.Exchange(key,child);if(!b)return {};return (*b)[0]|(unsigned((*b)[1])<<8)|(unsigned((*b)[2])<<16);};
-        auto present=property(0,0x36);if(!present||*present>255||!(*present&0xfe))return {};
-        unsigned selected=0;for(unsigned slot=1;slot<=7;++slot)if(*present&(1u<<slot))
-        {auto vid=property(slot,0x11),pid=property(slot,0x12);if(vid==0x1b1c&&pid==0x1b4c){if(selected)return {};selected=slot;}}
-        if(!selected)return {};auto a=property(selected,0x0f),b=property(selected,0x0f);
-        if(!a||!b||a!=b||*b>1000||property(selected,0x11)!=0x1b1c||property(selected,0x12)!=0x1b4c||property(0,0x36)!=present)return {};
-        Reading r;r.percentage=int(*b/10);return r;
-    }
+        return BragiBattery([&](unsigned slot,unsigned key)->std::optional<unsigned>{
+            auto response=s.Exchange(key,slot);
+            if(!response||response->size()!=3)return {};
+            return U16(*response,0)|(unsigned((*response)[2])<<16);
+        });
     if(p=="ajazz_159p_legacy"&&!s.Send(Request(c,0,0),Mode::Feature))return {};
     std::optional<Reading> result;
     for(unsigned round=0;round<2;++round)
@@ -593,10 +636,11 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
             if(b){if((*b)[0]>100)return {};r.percentage=(*b)[0];}
             else if(Route(c)==4)
             {
-                b=s.Exchange(5);if(!b)return {};unsigned mv=U16(*b,0);if(mv<2500||mv>4600)return {};
-                static const std::pair<int,int> knots[]={{3000,0},{3620,5},{3660,10},{3740,25},{3880,50},{4170,75},{4380,100}};
-                int percent=mv>=4380?100:0;for(unsigned i=1;i<std::size(knots);++i)if(mv>=knots[i-1].first&&mv<knots[i].first)percent=knots[i-1].second+(int(mv)-knots[i-1].first)*(knots[i].second-knots[i-1].second)/(knots[i].first-knots[i-1].first);
-                r.percentage=percent;r.estimated=true;
+                b=s.Exchange(5);
+                if(!b||b->size()!=2)return {};
+                r.percentage=FinalmouseEstimate(static_cast<int>(U16(*b,0)));
+                if(!r.percentage)return {};
+                r.estimated=true;
             }
             else return {};
             auto charge=s.Exchange(0x25);if(charge&&(*charge)[0]<=1)r.charging=(*charge)[0]==1;
@@ -616,6 +660,38 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
 void OfflineSelfTests()
 {
     auto check=[](bool value,const char* message){if(!value)throw std::runtime_error(message);};
+    check(!FinalmouseEstimate(2499)&&!FinalmouseEstimate(4601)&&
+        FinalmouseEstimate(2500)==0&&FinalmouseEstimate(3620)==5&&FinalmouseEstimate(3660)==10&&
+        FinalmouseEstimate(3740)==25&&FinalmouseEstimate(3810)==37&&FinalmouseEstimate(3880)==50&&
+        FinalmouseEstimate(4170)==75&&FinalmouseEstimate(4380)==100&&FinalmouseEstimate(4600)==100,
+        "Finalmouse voltage range and interpolation");
+    int last=-1;
+    for(int mv=2500;mv<=4600;++mv)
+    {
+        auto value=FinalmouseEstimate(mv);
+        check(value&&*value>=last&&*value<=100,"Finalmouse voltage monotonicity");
+        last=*value;
+    }
+    auto bragi=[&](unsigned slotMask,unsigned level,const char* scenario){
+        unsigned masks=0,levels=0;
+        const std::string test=scenario;
+        auto reading=BragiBattery([&](unsigned slot,unsigned key)->std::optional<unsigned>{
+            if(!slot&&key==0x36)return ++masks==2&&test=="unplug"?0u:slotMask;
+            if(slot==1&&test=="unidentified")return {};
+            if(key==0x11)return 0x1b1cu;
+            if(key==0x12)return (slot==1&&test!="two")||(levels&&test=="changed")?0x1234u:0x1b4cu;
+            check(key==0x0f&&slot==3,"Bragi queried the wrong slot");
+            return ++levels==2&&test=="unstable"?level+1:level;
+        });
+        if(test=="unidentified"||test=="two")check(levels==0,"ambiguous Bragi target queried");
+        return reading;
+    };
+    const auto empty=bragi(10,0,"valid"),full=bragi(10,1000,"valid"),fraction=bragi(10,759,"valid");
+    check(empty&&empty->percentage==0&&full&&full->percentage==100&&fraction&&fraction->percentage==75,
+        "Bragi permille conversion");
+    for(auto scenario:{"unidentified","two","unplug","changed","unstable"})
+        check(!bragi(10,750,scenario),"Bragi ambiguous or changed target accepted");
+    check(!bragi(0,750,"valid")&&!bragi(256,750,"valid")&&!bragi(10,1001,"valid"),"Bragi invalid bounds");
     for(unsigned pid:{0x1870,0x1871,0x1872,0x1874,0x1876,0x186c})
     {
         Candidate mouse;mouse.vid=0x24ae;mouse.pid=pid;mouse.mi=1;mouse.page=0xff00;mouse.usage=0x0e;

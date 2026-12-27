@@ -29,7 +29,7 @@ $commands = @(
 )
 foreach ($unit in @('Protocol.cpp', 'ExtraKeyboard.cpp', 'KeyboardAdvanced.cpp', 'HeadsetController.cpp', 'ExtraMouse.cpp', 'Special.cpp', 'Probe.cpp', 'tests\SelfTests.cpp')) {
     $object = Join-Path $objectDirectory ([IO.Path]::GetFileNameWithoutExtension($unit) + '.obj')
-    $commands += ('cl /nologo /c /std:c++17 /O2 /Gy /MT /EHsc /W4 /utf-8 /DUNICODE /D_UNICODE /DHID_API_NO_EXPORT_DEFINE /I"' + (Join-Path $hidapi 'hidapi') + '" "' + (Join-Path $source $unit) + '" /Fo"' + $object + '"')
+    $commands += ('cl /nologo /c /std:c++17 /O2 /Gy /MT /EHsc /W4 /we4018 /we4244 /we4389 /we4456 /utf-8 /DUNICODE /D_UNICODE /DHID_API_NO_EXPORT_DEFINE /I"' + (Join-Path $hidapi 'hidapi') + '" "' + (Join-Path $source $unit) + '" /Fo"' + $object + '"')
     $commands += 'if errorlevel 1 exit /b %errorlevel%'
 }
 $objects = @('hid', 'yyjson', 'Protocol', 'ExtraKeyboard', 'KeyboardAdvanced', 'HeadsetController', 'ExtraMouse', 'Special', 'Probe', 'SelfTests') | ForEach-Object { '"' + (Join-Path $objectDirectory ($_ + '.obj')) + '"' }

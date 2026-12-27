@@ -947,7 +947,7 @@ void OfflineSelfTests()
         "Omni discovery cannot expose a generic HID collection or claim a paired model");
     omni = Packet(64, {1, 0xa0, 0, 0, 0, 0x42, 0x1b});
     const auto extremeModel = OmniIdentity(omni, omniDevice.pid);
-    check(extremeModel == 0x1b42, "Omni Azoth Extreme paired model");
+    check(extremeModel == 0x1b42u, "Omni Azoth Extreme paired model");
     power = Packet(64, {2, 0x12, 1}); power[6] = 100;
     auto namedPower = OmniBattery(power, omniDevice.pid, *extremeModel);
     check(namedPower && namedPower->percentage == 100, "Omni Azoth Extreme battery uses the standard model field");
