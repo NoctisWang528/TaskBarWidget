@@ -693,7 +693,7 @@ namespace
     void CheckPeripheralValueWidth(Graphics& graphics, float width)
     {
         for (const auto* family : {L"Microsoft YaHei UI", L"Segoe UI"})
-        for (const auto* value : {L"右 ≈85%", L"右 ≈100%", L"左 100%", L"盒 100%", L"右 0%"})
+        for (const auto* value : {L"右 ≈85%", L"右 ≈100%", L"左 100%", L"盒 100%", L"右 0%", L"#1 100%", L"#2 ≈85%"})
         {
             // The renderer reserves ten DIP for the eight-DIP charging vector and
             // its gap. Measure the remaining real two-column tile width in DWrite.
@@ -811,6 +811,29 @@ namespace
                 Compare(updated, charged, scale, label + " case only", details, 0, caseArc);
                 Require(changedIn(updated, charged, caseArc) > 4, label + ": missing charging case progress");
                 Compare(charged, render(withCase, 0, {111, 7}), scale, label + " three segments, atlas", {}, 1);
+
+                auto numbered = snapshot;
+                auto& cells = numbered.peripheralBattery.devices[2].batteries;
+                cells = {{L"battery1", 100}, {L"battery 2", 30}};
+                const auto both = render(numbered);
+                cells[0].percentage.reset();
+                const auto silent = render(numbered);
+                const auto firstArc = D2D1::RectF(287, 51, 312.5f, 99);
+                const auto secondArc = D2D1::RectF(314, 51, 338, 99);
+                Require(changedIn(both, silent, firstArc) > 4 && !changedIn(both, silent, secondArc),
+                    label + ": only the first numbered battery arc should change");
+                Require(both.regions.Find(612)->name.find(L"电池 1 100%") != std::wstring::npos &&
+                    both.regions.Find(612)->name.find(L"电池 2 30%") != std::wstring::npos,
+                    label + ": numbered battery accessibility labels");
+                Compare(silent, render(numbered, 0, {111, 7}), scale, label + " numbered segments, atlas", {}, 1);
+                cells.push_back({L"battery3", 0});
+                cells.push_back({L"battery4", 75});
+                const auto emptyThird = render(numbered);
+                cells[2].percentage = 100;
+                const auto fullThird = render(numbered);
+                Require(changedIn(emptyThird, fullThird, D2D1::RectF(287, 76, 312, 99)) > 4 &&
+                    !changedIn(emptyThird, fullThird, D2D1::RectF(314, 76, 338, 99)),
+                    label + ": numbered sectors must match their label columns");
             }
             auto refreshing = snapshot; refreshing.peripheralBattery.refreshing = true;
             const auto busy = render(refreshing);
@@ -1296,6 +1319,21 @@ void WritePeripheralPreviews(Cards::Graphics& graphics, const wchar_t* directory
     for (bool dark : {false, true})
     {
         const std::wstring theme = dark ? L"dark" : L"light";
+        auto numbered = snapshot;
+        numbered.peripheralBattery.devices[0].kind = L"gamepad";
+        numbered.peripheralBattery.devices[0].name = L"无线手柄";
+        numbered.peripheralBattery.devices[0].brand.clear();
+        numbered.peripheralBattery.devices[0].batteries = {{L"battery1", 35}, {L"battery2", 30}};
+        numbered.peripheralBattery.devices[1].name = L"组合键盘";
+        numbered.peripheralBattery.devices[1].brand.clear();
+        numbered.peripheralBattery.devices[1].batteries = {{L"battery 1", 100}, {L"battery 2", 5, L"", false, true},
+            {L"battery 3", std::nullopt}, {L"battery 4", 65}};
+        for (const auto* mode : {L"compact", L"detailed"})
+        {
+            numbered.peripheralBattery.mode = mode;
+            const auto frame = Render(graphics, Kind::PeripheralBattery, numbered, dark, 1.5f, {});
+            WritePng(graphics, frame, folder / (L"numbered-" + std::wstring(mode) + L"-" + theme + L".png"), 1.5f);
+        }
         auto rows = snapshot;
         rows.peripheralBattery.mode = L"detailed";
         for (int count = 4; count >= 1; --count)

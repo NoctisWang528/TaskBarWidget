@@ -61,7 +61,9 @@ namespace Cards::Paint
         {
             if (device.batteries.size() == 1 && PeripheralTaskbar::PartLabel(device.batteries.front().role, true).empty())
                 return &device.batteries.front();
-            for (const auto& battery : device.batteries) if (battery.role == L"main") return &battery;
+            for (const auto& battery : device.batteries)
+                if ((battery.role == L"main" || battery.role == L"primary") &&
+                    (battery.percentage || !battery.levelText.empty())) return &battery;
             return nullptr; // Independent roles never become an averaged/maximum device percentage.
         }
 
@@ -177,15 +179,42 @@ namespace Cards::Paint
 
             // Keep both ears on their own side and the case below them.
             // A missing part has no fill. Never synthesize an overall percentage.
+            if (primary) { segment(primary, 0, 360); return; }
             const PeripheralBatteryReading *left{}, *right{}, *caseBattery{};
-            if (!primary)
+            for (const auto& part : device.batteries)
+            {
+                if (part.role == L"left") left = &part;
+                else if (part.role == L"right") right = &part;
+                else if (part.role == L"case") caseBattery = &part;
+            }
+            if (!left && !right)
+            {
+                // Independent numbered batteries have fixed sectors. Missing
+                // slots stay empty and duplicate numbers never paint over one another.
+                const PeripheralBatteryReading* slots[8]{};
+                unsigned count = 0;
                 for (const auto& part : device.batteries)
                 {
-                    if (part.role == L"left") left = &part;
-                    else if (part.role == L"right") right = &part;
-                    else if (part.role == L"case") caseBattery = &part;
+                    auto n = PeripheralTaskbar::PartNumber(part.role);
+                    if (!n || slots[n - 1]) return;
+                    slots[n - 1] = &part;
+                    count = std::max(count, n);
                 }
-            if (!left && !right) { segment(primary, 0, 360); return; }
+                if (count > 3)
+                {
+                    // Top and bottom rows both run left-to-right, just like the labels.
+                    const unsigned columns = (count + 1) / 2;
+                    const float arc = 360.f / count;
+                    const float origin = -.5f * columns * arc;
+                    for (unsigned i = 0; i < count; ++i)
+                    {
+                        const unsigned sector = i < columns ? i : columns + count - i - 1;
+                        segment(slots[i], origin + sector * arc + 4, arc - 8);
+                    }
+                    return;
+                }
+                left = slots[0]; right = slots[1]; caseBattery = slots[2];
+            }
             const float span = caseBattery ? 112.f : 172.f;
             segment(left, -4, -span);
             segment(right, 4, span);
@@ -301,8 +330,10 @@ namespace Cards::Paint
                 auto role = PeripheralTaskbar::PartLabel(battery.role, true);
                 if (multiple && role.empty()) role = L"主";
                 const auto value = Value(battery);
+                accessible += L", " + (role.empty() ? value : role + L" " + value);
+                if (multiple && PeripheralTaskbar::PartNumber(battery.role))
+                    role = std::wstring(L"#") + battery.role.back();
                 const auto label = role.empty() ? value : role + L" " + value;
-                accessible += L", " + label;
                 accessible += !battery.charging.has_value() ? L", 充电状态未知" :
                     *battery.charging ? L", 充电中" : L", 未充电";
 
@@ -330,6 +361,9 @@ namespace Cards::Paint
                 auto rect = Draw::Rect(cellLeft + 1, top, cellLeft + cellWidth - 1, top + rowHeight);
                 if (detailed)
                 {
+                    const auto column = index % columns;
+                    if (column) rect.left += 5;
+                    if (column + 1 < columns) rect.right -= 5;
                     const float labelWidth = std::min(24.f, cellWidth * .28f);
                     fittedText(role, 11, 400, palette.secondary,
                         Draw::Rect(rect.left, top, rect.left + labelWidth, rect.bottom), DWRITE_TEXT_ALIGNMENT_CENTER);
