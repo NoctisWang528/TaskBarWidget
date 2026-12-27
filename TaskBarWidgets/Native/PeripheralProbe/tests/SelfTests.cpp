@@ -79,6 +79,49 @@ void AtkNkFf05Tests()
     Bytes expected{8,0x7d,0x72,2,0,0,7,1}; expected.resize(64);
     Check(BatteryQuery(c).packet == expected, "legacy Nordic wired route preserved");
 }
+void IndependentChargeTests()
+{
+    for (const auto protocol : {Protocol::Sonix, Protocol::Pelta})
+    {
+        auto c = Mouse(protocol);
+        auto primary = BatteryQuery(c, 0).packet, status = BatteryQuery(c, 1).packet;
+        if (protocol == Protocol::Sonix)
+        {
+            primary[1] = status[1] = 1;
+            primary[7] = 78; status[7] = 1;
+        }
+        else { primary[6] = 78; status[5] = 1; }
+        std::string failure;
+        unsigned calls = 0;
+        auto collect = [&](const Bytes& secondary)
+        {
+            calls = 0;
+            return CollectSamples(protocol, 2, failure, [&](unsigned field, unsigned round)
+            {
+                ++calls;
+                Check(field == (calls == 3) && round == (calls == 2), "primary validation must precede status");
+                return Decode(c, field ? secondary : primary, field);
+            });
+        };
+        auto valid = collect(status);
+        Check(calls == 3 && valid && valid->percentage == 78 && valid->charging == true, "independent charge sample");
+        for (const auto& missing : {Bytes{}, BatteryQuery(c, 1).packet, primary})
+        {
+            auto partial = collect(missing);
+            Check(calls == 3 && partial && partial->percentage == 78 && !partial->charging.has_value(),
+                "missing, echoed or mismatched status lost a confirmed battery");
+        }
+        primary.clear();
+        Check(!collect(status) && calls == 1, "charge reply cannot replace missing battery");
+    }
+    std::string failure;
+    auto crossed = CollectSamples(Protocol::MhubV2, 2, failure, [](unsigned, unsigned round)
+    {
+        Reading sample; sample.percentage = 45; sample.peer = round ? "other" : "first";
+        return std::optional<Reading>(sample);
+    });
+    Check(!crossed && failure == "target-changed-during-read", "independent charge path retained peer validation");
+}
 void PassiveReceiverTests()
 {
     const auto fixture = [](unsigned vid, unsigned pid, const char* name, const char* path, bool mouse)
@@ -148,6 +191,7 @@ void Tests()
 {
     AtkNkFf05Tests();
     PassiveReceiverTests();
+    IndependentChargeTests();
     Check(!RequiresInputDrain(Transport::Feature), "feature-only controls never read a nonexistent Input queue");
     Check(!RequiresInputDrain(Transport::Passive) && !RequiresInputDrain(Transport::Standard), "passive and standard transports do not drain input");
     Check(RequiresInputDrain(Transport::Output) && RequiresInputDrain(Transport::ControlOutput) &&

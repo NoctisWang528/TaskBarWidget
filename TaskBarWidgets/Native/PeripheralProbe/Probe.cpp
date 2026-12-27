@@ -657,24 +657,11 @@ std::optional<Reading> Read(Channel& channel, yyjson_val* id, std::set<std::stri
     // Feature reports use a control transfer and need no interrupt-input queue.
     // Feature-only collections can reject ReadFile even though GetFeature works.
     if (RequiresInputDrain(query.transport) && !Drain(hid.value, c.input)) return fail("input-drain-failed");
-    std::optional<Reading> result;
-    for (unsigned round = 0; round < query.samples; ++round)
+    return CollectSamples(c.protocol, query.samples, failure, [&](unsigned field, unsigned round)
     {
         Event(id, "progress", "hid-path:v1|" + c.path);
-        auto next = Exchange(hid.value, c, 0, send && (!once || !round));
-        if (!next) return {};
-        if (next->state == "sleeping") return next;
-        if (result && result->peer != next->peer) return fail("target-changed-during-read");
-        if (c.protocol == Protocol::Sonix || c.protocol == Protocol::Pelta)
-        {
-            Event(id, "progress", "hid-path:v1|" + c.path);
-            auto charge = Exchange(hid.value, c, 1, true);
-            if (!charge || !charge->charging.has_value()) return fail("charging-reply-unconfirmed");
-            next->charging = charge->charging;
-        }
-        result = next;
-    }
-    return result;
+        return Exchange(hid.value, c, field, send && (!once || !round));
+    });
 }
 bool IsHeadsetOrControllerReceiver(const Candidate& c)
 {

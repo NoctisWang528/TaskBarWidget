@@ -454,6 +454,28 @@ static bool Prefix(const Bytes& b, std::initializer_list<unsigned char> prefix)
 }
 static unsigned U16(const Bytes& b, unsigned offset) { return b[offset] | (unsigned(b[offset + 1]) << 8); }
 static Reading Sleep() { Reading r; r.state = "sleeping"; return r; }
+std::optional<Reading> CollectSamples(Protocol protocol, unsigned samples, std::string& failure,
+    const std::function<std::optional<Reading>(unsigned field, unsigned round)>& exchange)
+{
+    std::optional<Reading> result;
+    for (unsigned round = 0; round < samples; ++round)
+    {
+        auto next = exchange(0, round);
+        if (!next || next->state == "sleeping") return next;
+        if (result && result->peer != next->peer)
+        {
+            failure = "target-changed-during-read";
+            return {};
+        }
+        result = std::move(next);
+    }
+    // Sonix and Pelta report charging on a separate register. Its reply
+    // cannot supply a percentage or invalidate the primary measurement.
+    if (result && (protocol == Protocol::Sonix || protocol == Protocol::Pelta))
+        if (auto charge = exchange(1, 0)) result->charging = charge->charging;
+    return result;
+}
+
 std::optional<Reading> Decode(const Candidate& c, const Bytes& raw, unsigned field)
 {
     Bytes b = raw;

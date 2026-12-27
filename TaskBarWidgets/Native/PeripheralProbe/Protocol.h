@@ -68,6 +68,9 @@ const char* ProtocolName(Protocol protocol);
 bool OnceOnly(Protocol protocol);
 bool BeginInitialization(std::set<std::string>& initialized, const std::string& identity, const std::function<void()>& notify);
 Query BatteryQuery(const Candidate& candidate, unsigned field = 0);
+// Validate consecutive primary samples, then query an independent charge flag once.
+std::optional<Reading> CollectSamples(Protocol protocol, unsigned samples, std::string& failure,
+    const std::function<std::optional<Reading>(unsigned field, unsigned round)>& exchange);
 std::optional<Reading> Decode(const Candidate& candidate, const Bytes& packet, unsigned field = 0);
 std::optional<Reading> DecodeHidppBattery(unsigned feature, const Bytes& body, bool precise = true);
 std::string HidppUnitIdentity(const Bytes& body);
