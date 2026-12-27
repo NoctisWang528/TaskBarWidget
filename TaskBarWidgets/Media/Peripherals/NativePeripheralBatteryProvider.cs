@@ -252,7 +252,8 @@ internal sealed class NativePeripheralBatteryProvider(string applicationRoot, bo
                 }
                 var device = new PeripheralDeviceSnapshot { Id = id, Name = name, Kind = item.Kind,
                     Brand = PeripheralIdentity.Brand(item.Name, item.Identity, item.Source),
-                    LegacyIds = legacyIds.ToArray(), Identity = item.IdentityEvidence,
+                    LegacyIds = legacyIds.ToArray(), Identity = vigilWatt ? item.IdentityEvidence :
+                        NativeEvidence(item.Identity, item.IdentityEvidence),
                     NameQuality = item.NameQuality, KindQuality = item.KindQuality,
                     Connection = item.Connection, State = item.State, CanRead = item.CanRead,
                     Batteries = item.Batteries ?? [], UpdatedAt = item.UpdatedAt,
@@ -276,6 +277,27 @@ internal sealed class NativePeripheralBatteryProvider(string applicationRoot, bo
                 result.AddRange(_known.Values.Where(d => !found.Contains(d.Id)).Select(d => d with { State = "unavailable", Stale = true }));
             }
             return result;
+    }
+
+    // SelectUnique adds the path only while duplicate keys are present.
+    // Keep the full channel key (including PID), never the receiver's unit.
+    internal static PeripheralIdentityEvidence? NativeEvidence(string identity, PeripheralIdentityEvidence? evidence)
+    {
+        const string prefix = "hid:v1|serial=";
+        if (evidence is null || string.IsNullOrWhiteSpace(evidence.EndpointPath) ||
+            !string.IsNullOrEmpty(evidence.UnitId) || !string.IsNullOrEmpty(evidence.UnitScope) ||
+            identity.Contains("|unit=", StringComparison.Ordinal) ||
+            !identity.StartsWith(prefix, StringComparison.Ordinal) || identity.IndexOf('|', prefix.Length) <= prefix.Length)
+            return evidence;
+
+        const string suffix = "|endpoint=";
+        var endpoint = identity.IndexOf(suffix, StringComparison.Ordinal);
+        if (endpoint >= 0 && string.IsNullOrWhiteSpace(identity[(endpoint + suffix.Length)..])) return evidence;
+        return evidence with
+        {
+            NativeSerialId = PeripheralIdentity.FromKey(endpoint < 0 ? identity : identity[..endpoint]),
+            SerialCollision = endpoint >= 0
+        };
     }
 
     private void RememberInitialization(string? identity)

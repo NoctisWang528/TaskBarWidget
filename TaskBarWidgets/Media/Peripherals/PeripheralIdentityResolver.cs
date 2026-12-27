@@ -63,7 +63,7 @@ internal sealed class PeripheralIdentityResolver
         {
             if (observation.Device.Identity is not { } evidence) continue;
             var target = ResolveId(observation.Endpoint.Id);
-            if (history.TryGetValue(target, out var remembered) && remembered.Any(e => Conflicts(evidence, e)))
+            if (history.TryGetValue(target, out var remembered) && remembered.Any(e => EntityConflicts(evidence, e)))
             {
                 // Public aliases retain their old physical meaning even when a
                 // provider reuses that raw endpoint. Candidate filtering below
@@ -71,13 +71,24 @@ internal sealed class PeripheralIdentityResolver
                 if (Decisions.Count < 512) Decisions.Add(new(observation.Endpoint.Id, target, "historicalIdentityConflict", false));
             }
         }
-        var nodes = current.Select(o => new Node(o, null,
-                o.Device.Identity is { } evidence ? [evidence] : [],
-                new[] { previousRoutes.GetValueOrDefault(o.Endpoint, o.Endpoint.Id), o.Endpoint.Id }
-                    .Concat(o.Device.LegacyIds ?? []).Where(PeripheralIdentity.IsValid).Select(ResolveId)
-                    .Where(id => o.Device.Identity is not { } evidence || !history.TryGetValue(id, out var remembered) ||
-                        !remembered.Any(old => Conflicts(evidence, old)))
-                    .Distinct(StringComparer.Ordinal).Take(32).ToArray())).ToList();
+        // Once shared, a bare key can survive through its physical history,
+        // but must never be claimed by whichever endpoint is left online.
+        var shared = history.Values.SelectMany(entries => entries).Where(e => e.SerialCollision)
+            .Select(e => e.NativeSerialId).ToHashSet(StringComparer.Ordinal);
+        var nodes = current.Select(o =>
+        {
+            var evidence = o.Device.Identity;
+            if (evidence is { SerialCollision: false } && shared.Contains(evidence.NativeSerialId))
+                evidence = evidence with { SerialCollision = true };
+            var ids = new[] { previousRoutes.GetValueOrDefault(o.Endpoint, o.Endpoint.Id), o.Endpoint.Id }
+                .Concat(o.Device.LegacyIds ?? []).Where(PeripheralIdentity.IsValid)
+                .Where(id => evidence is not { SerialCollision: true } || id != evidence.NativeSerialId)
+                .Select(ResolveId)
+                .Where(id => evidence is null || !history.TryGetValue(id, out var remembered) ||
+                    !remembered.Any(old => EntityConflicts(evidence, old)))
+                .Distinct(StringComparer.Ordinal).Take(32).ToArray();
+            return new Node(o, null, evidence is null ? [] : [evidence], ids);
+        }).ToList();
         nodes.AddRange(history.OrderBy(p => p.Key, StringComparer.Ordinal).Take(256)
             .Select(p => new Node(null, p.Key, p.Value.Take(16).ToArray(), [ResolveId(p.Key)])));
         var groups = Enumerable.Range(0, nodes.Count).Select(i => new List<int> { i }).ToArray();
@@ -102,7 +113,7 @@ internal sealed class PeripheralIdentityResolver
                          .Intersect(r.Device.LegacyIds ?? [], StringComparer.Ordinal).Any()))
                 { strength = 6; reason = "provenAlias"; }
                 if (strength > 0) edges.Add((a, b, strength, reason));
-                else if (left.Evidence.Any(x => right.Evidence.Any(y => ProofCore(x, y) > 0 && Conflicts(x, y))))
+                else if (left.Evidence.Any(x => right.Evidence.Any(y => ProofCore(x, y) > 0 && EntityConflicts(x, y))))
                     RecordDecision(a, b, "conflictingEvidence", false);
                 else if (left.Evidence.Any(x => right.Evidence.Any(y =>
                     Same(NormalizeEndpointPath(x.EndpointPath), NormalizeEndpointPath(y.EndpointPath)) &&
@@ -184,14 +195,14 @@ internal sealed class PeripheralIdentityResolver
 
         IEnumerable<string> CandidateIds(List<int> group) => group.SelectMany(i => nodes[i].Ids).Distinct(StringComparer.Ordinal)
             .Where(id => !history.TryGetValue(id, out var remembered) ||
-                !group.SelectMany(i => nodes[i].Evidence).Any(evidence => remembered.Any(old => Conflicts(evidence, old))));
+                !group.SelectMany(i => nodes[i].Evidence).Any(evidence => remembered.Any(old => EntityConflicts(evidence, old))));
 
         bool Join(int a, int b)
         {
             a = owners[a]; b = owners[b];
             if (a == b) return true;
             if (groups[a].SelectMany(i => nodes[i].Evidence).Any(x =>
-                groups[b].SelectMany(i => nodes[i].Evidence).Any(y => Conflicts(x, y)))) return false;
+                groups[b].SelectMany(i => nodes[i].Evidence).Any(y => EntityConflicts(x, y)))) return false;
             foreach (var index in groups[b]) { owners[index] = a; groups[a].Add(index); }
             groups[b].Clear();
             return true;
@@ -203,14 +214,30 @@ internal sealed class PeripheralIdentityResolver
         }
     }
 
+    // A read cannot move an existing route. Only discovery may establish that
+    // an otherwise unique USB device has changed ports.
     internal static bool Conflicts(PeripheralIdentityEvidence a, PeripheralIdentityEvidence b) =>
+        EntityConflicts(a, b) || Same(a.NativeSerialId, b.NativeSerialId) && DifferentDevice(a, b);
+
+    private static bool EntityConflicts(PeripheralIdentityEvidence a, PeripheralIdentityEvidence b) =>
         Different(Address(a.BluetoothAddress), Address(b.BluetoothAddress)) ||
         Same(a.SerialScope, b.SerialScope) && Different(a.UniqueSerial, b.UniqueSerial) ||
-        UnitScopesMatch(a, b) && Different(a.UnitId, b.UnitId);
+        UnitScopesMatch(a, b) && Different(a.UnitId, b.UnitId) ||
+        (a.SerialCollision || b.SerialCollision) && Same(a.NativeSerialId, b.NativeSerialId) && DifferentDevice(a, b);
+
+    private static bool DifferentDevice(PeripheralIdentityEvidence a, PeripheralIdentityEvidence b)
+    {
+        if (a.ContainerIsDevice && b.ContainerIsDevice && HasContainer(a.ContainerId) && HasContainer(b.ContainerId))
+            return !SameContainer(a.ContainerId, b.ContainerId);
+        return Different(NormalizeEndpointPath(a.EndpointPath), NormalizeEndpointPath(b.EndpointPath));
+
+        static bool HasContainer(string id) => !string.IsNullOrWhiteSpace(id) &&
+            (!Guid.TryParse(id, out var guid) || guid != Guid.Empty);
+    }
 
     internal static int Proof(PeripheralIdentityEvidence a, PeripheralIdentityEvidence b)
     {
-        if (Conflicts(a, b)) return 0;
+        if (EntityConflicts(a, b)) return 0;
         return ProofCore(a, b);
     }
 
@@ -219,7 +246,10 @@ internal sealed class PeripheralIdentityResolver
         var sameUnit = string.IsNullOrWhiteSpace(a.UnitId) && string.IsNullOrWhiteSpace(b.UnitId) ||
             Same(a.UnitId, b.UnitId) && UnitScopesMatch(a, b);
         if (sameUnit && Same(NormalizeEndpointPath(a.EndpointPath), NormalizeEndpointPath(b.EndpointPath))) return 5;
-        if (Same(a.SerialScope, b.SerialScope) && Same(a.UniqueSerial, b.UniqueSerial)) return 4;
+        // Older cache evidence has no native key. A duplicated USB serial
+        // alone cannot identify which of the current containers it belonged to.
+        if (!a.SerialCollision && !b.SerialCollision &&
+            Same(a.SerialScope, b.SerialScope) && Same(a.UniqueSerial, b.UniqueSerial)) return 4;
         if (UnitScopesMatch(a, b) && Same(a.UnitId, b.UnitId)) return 3;
         if (Same(Address(a.BluetoothAddress), Address(b.BluetoothAddress))) return 2;
         if (sameUnit && a.ContainerIsDevice && b.ContainerIsDevice && SameContainer(a.ContainerId, b.ContainerId)) return 1;

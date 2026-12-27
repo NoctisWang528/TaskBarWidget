@@ -14,6 +14,8 @@ public sealed record PeripheralIdentityEvidence
     public string UnitScope { get; init; } = "";
     public string EndpointPath { get; init; } = "";
     public bool ContainerIsDevice { get; init; }
+    [JsonInclude] internal string NativeSerialId { get; init; } = "";
+    [JsonInclude] internal bool SerialCollision { get; init; }
 }
 
 public sealed record PeripheralBatteryReading

@@ -550,13 +550,23 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         foreach (var (id, evidence) in identities)
         {
             var survivor = _resolver.ResolveId(id);
-            _identities[survivor] = _identities.GetValueOrDefault(survivor, []).Concat(evidence).Distinct().Take(16).ToArray();
+            _identities[survivor] = _identities.GetValueOrDefault(survivor, []).Concat(evidence).Distinct()
+                .OrderByDescending(e => e.SerialCollision).Take(16).ToArray();
         }
         foreach (var (endpoint, id) in _routes)
         {
             _historical.Remove(id);
-            if (_endpoints[endpoint].Identity is { } evidence)
-                _identities[id] = _identities.GetValueOrDefault(id, []).Append(evidence).Distinct().TakeLast(16).ToArray();
+            if (_endpoints[endpoint].Identity is not { } evidence) continue;
+            var remembered = _identities.GetValueOrDefault(id, []);
+            // Replace obsolete USB port evidence, but keep a proven collision
+            // even after the probe returns to the unsuffixed key.
+            if (evidence.NativeSerialId.Length != 0)
+            {
+                if (remembered.Any(e => e.NativeSerialId == evidence.NativeSerialId && e.SerialCollision))
+                    evidence = evidence with { SerialCollision = true };
+                remembered = remembered.Where(e => e.NativeSerialId != evidence.NativeSerialId).ToArray();
+            }
+            _identities[id] = remembered.Append(evidence).Distinct().OrderBy(e => e.SerialCollision).TakeLast(16).ToArray();
         }
         _cacheDirty = true;
     }
@@ -697,7 +707,10 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
 
     private static bool ValidEvidence(PeripheralIdentityEvidence evidence) => evidence is not null &&
         new[] { evidence.ContainerId, evidence.BluetoothAddress, evidence.UniqueSerial, evidence.SerialScope,
-            evidence.UnitId, evidence.UnitScope, evidence.EndpointPath }.All(s => s is { Length: <= 1024 });
+            evidence.UnitId, evidence.UnitScope, evidence.EndpointPath }.All(s => s is { Length: <= 1024 }) &&
+        (evidence.NativeSerialId == "" ? !evidence.SerialCollision :
+            PeripheralIdentity.IsValid(evidence.NativeSerialId) && evidence.UnitId == "" && evidence.UnitScope == "" &&
+            !string.IsNullOrWhiteSpace(evidence.EndpointPath));
 
     private async Task LoadCacheAsync(CancellationToken token)
     {
