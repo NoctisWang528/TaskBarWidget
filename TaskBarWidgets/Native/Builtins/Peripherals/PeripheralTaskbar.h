@@ -39,6 +39,7 @@ namespace PeripheralTaskbar
         std::wstring state = L"unavailable";
         bool stale = true;
         std::vector<Battery> batteries;
+        std::wstring kind;
     };
 
     struct Snapshot
@@ -63,6 +64,7 @@ namespace PeripheralTaskbar
         {
             const auto previousName = m_device.name;
             const auto previousValue = m_value;
+            const bool kindChanged = device.kind != m_device.kind;
             if (device.name.empty()) device.name = m_device.name;
             if (device.batteries.empty() && (device.stale || device.state != L"online"))
                 device.batteries = m_device.batteries;
@@ -76,7 +78,13 @@ namespace PeripheralTaskbar
             {
                 if (primary != m_device.batteries.end() && &b != &*primary) continue;
                 if (!m_value.empty()) m_value += L" / ";
-                if (primary == m_device.batteries.end() && !b.role.empty()) m_value += b.role + L" ";
+                if (primary == m_device.batteries.end() && !b.role.empty())
+                {
+                    const auto role = !m_chinese ? b.role :
+                        b.role == L"left" ? L"\u5de6" : b.role == L"right" ? L"\u53f3" :
+                        b.role == L"case" ? L"\u76d2" : b.role;
+                    m_value += role + L" ";
+                }
                 const bool valid = b.percentage && *b.percentage >= 0 && *b.percentage <= 100;
                 hasReading = hasReading || valid || !b.levelText.empty();
                 if (b.estimated && (valid || !b.levelText.empty())) m_value += L"\u2248";
@@ -89,7 +97,7 @@ namespace PeripheralTaskbar
                 m_value = (m_chinese ? L"\u4e0a\u6b21\u8bfb\u6570: " : L"last: ") + m_value;
             // The actual component/level text can be wider than a percentage.
             m_sample = m_value.size() > 4 ? m_value : L"100%";
-            return previousName != m_device.name || previousValue != m_value;
+            return kindChanged || previousName != m_device.name || previousValue != m_value;
         }
 
         const wchar_t* GetItemName() const override { return m_device.name.c_str(); }

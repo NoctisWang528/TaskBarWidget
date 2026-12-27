@@ -108,6 +108,13 @@ namespace
             "devices":[{"id":"cccccccccccccccccccccccccccccccc","name":"Mouse","state":"online","stale":false,"batteries":[]}]})");
         const auto snapshot = ReadSnapshot(payload);
         assert(snapshot.aliases.at(MouseId) == RetainedId && snapshot.devices.size() == 1);
+        assert(snapshot.devices.front().kind.empty()); // Earlier producers omitted the field.
+        auto row = payload.GetNamedArray(L"devices").GetObjectAt(0);
+        row.SetNamedValue(L"kind", JsonValue::CreateStringValue(L"keyboard"));
+        assert(ReadSnapshot(payload).devices.front().kind == L"keyboard");
+        row.SetNamedValue(L"kind", JsonValue::CreateStringValue(std::wstring(65, L'x')));
+        Reject([&] { (void)ReadSnapshot(payload); });
+        row.Remove(L"kind");
         Provider provider;
         auto* old = provider.Ensure(MouseId);
         assert(provider.Apply(snapshot) && provider.Retired(old));
@@ -246,6 +253,9 @@ namespace
             {{L"left", 70, L"", false, true}, {L"right", std::nullopt, L"Low", true, std::nullopt},
              {L"case", std::nullopt, L"", false, std::nullopt}}};
         assert(provider.Apply({3, false, {device, buds}}));
+        Item localized(BudsId, true);
+        localized.Update(buds);
+        assert(std::wstring(localized.GetItemValueText()) == L"\u5de6 70% (\u5145\u7535\u4e2d) / \u53f3 \u2248Low / \u76d2 \u2014");
         auto* components = provider.Ensure(BudsId);
         assert(std::wstring(components->GetItemValueText()) == L"left 70% (charging) / right \u2248Low / case \u2014");
         buds.batteries.push_back({L"main", 90, L"", false, false});

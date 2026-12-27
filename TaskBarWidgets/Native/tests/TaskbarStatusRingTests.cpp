@@ -358,6 +358,21 @@ namespace
         const auto stereo = Resolve(d, headset, colors);
         Require(stereo.dual && stereo.left.fill == 720 && stereo.right.fill == 860,
             "Automatic pairing must skip unavailable values without combining ear readings.");
+        {
+            auto symbols = d;
+            symbols.deviceTop = true;
+            symbols.center = 9; // Metric icon
+            symbols.centerMetric = Peripheral;
+            Require(Resolve(symbols, headset, colors).top.text == L"\uf4c0", "The example shows separate earbuds.");
+            auto mouse = headset;
+            mouse.devices[1].kind = L"mouse";
+            auto scene = Resolve(symbols, mouse, colors);
+            Require(scene.top.text == L"\ue962" && scene.center.text == L"\ue962", "Selected mouse icon.");
+            mouse.devices[1].kind = L"unknown-future-kind";
+            Require(Resolve(symbols, mouse, colors).top.text == L"\ue950", "Unrecognized kind fallback.");
+            symbols.deviceTop = false;
+            Require(Resolve(symbols, mouse, colors).top.text.empty(), "Disabled peripheral glyph.");
+        }
         d.device = L"missing";
         auto fallback = Resolve(d, headset, colors);
         Require(fallback.left.fill == 370 && fallback.top.text == L"72", "Disconnected device lost hardware fallback.");

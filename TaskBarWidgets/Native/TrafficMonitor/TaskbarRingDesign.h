@@ -54,6 +54,7 @@ namespace TaskbarStatusRing
         std::wstring id, name;
         int percent{-1};
         bool connected{};
+        std::wstring kind;
     };
     struct Frame
     {

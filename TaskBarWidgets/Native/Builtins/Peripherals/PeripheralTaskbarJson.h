@@ -29,6 +29,8 @@ namespace PeripheralTaskbar
             if (!ValidId(device.id) || !ids.insert(ResolveAlias(result.aliases, device.id)).second)
                 throw std::invalid_argument("Invalid or duplicate peripheral ID.");
             device.name = input.GetNamedString(L"name");
+            device.kind = input.GetNamedString(L"kind", L"");
+            if (device.kind.size() > 64) throw std::invalid_argument("Invalid peripheral kind.");
             device.state = input.GetNamedString(L"state");
             if (device.name.size() > 512 || (device.state != L"online" && device.state != L"disconnected" &&
                 device.state != L"sleeping" && device.state != L"unavailable" && device.state != L"unsupported"))

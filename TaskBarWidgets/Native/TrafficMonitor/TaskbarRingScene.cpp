@@ -1,4 +1,5 @@
 #include "TaskbarStatusRing.h"
+#include "../Builtins/Peripherals/PeripheralGlyphs.h"
 
 #include <algorithm>
 #include <cwchar>
@@ -85,7 +86,6 @@ namespace
     constexpr std::uint32_t G_Battery = 0xE83F;
     constexpr std::uint32_t G_Music = 0xEC4F;
     constexpr std::uint32_t G_Network = 0xE968;
-    constexpr std::uint32_t G_Device = 0xE950;
 
     // System semantic colour baselines (opaque ARGB), used only when a Design
     // colour field is left at zero (adaptive). Mirrors the Status Trio
@@ -293,7 +293,7 @@ namespace
         }
     }
 
-    std::uint32_t MetricGlyph(Metric metric)
+    std::uint32_t MetricGlyph(Metric metric, const Frame& frame, const Design& design)
     {
         switch (metric)
         {
@@ -303,7 +303,10 @@ namespace
         case Volume: return G_Volume;
         case Wifi: return G_Wifi;
         case Battery: return G_Battery;
-        case Peripheral: return G_Device;
+        case Peripheral:
+            if (const auto* device = SelectDevice(frame, design.device, 1))
+                return PeripheralTaskbar::GlyphFor(device->kind);
+            return PeripheralTaskbar::GlyphFor(L"");
         case Cpu: case CpuTemp: return 0xEEA1;
         case Memory: case Pressure: return 0xEC49;
         case Frequency: return 0xEC4A;
@@ -605,7 +608,7 @@ namespace
         case CoMetricIcon:
         {
             const Metric metric = static_cast<Metric>(design.centerMetric);
-            const std::uint32_t glyph = MetricGlyph(metric);
+            const std::uint32_t glyph = MetricGlyph(metric, frame, design);
             if (glyph == 0) break;
             choice.available = true;
             choice.mark.text = Glyph(glyph);
@@ -671,19 +674,19 @@ namespace
         if (source == OuterBattery) return BatteryStateMark(design, frame, design.topScale,
             Adaptive(design.topColor, palette.text, palette));
         if (source == OuterPeripheral) return design.deviceTop ?
-            Mark{Glyph(G_Headset), Adaptive(design.topColor, palette.text, palette), design.topScale} : Mark{};
+            Mark{Glyph(MetricGlyph(Peripheral, frame, design)), Adaptive(design.topColor, palette.text, palette), design.topScale} : Mark{};
         switch (design.top)
         {
         case TopHidden:
             return mark;
         case TopAutomatic:
-            mark.text = Glyph(MetricGlyph(static_cast<Metric>(design.left)));
+            mark.text = Glyph(MetricGlyph(static_cast<Metric>(design.left), frame, design));
             mark.color = Adaptive(design.topColor, palette.text, palette);
             return mark;
         case TopMetricIcon:
         {
             const Metric metric = static_cast<Metric>(design.topMetric);
-            mark.text = Glyph(MetricGlyph(metric));
+            mark.text = Glyph(MetricGlyph(metric, frame, design));
             mark.color = Adaptive(design.topColor, MetricDefaultColor(metric, palette), palette);
             return mark;
         }

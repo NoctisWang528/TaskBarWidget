@@ -488,8 +488,8 @@ namespace TaskbarStatusRing
             frame.bluetoothAudio = true;
             frame.values[Volume] = 58;
             frame.audioName = L"Headphones";
-            frame.devices = { { L"example:left", L"Headphones", 72, true },
-                { L"example:right", L"Headphones", 86, true }, { L"example:case", L"Case", 46, true } };
+            frame.devices = { { L"example:left", L"Headphones", 72, true, L"earbuds" },
+                { L"example:right", L"Headphones", 86, true, L"earbuds" }, { L"example:case", L"Case", 46, true, L"earbuds" } };
         }
         return frame;
     }

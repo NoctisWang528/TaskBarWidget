@@ -43,13 +43,13 @@ namespace TaskbarStatusRing
             const auto& raw = item->Current();
             const auto id = PeripheralTaskbar::DeviceId(item->GetItemId());
             const bool live = raw.state == L"online" && !raw.stale;
-            if (raw.batteries.empty()) devices.push_back({id, raw.name, -1, live});
+            if (raw.batteries.empty()) devices.push_back({id, raw.name, -1, live, raw.kind});
             for (const auto& cell : raw.batteries)
             {
                 const bool multiple = cell.role != L"main" && cell.role != L"primary" && !cell.role.empty();
                 const int percent = cell.percentage.value_or(-1);
                 devices.push_back({multiple ? id + L":" + cell.role : id, raw.name,
-                    live && percent >= 0 && percent <= 100 ? percent : -1, live});
+                    live && percent >= 0 && percent <= 100 ? percent : -1, live, raw.kind});
             }
         }
         return devices;
