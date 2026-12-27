@@ -91,29 +91,39 @@ namespace Cards::Paint
                 Draw::ControlBackground(context, mute, muteSize / 2.0f,
                     muted ? WithAlpha(palette.primary, 0.18f) : palette.fill, palette.accent,
                     interaction, baseId + 1, controllable && !busy);
-                DrawGlyph(context, glyph, WithAlpha(palette.primary, controllable ? 0.9f : 0.4f),
+                const float opacity = !controllable ? 0.4f : (muted || environment.highContrast ? 1.0f : 0.9f);
+                DrawGlyph(context, glyph, WithAlpha(palette.primary, opacity),
                     mute.left + (muteWidth - 16) / 2, mute.top + 8, 16);
             }
             Draw::AddButton(regions, baseId + 1, mute, L"toggleMute:" + flow,
                 title + (muted ? L"取消静音" : L"静音"), controllable && !busy);
 
             const float sliderLeft = left + muteWidth + 16.0f;
-            const float sliderRight = left + width - 34.0f;
+            // A full three-digit volume must fit beside the enlarged glass thumb.
+            const float sliderRight = left + width - (interaction.glass ? 40.0f : 34.0f);
             const float railTop = top + muteSize / 2.0f - 1.5f;
             const float ratio = controllable ? static_cast<float>(current->volume) : 0.0f;
             const float feedback = !controllable || busy ? 0.0f
                 : interaction.pressed == baseId + 2 ? 0.18f : 0.10f * interaction.Hover(baseId + 2);
+            // Muting preserves the saved level. Keep it visible without the active accent.
+            const bool neutral = muted && !environment.highContrast;
+            const auto fill = neutral ? Mix(palette.secondary, palette.accent, feedback)
+                : Mix(palette.accent, palette.primary, feedback);
             Draw::Progress(context, Draw::Rect(sliderLeft, railTop, sliderRight, railTop + 3.0f), ratio,
-                Mix(palette.track, palette.accent, feedback), Mix(palette.accent, palette.primary, feedback),
+                Mix(palette.track, palette.accent, feedback), fill,
                 true, controllable && !busy && interaction.focused == baseId + 2, palette.accent,
                 controllable && !busy ? &interaction : nullptr, baseId + 2);
             Draw::AddSlider(regions, baseId + 2,
                 Draw::Rect(sliderLeft, railTop - 9.0f, sliderRight, railTop + 12.0f),
                 L"setVolume:" + flow, title + L"音量", controllable && !busy);
-            Draw::Text(context, graphics, VolumeText(current), environment.fontFamily, 12.0f, 600,
-                controllable ? palette.primary : palette.secondary,
-                Draw::Rect(sliderRight + 4.0f, top, left + width, top + SliderRowHeight),
-                DWRITE_TEXT_ALIGNMENT_TRAILING, false, false, false, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            // Reserve the focused or pressed thumb at 100% without moving the rail or its hit bounds.
+            const float valueLeft = sliderRight + (interaction.glass ? 13.0f : 8.0f);
+            const auto value = Draw::FittedValueLayout(graphics, VolumeText(current), environment.fontFamily,
+                12.0f, 600, left + width - valueLeft, SliderRowHeight, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            const auto brush = graphics.Brush(context, controllable ? palette.primary : palette.secondary);
+            if (value && brush)
+                context->DrawTextLayout(D2D1::Point2F(valueLeft, top), value.Get(), brush.Get(),
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP);
             top += muteSize + (last ? 0.0f : SectionGap);
             return top;
         }

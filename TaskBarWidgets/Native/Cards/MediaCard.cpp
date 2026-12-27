@@ -32,9 +32,9 @@ namespace Cards::Paint
             return nullptr;
         }
 
-        void DrawTransport(ID2D1DeviceContext* context, Graphics& graphics, const Draw::Palette& palette,
-            const CardEnvironment& environment, const Snapshot& snapshot, Layout::Table& regions,
-            float centerX, float top, const Interaction& interaction, bool rebuildRegions)
+        void DrawTransport(ID2D1DeviceContext* context, const Draw::Palette& palette,
+            const Snapshot& snapshot, Layout::Table& regions,
+            float centerX, float centerY, const Interaction& interaction, bool rebuildRegions)
         {
             const float radius = 21.0f;
             const float smallSize = 16.0f;
@@ -48,6 +48,7 @@ namespace Cards::Paint
                 const bool primary = button.offset == 0.0f;
                 const float size = primary ? radius * 2.0f : 32.0f;
                 const float left = centerX + button.offset - size / 2.0f;
+                const float top = centerY - size / 2.0f;
                 const D2D1_RECT_F rect = Draw::Rect(left, top, left + size, top + size);
                 const int id = 100 + static_cast<int>(button.offset);
                 Draw::ControlBackground(context, rect, size / 2.0f,
@@ -68,20 +69,18 @@ namespace Cards::Paint
             const auto& lyrics = snapshot.lyrics;
             const bool displayable = lyrics.available && !lyrics.isPureMusic &&
                 (!lyrics.current.empty() || !lyrics.next.empty() || lyrics.currentLineIndex >= 0);
-            std::wstring main;
-            std::wstring secondary;
+            // Borrow the snapshot strings for scan frames, including long translations.
+            std::wstring status;
             if (!displayable)
             {
-                if (snapshot.media.title.empty()) main = L"等待播放...";
-                else if (lyrics.scene == L"searching") main = L"正在检索歌词...";
-                else main = L"暂未找到歌词";
+                if (snapshot.media.title.empty()) status = L"等待播放...";
+                else if (lyrics.scene == L"searching") status = L"正在检索歌词...";
+                else status = L"暂未找到歌词";
             }
-            else
-            {
-                main = lyrics.current;
-                secondary = lyrics.translationMode
-                    ? (lyrics.currentTranslation.empty() ? L"\u2026" : lyrics.currentTranslation) : lyrics.next;
-            }
+            const auto& main = displayable ? lyrics.current : status;
+            const std::wstring ellipsis{ L"\u2026" };
+            const auto& secondary = lyrics.translationMode
+                ? (lyrics.currentTranslation.empty() ? ellipsis : lyrics.currentTranslation) : lyrics.next;
             const float layoutScale = std::clamp(static_cast<float>(lyrics.layoutScalePercent) / 100.0f,
                 0.25f, 4.0f);
             const float requestedSize = std::clamp(static_cast<float>(lyrics.fontSize), 5.0f, 72.0f);
@@ -91,7 +90,7 @@ namespace Cards::Paint
             const float rowHeight = LyricHeight / (twoRows ? 2.0f : 1.0f);
             const float mainSize = std::min(requestedSize, std::max(11.2f * layoutScale, rowHeight * 0.92f));
             const float secondarySize = std::max(9.0f * layoutScale, mainSize * 0.92f);
-            const std::wstring family = lyrics.fontFamily.empty() ? environment.fontFamily : lyrics.fontFamily;
+            const auto& family = lyrics.fontFamily.empty() ? environment.fontFamily : lyrics.fontFamily;
             const auto primary = palette.primary;
             auto secondaryColor = palette.secondary;
             if (!environment.highContrast && lyrics.translationMode && lyrics.currentTranslation.empty())
@@ -212,8 +211,12 @@ namespace Cards::Paint
                 static_cast<int>(Cover * 2.0f), static_cast<int>(Cover * 2.0f)))
                 drawCover(bitmap, 1.0f);
             else
-                Text(context, graphics, L"\u266B", environment.fontFamily, 27.0f, 400,
+            {
+                // Keep the cover silhouette even when the chosen text font lacks music symbols.
+                Draw::FillRound(context, cover, shape.radiusX, palette.fill);
+                Text(context, graphics, L"\u266B", L"Segoe UI Symbol", 32.0f, 400,
                     palette.secondary, cover, DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
             if (transition.previous && transition.previousOpacity > 0.01f)
                 drawCover(transition.previous, transition.previousOpacity);
             if (rebuildRegions) Draw::AddButton(regions, 1, cover, L"cover", L"封面", false, false);
@@ -269,19 +272,19 @@ namespace Cards::Paint
         }
 
         // Lyrics viewport.
-        const float lyricTop = top + 90.0f;
+        const float lyricTop = top + Cover + 10.0f;
         if (dynamic) DrawLyrics(context, graphics, palette, environment, snapshot, lyricTransition, left, lyricTop,
             contentWidth);
 
-        // Transport row centred above the progress bar.
-        const float transportTop = heightDip - Layout::Padding - 81.0f;
-        if (stable) DrawTransport(context, graphics, palette, environment, snapshot, regions,
-            widthDip / 2.0f, transportTop, interaction, rebuildRegions);
+        // Share one centre line and leave equal gaps to the lyric and time rows.
+        const float progressTop = heightDip - Layout::Padding - 18.0f;
+        const float transportCenter = (lyricTop + LyricHeight + progressTop) / 2.0f;
+        if (stable) DrawTransport(context, palette, snapshot, regions,
+            widthDip / 2.0f, transportCenter, interaction, rebuildRegions);
 
         if (dynamic)
         {
             // Progress + times.
-            const float progressTop = heightDip - Layout::Padding - 18.0f;
             const std::wstring position = FormatDuration(snapshot.media.position);
             const std::wstring duration = FormatDuration(snapshot.media.duration);
             // Keep the hour form within the same 40 DIP slots on either side of the rail.

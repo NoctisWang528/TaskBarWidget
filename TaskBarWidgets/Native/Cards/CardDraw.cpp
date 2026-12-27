@@ -5,6 +5,22 @@ using Microsoft::WRL::ComPtr;
 
 namespace Cards::Draw
 {
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> FittedValueLayout(Graphics& graphics,
+        const std::wstring& value, const std::wstring& family, float size, int weight,
+        float width, float height, DWRITE_TEXT_ALIGNMENT alignment)
+    {
+        auto natural = graphics.TextLayout(value, family, size, weight, 10000, 10000,
+            false, false, false, false, 1);
+        DWRITE_TEXT_METRICS metrics{};
+        if (!natural || FAILED(natural->GetMetrics(&metrics)) || width <= 1 || height <= 1) return {};
+        // Fit even a 12-DIP row. Keep the extra safety margin for wide values only.
+        const float widthFit = (width - 1) / std::max(1.f, metrics.widthIncludingTrailingWhitespace);
+        const float heightFit = (height - 0.05f) / std::max(1.f, metrics.height);
+        size *= std::min(heightFit, widthFit < 1 ? widthFit * 0.98f : 1.f);
+        return graphics.TextLayout(value, family, size, weight, width, height,
+            false, false, false, false, 1, alignment);
+    }
+
     winrt::Windows::UI::Color FallbackColor(bool dark)
     {
         return dark ? winrt::Windows::UI::Color{ 255, 32, 32, 32 }

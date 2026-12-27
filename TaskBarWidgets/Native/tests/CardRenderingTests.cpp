@@ -690,7 +690,7 @@ namespace
         {
             // The renderer reserves ten DIP for the eight-DIP charging vector and
             // its gap. Measure the remaining real two-column tile width in DWrite.
-            const auto layout = Paint::PeripheralValueLayout(graphics, value, family, 9, 400,
+            const auto layout = Draw::FittedValueLayout(graphics, value, family, 9, 400,
                 width, Layout::PeripheralCompactDetailHeight, DWRITE_TEXT_ALIGNMENT_CENTER);
             Require(bool(layout), "battery component text layout");
             DWRITE_TEXT_METRICS metrics{};
@@ -810,6 +810,30 @@ namespace
                 WritePng(graphics, frame, folder / name, scale);
             };
             exportFrame(baseline, L"idle");
+            if (kind == Kind::Media)
+            {
+                const auto middle = [&](int id) {
+                    const auto* button = baseline.regions.Find(id);
+                    Require(button != nullptr, label + " transport button");
+                    return button->bounds.top + button->bounds.bottom;
+                };
+                Require(middle(38) == middle(100) && middle(162) == middle(100),
+                    label + " transport controls share one centerline");
+            }
+            else
+            {
+                auto full = snapshot;
+                full.audio.outputs.front().volume = 1;
+                const auto frame = render(full, idle);
+                exportFrame(frame, L"full-volume");
+                const auto* rail = frame.regions.Find(202);
+                Require(rail && rail->bounds.right <= 384 - Layout::Padding - 40, label + " full-volume thumb clearance");
+                const auto value = Draw::FittedValueLayout(graphics, L"100", L"Microsoft YaHei UI", 12, 600,
+                    384 - Layout::Padding - rail->bounds.right - 13, 32, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                FLOAT size{};
+                Require(value && SUCCEEDED(value->GetFontSize(0, &size)) && size >= 11.f,
+                    label + " readable full-volume label");
+            }
             Compare(baseline, render(snapshot, idle), scale, label + " idle-repeat");
             const std::vector<int> ids = kind == Kind::Device ? std::vector<int>{200, 201, 202}
                 : std::vector<int>{2, 100, 4};
@@ -1203,6 +1227,18 @@ void TestCardRenderingStability(Cards::Graphics& graphics)
     CheckCoverCrossfade(graphics);
     CheckPeripheralAppearance(graphics);
     const Snapshot snapshot = Fixture();
+    for (const bool dark : {false, true})
+    {
+        auto reversed = snapshot;
+        auto& day = reversed.weather.forecast.front();
+        std::swap(day.min, day.max);
+        const auto ordered = Render(graphics, Kind::Weather, snapshot, dark, 1, {});
+        const auto swapped = Render(graphics, Kind::Weather, reversed, dark, 1, {});
+        Compare(ordered, swapped, 1, "inverted forecast uses the same low and high");
+        Require(swapped.regions.Find(440) && ordered.regions.Find(440) &&
+            swapped.regions.Find(440)->name == ordered.regions.Find(440)->name,
+            "forecast accessibility agrees with the temperature bar");
+    }
     // Taskbar themes arrive on the shared wire. Neither lyric row nor
     // the sung part of a word should inherit these four saturated colours.
     auto themed = snapshot;

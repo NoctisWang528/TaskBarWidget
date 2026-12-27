@@ -5,22 +5,6 @@
 
 namespace Cards::Paint
 {
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> PeripheralValueLayout(Graphics& graphics,
-        const std::wstring& value, const std::wstring& family, float size, int weight,
-        float width, float height, DWRITE_TEXT_ALIGNMENT alignment)
-    {
-        auto natural = graphics.TextLayout(value, family, size, weight, 10000, 10000,
-            false, false, false, false, 1);
-        DWRITE_TEXT_METRICS metrics{};
-        if (!natural || FAILED(natural->GetMetrics(&metrics)) || width <= 1 || height <= 1) return {};
-        // Fit the full line height in 12-DIP rows. Keep the extra safety margin for wide values only.
-        const float widthFit = (width - 1) / std::max(1.f, metrics.widthIncludingTrailingWhitespace);
-        const float heightFit = (height - 0.05f) / std::max(1.f, metrics.height);
-        size *= std::min(heightFit, widthFit < 1 ? widthFit * 0.98f : 1.f);
-        return graphics.TextLayout(value, family, size, weight, width, height,
-            false, false, false, false, 1, alignment);
-    }
-
     namespace
     {
         void DeviceName(ID2D1DeviceContext* context, Graphics& graphics, const PeripheralDevice& device,
@@ -234,7 +218,7 @@ namespace Cards::Paint
         const auto fittedText = [&](const std::wstring& value, float size, int weight, Color color,
             D2D1_RECT_F rect, DWRITE_TEXT_ALIGNMENT align)
         {
-            const auto layout = PeripheralValueLayout(graphics, value, environment.fontFamily, size, weight,
+            const auto layout = Draw::FittedValueLayout(graphics, value, environment.fontFamily, size, weight,
                 rect.right - rect.left, rect.bottom - rect.top, align);
             const auto brush = graphics.Brush(context, color);
             if (layout && brush)
