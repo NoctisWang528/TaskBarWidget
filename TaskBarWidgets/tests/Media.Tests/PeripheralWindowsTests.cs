@@ -476,12 +476,72 @@ public sealed class PeripheralWindowsTests
         Assert.Equal(1, lease.Disposals);
     }
 
+    [Fact]
+    public async Task NotificationOnlyCharacteristicsRetryOnDemandWithoutReopeningOrPolling()
+    {
+        var catalog = new Catalog { Nodes = [BasNode()] };
+        long now = 0;
+        var lease = new BasLease { NeedsSubscription = true };
+        var opens = 0;
+        lease.Subscribe = _ =>
+        {
+            if (lease.Subscriptions == 4)
+            {
+                lease.NeedsSubscription = false;
+                lease.Notify("00001", 67);
+            }
+            return Task.CompletedTask;
+        };
+        await using var provider = new WindowsPeripheralBatteryProvider(catalog,
+            openBas: (_, _, _) => { opens++; return Task.FromResult<IWindowsBasBatteryLease?>(lease); },
+            ticks: () => now);
+        var wanted = new HashSet<string> { Assert.Single(await provider.DiscoverAsync(default)).Id };
+        await provider.SetDemandAsync(wanted, default);
+        Assert.Equal(1, lease.Subscriptions);
+        foreach (var delay in new long[] { 60_000, 120_000, 300_000 })
+        {
+            var attempts = lease.Subscriptions;
+            now += delay - 1;
+            await provider.SetDemandAsync(wanted, default);
+            await provider.ReadAsync(wanted, new(), default);
+            Assert.Equal(attempts, lease.Subscriptions);
+            now++;
+            await provider.ReadAsync(wanted, new(), default);
+            Assert.Equal(attempts + 1, lease.Subscriptions);
+        }
+        now += 900_000;
+        var read = Assert.Single(await provider.ReadAsync(wanted, new(), default));
+        Assert.Contains(read.Batteries, battery => battery.Percentage == 67);
+        Assert.Equal(4, lease.Subscriptions);
+        Assert.Equal(1, opens);
+        Assert.Equal(0, lease.FallbackReads);
+    }
+
+    [Fact]
+    public async Task LateSubscriptionSuccessCancelsRetry()
+    {
+        var catalog = new Catalog { Nodes = [BasNode()] };
+        long now = 0;
+        var lease = new BasLease { NeedsSubscription = true };
+        await using var provider = new WindowsPeripheralBatteryProvider(catalog,
+            openBas: (_, _, _) => Task.FromResult<IWindowsBasBatteryLease?>(lease), ticks: () => now);
+        var wanted = new HashSet<string> { Assert.Single(await provider.DiscoverAsync(default)).Id };
+        await provider.SetDemandAsync(wanted, default);
+        lease.NeedsSubscription = false;
+        lease.Notify("00001", 33);
+        now += 120_000;
+        var read = Assert.Single(await provider.ReadAsync(wanted, new(), default));
+        Assert.Contains(read.Batteries, battery => battery.Percentage == 33);
+        Assert.Equal(1, lease.Subscriptions);
+    }
+
     private sealed class BasLease : IWindowsBasBatteryLease
     {
         public event Action<string, int>? BatteryChanged;
         public event Action? Invalidated;
         public bool Connected { get; private set; } = true;
         public bool HasFallback { get; set; }
+        public bool NeedsSubscription { get; set; }
         public IReadOnlyList<string> BatteryKeys => ["00001", "00002"];
         internal bool Deactivated;
         internal int Subscriptions, FallbackReads, Disposals;

@@ -137,6 +137,15 @@ public static class PeripheralIdentity
     public static bool IsValid(string? id) => id is { Length: 32 } && id.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 }
 
+internal static class PeripheralPollSchedule
+{
+    internal const int FailureLimit = 4;
+    internal static int DelaySeconds(int failures) => failures switch
+    {
+        <= 0 => 0, 1 => 60, 2 => 120, 3 => 300, _ => 900
+    };
+}
+
 internal interface IPeripheralBatteryProvider : IAsyncDisposable
 {
     event Action? DevicesChanged;

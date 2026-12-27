@@ -203,7 +203,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         if (!_attempts.TryGetValue(endpoint, out var attempt)) return DateTimeOffset.MinValue;
         var interval = IntervalLocked(_routes.GetValueOrDefault(endpoint, endpoint.Id));
         if (attempt.Failures > 0) interval = TimeSpan.FromSeconds(Math.Max(interval.TotalSeconds,
-            attempt.Failures switch { 1 => 60, 2 => 120, 3 => 300, _ => 900 }));
+            PeripheralPollSchedule.DelaySeconds(attempt.Failures)));
         return attempt.At + interval;
     }
 
@@ -392,7 +392,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                     var succeeded = newerNotification || result is { State: "online", Stale: false } && result.HasReading ||
                         result is { State: "disconnected", Connection: "wireless", CanRead: true } ||
                         result is { Source: "rog_omni_keyboard", ModelIdentityConfirmed: true, ModelIdentity: not null };
-                    var failures = succeeded ? 0 : Math.Min(4, _attempts.GetValueOrDefault(endpoint).Failures + 1);
+                    var failures = succeeded ? 0 : Math.Min(PeripheralPollSchedule.FailureLimit, _attempts.GetValueOrDefault(endpoint).Failures + 1);
                     _attempts[endpoint] = (_clock.GetUtcNow(), failures);
                     if (!notificationDuringRead && !returned.Contains(id) && notified is not null)
                     {

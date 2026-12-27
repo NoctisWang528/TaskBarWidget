@@ -3,6 +3,7 @@ namespace TaskBarWidgets.Media.Peripherals;
 internal sealed partial class WindowsPeripheralBatteryProvider
 {
     private readonly object _notificationSync = new();
+    private readonly Func<long> _ticks;
     private readonly Dictionary<string, BasState> _leases = new(StringComparer.Ordinal);
     private HashSet<string> _demand = new(StringComparer.Ordinal);
     private readonly Func<WindowsPeripheralNode, WindowsPeripheralLifetime, CancellationToken, Task<IWindowsBasBatteryLease?>> _openBas;
@@ -18,6 +19,8 @@ internal sealed partial class WindowsPeripheralBatteryProvider
         internal IWindowsBasBatteryLease? Lease;
         internal bool Active = true;
         internal int Retired;
+        internal int SubscriptionFailures;
+        internal long RetryAt;
         internal Task Cancellation = Task.CompletedTask;
         internal void Release()
         {
@@ -86,7 +89,7 @@ internal sealed partial class WindowsPeripheralBatteryProvider
                     lease.BatteryChanged += (key, percentage) => Accept(state, key, percentage, true);
                     lease.Invalidated += () => Invalidated(state);
                     if (!IsCurrent(state)) { Remove(state); continue; }
-                    await lease.SubscribeAsync(linked.Token).ConfigureAwait(false);
+                    await Subscribe(state, lease, linked.Token).ConfigureAwait(false);
                     if (!IsCurrent(state) || !lease.Connected) Remove(state);
                 }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { Remove(state); }
@@ -170,12 +173,24 @@ internal sealed partial class WindowsPeripheralBatteryProvider
         try { ReadingChanged?.Invoke(snapshot); } catch { }
     }
 
+    // Serialized by WindowsPeripheralLifetime. Retry during a requested read
+    // only, never from a timer or after the user has left the page.
+    private async Task Subscribe(BasState state, IWindowsBasBatteryLease lease, CancellationToken token)
+    {
+        await lease.SubscribeAsync(token).ConfigureAwait(false);
+        if (!lease.NeedsSubscription) return;
+        state.SubscriptionFailures = Math.Min(PeripheralPollSchedule.FailureLimit, state.SubscriptionFailures + 1);
+        state.RetryAt = _ticks() + 1000L * PeripheralPollSchedule.DelaySeconds(state.SubscriptionFailures);
+    }
+
     private async Task<PeripheralDeviceSnapshot?> ReadLease(string id, CancellationToken token)
     {
         BasState? state;
         lock (_notificationSync) _leases.TryGetValue(id, out state);
         if (state?.Lease is null || !IsCurrent(state) || !state.Lease.Connected) return null;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, state.Stop.Token);
+        if (state.SubscriptionFailures > 0 && _ticks() >= state.RetryAt && state.Lease.NeedsSubscription)
+            await Subscribe(state, state.Lease, linked.Token).ConfigureAwait(false);
         if (state.Lease.HasFallback)
         {
             var readings = await state.Lease.ReadFallbackAsync(linked.Token).ConfigureAwait(false);

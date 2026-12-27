@@ -10,6 +10,7 @@ internal interface IWindowsBasBatteryLease : IDisposable
     event Action? Invalidated;
     bool Connected { get; }
     bool HasFallback { get; }
+    bool NeedsSubscription { get; }
     IReadOnlyList<string> BatteryKeys { get; }
     Task SubscribeAsync(CancellationToken token);
     Task<IReadOnlyList<(string Key, PeripheralBatteryReading Reading)>> ReadFallbackAsync(CancellationToken token);
@@ -35,6 +36,19 @@ internal sealed class WindowsBasBatteryLease : IWindowsBasBatteryLease
     public event Action<string, int>? BatteryChanged;
     public event Action? Invalidated;
     public bool Connected => _active && _connected;
+    // Readable attributes already have polling as a fallback. Only a
+    // notification-only attribute is stranded after a failed subscription.
+    public bool NeedsSubscription
+    {
+        get
+        {
+            lock (_sync) return _characteristics.Any(c =>
+                !_subscribed.Contains(c.AttributeHandle) &&
+                !c.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Read) &&
+                (c.CharacteristicProperties & (GattCharacteristicProperties.Notify | GattCharacteristicProperties.Indicate)) != 0);
+        }
+    }
+
     public bool HasFallback
     {
         get
@@ -113,6 +127,9 @@ internal sealed class WindowsBasBatteryLease : IWindowsBasBatteryLease
                 : properties.HasFlag(GattCharacteristicProperties.Indicate) ? GattClientCharacteristicConfigurationDescriptorValue.Indicate
                 : GattClientCharacteristicConfigurationDescriptorValue.None;
             if (mode == GattClientCharacteristicConfigurationDescriptorValue.None) continue;
+            // A cancelled CCCD write may still complete while the driver is
+            // releasing it. Observe its acknowledgement before retrying.
+            await _lifetime.WaitNative(token).ConfigureAwait(false);
             lock (_sync)
             {
                 if (_subscribed.Contains(characteristic.AttributeHandle)) continue;

@@ -23,9 +23,10 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
     internal WindowsPeripheralBatteryProvider(IWindowsPeripheralCatalog catalog,
         Func<WindowsPeripheralNode, CancellationToken, Task<int?>>? pnpReader = null, bool useControllers = false,
         Func<WindowsPeripheralNode, WindowsPeripheralLifetime, CancellationToken, Task<IWindowsBasBatteryLease?>>? openBas = null,
-        TimeSpan? shutdownBudget = null)
+        TimeSpan? shutdownBudget = null, Func<long>? ticks = null)
     {
         _lifetime = new(shutdownBudget);
+        _ticks = ticks ?? (() => Environment.TickCount64);
         _openBas = openBas ?? WindowsBasBatteryLease.OpenAsync;
         _catalog = catalog;
         _pnpReader = pnpReader;
