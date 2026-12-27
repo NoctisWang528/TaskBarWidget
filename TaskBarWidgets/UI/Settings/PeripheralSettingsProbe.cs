@@ -32,7 +32,21 @@ public sealed partial class SettingsWindow
         var enabled = media["quickCardEnabled"] as JsonObject ?? new JsonObject();
         enabled["peripheralBattery"] = false;
         if (enabled.Parent is null) media["quickCardEnabled"] = enabled;
-        var snapshot = JsonNode.Parse($$"""{"version":1,"revision":1,"mode":"compact","hideDisconnected":false,"refreshing":false,"error":"","devices":[{"id":"{{mouse}}","name":"测试鼠标","kind":"mouse","connection":"usb","state":"online","batteries":[{"role":"main","percentage":null,"charging":null}],"stale":false,"showInCard":true,"canRead":true,"source":"fixture","compatibility":"implemented"},{"id":"{{earbuds}}","name":"测试耳机","kind":"earbuds","connection":"bluetooth","state":"online","batteries":[{"role":"left","percentage":0,"charging":null},{"role":"right","percentage":80,"estimated":true,"charging":true}],"stale":false,"showInCard":false,"canRead":true,"source":"fixture","compatibility":"implemented"}]}""")!.AsObject();
+        const string longName = "Studio K98 无线机械键盘 · 多设备连接版（全尺寸，带独立数字键区）";
+        var snapshot = JsonNode.Parse($$"""
+            {"version":1,"revision":1,"mode":"compact","hideDisconnected":false,"refreshing":false,"error":"","devices":[
+                {"id":"{{mouse}}","name":"无线鼠标","kind":"mouse","connection":"receiver","state":"online",
+                 "batteries":[{"role":"main","percentage":null,"charging":null}],
+                 "stale":false,"showInCard":true,"canRead":true,"source":"fixture","compatibility":"implemented"},
+                {"id":"{{earbuds}}","name":"Studio Buds","kind":"earbuds","connection":"bluetooth","state":"online",
+                 "batteries":[{"role":"left","percentage":0,"charging":null},
+                              {"role":"right","percentage":80,"estimated":true,"charging":true},
+                              {"role":"case","percentage":null,"charging":null}],
+                 "stale":false,"showInCard":false,"canRead":true,"source":"fixture","compatibility":"implemented"}
+            ]}
+            """)!.AsObject();
+        var sample = DateTimeOffset.Now;
+        snapshot["devices"]![1]!["updatedAt"] = sample.ToString("O");
         var subscriptions = 0; var releases = 0; var reads = 0; var schemaReads = 0; var refreshes = 0;
         var applyCount = 0; var diagnosticReads = 0; var active = false;
         TaskCompletionSource<bool>? saveStarted = null, saveRelease = null, readStarted = null;
@@ -134,7 +148,11 @@ public sealed partial class SettingsWindow
             label.Text = "未应用的标签";
             await Task.Delay(20);
             var layoutDraft = window._native.Capture().Values;
-            snapshot["devices"]!.AsArray().Add(JsonNode.Parse($$"""{"id":"{{keyboard}}","name":"测试键盘 · 长设备名称用于检查窄窗口布局","kind":"keyboard","connection":"usb","state":"disconnected","batteries":[{"role":"main","percentage":50,"charging":false}],"stale":true,"showInCard":true,"canRead":true,"source":"fixture","compatibility":"implemented"}"""));
+            snapshot["devices"]!.AsArray().Add(JsonNode.Parse($$"""
+                {"id":"{{keyboard}}","name":"{{longName}}","kind":"keyboard","connection":"usb","state":"disconnected",
+                 "batteries":[{"role":"main","percentage":50,"charging":false}],"updatedAt":"{{sample.AddDays(-1).ToString("O")}}",
+                 "stale":true,"showInCard":true,"canRead":true,"source":"fixture","compatibility":"implemented"}
+                """));
             snapshot["revision"] = 2;
             await WaitPeripheralProbeAsync(() => schemaReads == 2 && !session.Reading && window._layout!.Modules.Any(module => module.Id == "builtin_peripheral_" + keyboard));
             if (layoutDraft.Any(pair => !JsonNode.DeepEquals(window._native.Get(pair.Key), pair.Value)))
@@ -147,11 +165,14 @@ public sealed partial class SettingsWindow
             var page = window._peripheralPage ?? throw new InvalidOperationException("Peripheral page did not render.");
             if (!ReferenceEquals(session, window._peripheralSession) || subscriptions != 1 || releases != 0 || page.Rows.Count != 3)
                 throw new InvalidOperationException("Taskbar-to-peripheral navigation replaced the shared demand lease or lost devices.");
-            if (page.Rows[mouse].Battery.Text.Contains("0%", StringComparison.Ordinal) ||
-                !page.Rows[mouse].Battery.Text.Contains("—", StringComparison.Ordinal) ||
-                !page.Rows[earbuds].Battery.Text.Contains("左耳 0%", StringComparison.Ordinal) ||
-                !page.Rows[earbuds].Battery.Text.Contains("≈80%", StringComparison.Ordinal) ||
-                !page.Rows[keyboard].Details.Text.Contains("已断开", StringComparison.Ordinal))
+            string Readings(string id) => string.Join("，", page.Rows[id].Readings.Children.OfType<TextBlock>().Select(part => part.Text));
+            var parts = Readings(earbuds);
+            if (Readings(mouse).Contains("0%") || !Readings(mouse).Contains("—") || Readings(mouse).Contains("未充电") ||
+                !parts.Contains("左耳 0%") || !parts.Contains("右耳 ≈80%") || !parts.Contains("充电中") || !parts.Contains("充电盒 —") ||
+                !page.Rows[earbuds].Details.Text.Contains(sample.ToString("HH:mm")) ||
+                !page.Rows[keyboard].Details.Text.Contains("已断开") || !page.Rows[keyboard].Details.Text.Contains("上次读数") ||
+                !page.Rows[keyboard].Details.Text.Contains(sample.AddDays(-1).ToLocalTime().ToString("yyyy-MM-dd")) ||
+                !AutomationProperties.GetName(page.Rows[keyboard].Visible).Contains(longName))
                 throw new InvalidOperationException("Battery rows confused unknown, zero, estimated or disconnected states.");
             page.Mode.SelectedIndex = 1;
             page.Options["hideDisconnected"].IsOn = true;
@@ -204,6 +225,8 @@ public sealed partial class SettingsWindow
                 throw new InvalidOperationException("Diagnostic export did not read the report as string content.");
             if (page.Export is null || AutomationProperties.GetName(page.Export).Length == 0)
                 throw new InvalidOperationException("Diagnostic export button is missing its accessible name.");
+            if (page.Refresh is not { IsEnabled: true } || AutomationProperties.GetName(page.Refresh).Length == 0)
+                throw new InvalidOperationException("Manual refresh did not recover after the next snapshot.");
 
             foreach (var width in new[] { 720, 1180 })
             foreach (var theme in new[] { ElementTheme.Light, ElementTheme.Dark })
@@ -235,6 +258,51 @@ public sealed partial class SettingsWindow
                 UiTemplateProbe.AssertOwnedWindowsOffscreen();
             }
 
+            // Keep the four published layouts above. Exercise both extremes in logical units,
+            // independently of the display scale used for the physical-width captures.
+            var scale = window._root.XamlRoot.RasterizationScale;
+            async Task<string> CaptureStateAsync(string state, int width)
+            {
+                window.AppWindow.Resize(new SizeInt32((int)(width * scale), (int)(980 * scale)));
+                window._pageScroll!.ChangeView(null, 0, null, true);
+                await Task.Delay(120);
+                window._root.UpdateLayout();
+                if (page.Rows.Count > 0) AssertPeripheralProbeRows(page);
+                UiTemplateProbe.AssertOwnedWindowsOffscreen();
+                var path = Path.Combine(outputDirectory, $"settings-peripheral-{state}.png");
+                await UiLayoutProbe.CaptureAsync(window._root, path);
+                return path;
+            }
+            var narrowPng = await CaptureStateAsync("narrow", 480);
+            var beforeError = page.Status.Text;
+            heldRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pollReply = heldRead;
+            var polling = window.ReadPeripheralBatteriesAsync(session);
+            if (!page.Refresh.IsEnabled) throw new InvalidOperationException("Background polling disabled manual refresh.");
+            await window.RequestPeripheralRefreshAsync(page);
+            if (page.Refresh.IsEnabled || page.Status.Text == beforeError)
+                throw new InvalidOperationException("An outstanding manual refresh has no feedback.");
+            heldRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            heldRead.SetException(new IOException("SyntheticRefreshFailure"));
+            pollReply.SetResult((JsonObject)snapshot.DeepClone());
+            await polling;
+            if (refreshes != 2 || !page.Refresh.IsEnabled || page.Status.Text == beforeError || page.Status.Text.Contains("SyntheticRefreshFailure") ||
+                !ReferenceEquals(row, page.Rows[earbuds].Surface) || !Readings(earbuds).Contains("≈80%"))
+                throw new InvalidOperationException("Refresh failure lost a reading, leaked diagnostics or blocked retry.");
+            var errorPng = await CaptureStateAsync("refresh-error-wide", 1320);
+            snapshot["refreshing"] = true;
+            await window.RequestPeripheralRefreshAsync(page);
+            if (page.Refresh.IsEnabled) throw new InvalidOperationException("Retry allowed duplicate refreshes.");
+            snapshot["refreshing"] = false;
+            snapshot["error"] = "SyntheticProviderError";
+            await window.ReadPeripheralBatteriesAsync(session);
+            if (!page.Refresh.IsEnabled || page.Status.Text == beforeError || page.Status.Text.Contains("SyntheticProviderError"))
+                throw new InvalidOperationException("Provider error was hidden or exposed internal diagnostics.");
+            snapshot["error"] = "";
+            await window.ReadPeripheralBatteriesAsync(session);
+            if (page.Status.Text != beforeError || !page.Refresh.IsEnabled)
+                throw new InvalidOperationException("A valid snapshot did not clear the refresh error.");
+
             session.Timer.Stop();
             heldRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var disconnectReply = heldRead;
@@ -248,11 +316,18 @@ public sealed partial class SettingsWindow
             await WaitPeripheralProbeAsync(() => session.Generation != generation);
             disconnectReply.TrySetResult(new JsonObject { ["version"] = 1, ["revision"] = 999, ["devices"] = new JsonArray() });
             await pending;
-            if (!ReferenceEquals(session.Snapshot, oldSnapshot) || page.Rows.Count != 3)
+            if (!ReferenceEquals(session.Snapshot, oldSnapshot) || page.Rows.Count != 3 || page.Refresh.IsEnabled || page.Status.Text == beforeError)
                 throw new InvalidOperationException("A disconnected request overwrote the last peripheral snapshot.");
             window.OnConnectionChanged(true);
             await WaitPeripheralProbeAsync(() => session.SubscriptionConfirmed && !session.Reading && subscriptions == 2);
             session.Timer.Stop();
+
+            snapshot["devices"] = new JsonArray();
+            snapshot["revision"] = 5;
+            await window.ReadPeripheralBatteriesAsync(session);
+            if (page.Rows.Count != 0 || string.IsNullOrWhiteSpace(page.Status.Text) || !page.Refresh.IsEnabled)
+                throw new InvalidOperationException("Empty inventory did not offer refresh.");
+            var emptyPng = await CaptureStateAsync("empty", 480);
 
             heldRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var leaveReply = heldRead;
@@ -271,7 +346,7 @@ public sealed partial class SettingsWindow
                 newerEditPreserved = true, noPollingRebuild = true, unknownBatteryPreserved = true,
                 aliasMigrationPreserved = true, aliasRowsDeduplicated = true, diagnosticReportRead = true, savePickerNotOpened = true,
                 disconnectCallbacksIgnored = true, leaveCallbacksIgnored = true, unsubscribedOnLeave = true,
-                realHardwareOrSettingsTouched = false, probeActivated = activated, layouts };
+                realHardwareOrSettingsTouched = false, probeActivated = activated, layouts, narrowPng, errorPng, emptyPng };
         }
         finally
         {
@@ -298,17 +373,21 @@ public sealed partial class SettingsWindow
         var widths = page.Rows.Values.Select(row => row.Surface.ActualWidth).ToArray();
         if (widths.Length != 3 || widths.Any(width => width <= 0 || Math.Abs(width - widths[0]) > 1))
             throw new InvalidOperationException("Peripheral device rows are not equal-width realized controls.");
-        foreach (var row in page.Rows.Values)
+        for (var i = 0; i < page.Order.Length; i++)
         {
+            var row = page.Rows[page.Order[i]];
+            var readings = row.Readings.Children.OfType<TextBlock>().ToArray();
             if (row.Surface.ActualHeight <= 0 || row.Icon.ActualWidth <= 0 || row.Name.ActualWidth <= 0 ||
-                row.Battery.ActualHeight <= 0 || row.Visible.ActualWidth <= 0 || row.Handle.ActualWidth <= 0 ||
-                string.IsNullOrEmpty(AutomationProperties.GetName(row.Visible)))
+                readings.Length == 0 || readings.Any(part => part.ActualWidth <= 0 || part.ActualHeight <= 0) ||
+                row.Details.ActualHeight <= 0 || row.Visible.ActualWidth <= 0 || row.Handle.ActualWidth <= 0 ||
+                row.Up.IsEnabled != (i > 0) || row.Down.IsEnabled != (i + 1 < page.Order.Length) ||
+                new Control[] { row.Visible, row.Handle, row.More }.Any(control => !AutomationProperties.GetName(control).Contains(row.Name.Text)))
                 throw new InvalidOperationException("Peripheral row is missing its realized icon, labels, toggle or reorder handle.");
-            foreach (var control in VisualTree.Walk(row.Surface, includeRoot: false).OfType<Button>().Cast<FrameworkElement>().Append(row.Visible))
+            foreach (var control in new FrameworkElement[] { row.Handle, row.Icon, row.Name, row.Details, row.Visible, row.More }.Concat(readings))
             {
                 var bounds = control.TransformToVisual(row.Surface).TransformBounds(new Windows.Foundation.Rect(0, 0, control.ActualWidth, control.ActualHeight));
-                if (bounds.X < -1 || bounds.Right > row.Surface.ActualWidth + 1)
-                    throw new InvalidOperationException("A peripheral row control exceeds its horizontal bounds.");
+                if (bounds.X < -1 || bounds.Right > row.Surface.ActualWidth + 1 || bounds.Y < -1 || bounds.Bottom > row.Surface.ActualHeight + 1)
+                    throw new InvalidOperationException("A peripheral row control exceeds its bounds.");
             }
         }
     }

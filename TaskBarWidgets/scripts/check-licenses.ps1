@@ -21,8 +21,13 @@ foreach ($file in 'LICENSE', 'NOTICE') {
         throw "$file in the product tree must match the repository copy."
     }
 }
+$art = [IO.File]::ReadAllText((Join-Path $product 'licenses/Brand-Artwork.txt'))
+if (!$art.Contains('Solar Bold by 480 Design') -or !$art.Contains('https://creativecommons.org/licenses/by/4.0/')) {
+    throw 'Missing Solar attribution or license link for peripheral artwork.'
+}
 if ($Directory) {
-    foreach ($file in 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.md', 'licenses/Anti-996.txt', 'licenses/MIT.txt', 'licenses/Other.txt') {
+    foreach ($file in 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.md', 'licenses/Anti-996.txt', 'licenses/MIT.txt', 'licenses/Other.txt',
+            'licenses/Brand-Artwork.txt', 'licenses/QWeather-CC-BY-4.0.txt') {
         $expected = (Get-FileHash -LiteralPath (Join-Path $product $file)).Hash
         if ((Get-FileHash -LiteralPath (Join-Path $Directory $file)).Hash -ne $expected) {
             throw "Stale or missing attribution in package: $file"

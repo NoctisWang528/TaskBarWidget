@@ -4,17 +4,55 @@
 #include "CardDraw.h"
 #include "CardProtocol.h"
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 
 namespace
 {
     void RequireAliasCard(bool value, const char* message)
     { if (!value) throw std::runtime_error(message); }
+
+    void CheckPeripheralIcons(ID2D1DeviceContext* context, ID2D1Bitmap1* target, ID2D1Bitmap1* readback)
+    {
+        // Reuse the 1x fixture surface. Check silhouettes without depending on
+        // the exact antialiasing of a particular Direct2D rasterizer.
+        const wchar_t* kinds[] = {L"mouse", L"keyboard", L"headset", L"earbuds", L"gamepad", L"pen",
+            L"speaker", L"touchpad", L"remote", L"watch", L"tablet", L"microphone", L"unknown"};
+        context->SetTarget(target); context->BeginDraw();
+        Cards::DrawScope::Configure(context, 1, {});
+        context->Clear(D2D1::ColorF(0, 0.f));
+        for (UINT i = 0; i < std::size(kinds); ++i)
+            Cards::DrawPeripheralIcon(context, kinds[i], {1, 1, 1, 1}, 2 + i * 28.f, 2, 24);
+        winrt::check_hresult(context->EndDraw()); context->SetTarget(nullptr);
+        winrt::check_hresult(readback->CopyFromBitmap(nullptr, target, nullptr));
+        D2D1_MAPPED_RECT pixels{};
+        winrt::check_hresult(readback->Map(D2D1_MAP_OPTIONS_READ, &pixels));
+        std::vector<std::string> masks(std::size(kinds));
+        for (UINT i = 0; i < masks.size(); ++i)
+            for (UINT y = 0; y < 28; ++y)
+                for (UINT x = 0; x < 28; ++x)
+                    masks[i] += pixels.bits[y * pixels.pitch + (i * 28 + x) * 4 + 3] >= 128 ? '#' : ' ';
+        winrt::check_hresult(readback->Unmap());
+        for (const auto& mask : masks)
+            RequireAliasCard(std::count(mask.begin(), mask.end(), '#') > 32 &&
+                std::count(masks.begin(), masks.end(), mask) == 1, "distinct nonempty peripheral artwork");
+    }
 }
 
 void TestPeripheralAliasesAndLayout(Cards::Graphics& graphics)
 {
     using namespace Cards;
+    RequireAliasCard(PeripheralBrandFrom(L"AirPods", L"apple-ble-proximity", L"beats") == PeripheralBrand::Unknown &&
+        PeripheralBrandFrom(L"Powerbeats3", L"apple-ble-proximity", L"apple") == PeripheralBrand::Unknown &&
+        PeripheralBrandFrom(L"AirPods", L"hidpp20", L"unknown") == PeripheralBrand::Unknown &&
+        PeripheralBrandFrom(L"ROG", L"hidpp20", L"razer") == PeripheralBrand::Razer &&
+        PeripheralBrandFrom(L"Renamed", L"apple-ble-proximity", L"apple") == PeripheralBrand::Apple,
+        "explicit brand codes take precedence and Beats has no Apple mark");
+    RequireAliasCard(PeripheralBrandFrom(L"Frog Logi2 SuperAirPods", L"razer-probe") == PeripheralBrand::Unknown &&
+        PeripheralBrandFrom(L"ROG_Ace", L"") == PeripheralBrand::Rog &&
+        PeripheralBrandFrom(L"AirPods Pro", L"") == PeripheralBrand::Apple &&
+        PeripheralBrandFrom(L"Beats Studio", L"apple-ble-proximity") == PeripheralBrand::Unknown,
+        "legacy brand hints respect device name boundaries and shared sources");
     PeripheralBatteryState state;
     RequireAliasCard(Protocol::ApplyPeripheralBatteryReply(state, LR"({"version":1,"revision":1,
         "devices":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Old mouse","canRead":true,"showInCard":true}]})"), "v1 compatibility");
@@ -142,6 +180,30 @@ void TestPeripheralAliasesAndLayout(Cards::Graphics& graphics)
             }
             winrt::check_hresult(readback->Unmap());
             RequireAliasCard(painted > 10, "paging paints at the natural height in light/dark/high contrast at every DPI");
+            if (!page && !dark && !highContrast && scale == 1.f)
+            {
+                if (compact) CheckPeripheralIcons(context.Get(), target.Get(), readback.Get());
+                auto parts = snapshot;
+                auto& devices = parts.peripheralBattery.devices;
+                devices[0].kind = L"earbuds";
+                devices[0].batteries = {{L"left", 0, L"", false, false}, {L"right", 100, L"", true, true},
+                    {L"case", std::nullopt, L"", true, std::nullopt}};
+                devices[1].batteries = {{L"right", std::nullopt, L"", false, true}};
+                devices[2].batteries.clear();
+                Layout::Table readingsTable;
+                context->SetTarget(target.Get()); context->BeginDraw();
+                context->Clear(D2D1::ColorF(0, 0.f));
+                Paint::PeripheralBattery(context.Get(), parts, environment, readingsTable, 384, height, interaction, 0);
+                winrt::check_hresult(context->EndDraw()); context->SetTarget(nullptr);
+                const auto& ears = readingsTable.Find(610)->name;
+                RequireAliasCard(ears.find(L"左 0%, 未充电") != std::wstring::npos &&
+                    ears.find(L"右 ≈100%, 充电中") != std::wstring::npos &&
+                    ears.find(L"盒 —, 充电状态未知") != std::wstring::npos,
+                    "each part retains its own value, estimate and charging state");
+                RequireAliasCard(readingsTable.Find(611)->name.find(L"右 —, 充电中") != std::wstring::npos &&
+                    readingsTable.Find(612)->name.find(L"—, 充电状态未知") != std::wstring::npos,
+                    "a lone charging ear and a pending first read remain distinct");
+            }
             if (!compact) continue;
             // Endpoints can partially cover the adjacent pixel. Require the gap/mark to
             // differ from the ink on the other side of noon on both D3D rasterizers.

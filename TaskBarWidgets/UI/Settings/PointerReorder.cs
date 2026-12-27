@@ -304,12 +304,15 @@ internal sealed class PointerReorder
         _insertion.ActualWidth, _insertion.ActualHeight);
     internal Visibility InsertionVisibility => _insertion.Visibility;
 
-    internal static FrameworkElement CreateDragGhost(string glyph, string title, string subtitle)
+    internal static FrameworkElement CreateDragGhost(string glyph, string title, string subtitle) =>
+        CreateDragGhost(new FontIcon { Glyph = string.IsNullOrEmpty(glyph) ? "\uE8D6" : glyph, FontSize = 18 }, title, subtitle);
+
+    internal static FrameworkElement CreateDragGhost(IconElement icon, string title, string subtitle)
     {
         var row = new Grid { ColumnSpacing = 10, MinWidth = 180 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var icon = new FontIcon { Glyph = string.IsNullOrEmpty(glyph) ? "\uE8D6" : glyph, FontSize = 18, VerticalAlignment = VerticalAlignment.Center };
+        icon.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(icon);
         var labels = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         labels.Children.Add(new TextBlock { Text = title, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 230 });

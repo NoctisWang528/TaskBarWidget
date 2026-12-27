@@ -1,4 +1,23 @@
-# Brand artwork and attribution
+# Device icons, brand artwork and attribution
+
+## Peripheral device symbols
+
+Solar Bold by 480 Design, licensed under Creative Commons Attribution 4.0 International (CC BY 4.0).
+Design: https://www.figma.com/community/file/1166831539721848736
+Source: https://github.com/iconify/icon-sets/blob/30edee7e14f961e5612871bb74f559bbf3fa15f5/json/solar.json
+License: https://creativecommons.org/licenses/by/4.0/
+The full CC BY 4.0 text also appears under "Attribution 4.0 International" in QWeather-CC-BY-4.0.txt.
+
+Used symbols: mouse-bold, keyboard-bold, headphones-round-bold, airbuds-bold, gamepad-bold,
+pen-bold, speaker-bold, remote-controller-bold, watch-square-bold, tablet-bold,
+microphone-2-bold and devices-bold.
+
+The paths were grouped in assets/PeripheralIcons.svg, assigned an even-odd fill,
+scaled to the control or card, and tinted for the current theme. The native and WinUI
+tables are generated from this sheet. The touchpad is an original drawing.
+These device symbols are separate from the marks below. No endorsement is implied.
+
+## Brand marks
 
 This file covers the peripheral brand marks and the Logitech G HUB mark. The Simple Icons artwork is CC0 1.0 Universal; the Logitech mark is proprietary and is reproduced for identification only.
 

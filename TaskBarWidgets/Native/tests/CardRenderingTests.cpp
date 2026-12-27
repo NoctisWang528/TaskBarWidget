@@ -729,7 +729,8 @@ namespace
                 return Render(graphics, Kind::PeripheralBattery, value, dark, scale, offset, {}, {},
                     FrameBackground::Theme, page, contrast);
             };
-            const auto label = std::string("peripheral ") + WideToUtf8(mode) + (contrast ? " high contrast" : " normal");
+            const auto label = std::string("peripheral ") + WideToUtf8(mode) + (contrast ? " high contrast" : " normal") +
+                (dark ? " dark " : " light ") + std::to_string(scale);
             const auto baseline = render(snapshot);
             if (snapshot.peripheralBattery.mode == L"compact")
             {

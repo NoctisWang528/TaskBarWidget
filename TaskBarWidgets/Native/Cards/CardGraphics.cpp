@@ -82,7 +82,7 @@ namespace Cards
 
     void Graphics::Release()
     {
-        ClearPeripheralBrandCache();
+        ClearPeripheralIconCache();
         ReleaseMask();
         bitmaps.clear();
         bitmapBytes = 0;

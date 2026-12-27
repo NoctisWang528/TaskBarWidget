@@ -1,12 +1,15 @@
 ﻿#include "CardPch.h"
 #include "CardIcons.h"
 #include "BrandLogos.h"
+#include "PeripheralIcons.h"
+#include <iterator>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <cwctype>
 #include <d2d1svg.h>
+#include <string_view>
 #include <tuple>
 
 using Microsoft::WRL::ComPtr;
@@ -17,17 +20,18 @@ namespace Cards
     {
         constexpr float Pi = 3.14159265358979323846f;
 
-        using BrandLogoKey = std::tuple<float, float, float, float, float, float, int, int>;
-        struct LogoCache
+        using PeripheralIconKey = std::tuple<float, float, float, float, float, float, int, int>;
+        constexpr size_t BrandCount = static_cast<size_t>(PeripheralBrand::Apple);
+        struct IconBitmapCache
         {
             ComPtr<ID2D1Device> device;
             ComPtr<ID2D1DeviceContext> context;
-            std::pair<BrandLogoKey, ComPtr<ID2D1Bitmap1>> icons[5];
+            std::pair<PeripheralIconKey, ComPtr<ID2D1Bitmap1>> icons[BrandCount + std::size(PeripheralIcons)];
         };
 
-        LogoCache& PeripheralBrandCache()
+        IconBitmapCache& PeripheralIconCache()
         {
-            static thread_local LogoCache cache;
+            static thread_local IconBitmapCache cache;
             return cache;
         }
 
@@ -690,69 +694,53 @@ namespace Cards
     PeripheralBrand PeripheralBrandFrom(const std::wstring& name, const std::wstring& source,
         const std::wstring& identity)
     {
-        if (!identity.empty())
-        {
-            std::wstring brand = identity;
-            std::transform(brand.begin(), brand.end(), brand.begin(),
-                [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
-            if (brand == L"asusrog" || brand == L"rog") return PeripheralBrand::Rog;
-            if (brand == L"razer") return PeripheralBrand::Razer;
-            if (brand == L"logitech") return PeripheralBrand::Logitech;
-            if (brand == L"xiaomi") return PeripheralBrand::Xiaomi;
-            if (brand == L"apple") return PeripheralBrand::Apple;
-            return PeripheralBrand::Unknown;
-        }
-        const auto identify = [](std::wstring value)
+        const auto lower = [](std::wstring value)
         {
             std::transform(value.begin(), value.end(), value.begin(),
                 [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
-            const auto word = [&](const std::wstring& brand)
-            {
-                // Treat punctuation/underscore as separators, but not letters or digits.
-                const auto letterOrDigit = [](wchar_t c)
-                { return (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9'); };
-                for (size_t at = value.find(brand); at != std::wstring::npos; at = value.find(brand, at + 1))
-                    if ((at == 0 || !letterOrDigit(value[at - 1])) &&
-                        (at + brand.size() == value.size() || !letterOrDigit(value[at + brand.size()])))
-                        return true;
-                return false;
-            };
-            if (word(L"rog") || word(L"republic of gamers") || value.find(L"玩家国度") != std::wstring::npos)
-                return PeripheralBrand::Rog;
-            if (word(L"razer") || value.find(L"雷蛇") != std::wstring::npos) return PeripheralBrand::Razer;
-            if (word(L"logitech") || word(L"logi") || word(L"logicool") ||
-                value.find(L"罗技") != std::wstring::npos) return PeripheralBrand::Logitech;
-            if (word(L"xiaomi") || value.find(L"小米") != std::wstring::npos) return PeripheralBrand::Xiaomi;
-            if (word(L"airpods")) return PeripheralBrand::Apple;
-            return PeripheralBrand::Unknown;
+            return value;
         };
-        const auto brand = identify(name);
-        if (brand != PeripheralBrand::Unknown) return brand;
-        // These provider IDs are Logitech HID++ protocols, not generic HID/Bluetooth.
+        if (!identity.empty())
+        {
+            const auto brand = lower(identity);
+            if (brand == L"asusrog") return PeripheralBrand::Rog;
+            if (brand == L"razer") return PeripheralBrand::Razer;
+            if (brand == L"logitech") return PeripheralBrand::Logitech;
+            if (brand == L"xiaomi") return PeripheralBrand::Xiaomi;
+            if (brand == L"apple" && lower(name).find(L"beats") == std::wstring::npos) return PeripheralBrand::Apple;
+            return PeripheralBrand::Unknown;
+        }
+
+        // Legacy snapshots only. HID++ is vendor-specific, while Apple proximity
+        // is shared with Beats. Never run the name matcher over a source string.
         if (source == L"hidpp20" || source == L"hidpp10") return PeripheralBrand::Logitech;
-        return identify(source);
+        const auto value = lower(name);
+        const auto word = [&](std::wstring_view token)
+        {
+            for (size_t at = value.find(token); at != std::wstring::npos; at = value.find(token, at + 1))
+                if ((at == 0 || !IsCharAlphaNumericW(value[at - 1])) &&
+                    (at + token.size() == value.size() || !IsCharAlphaNumericW(value[at + token.size()])))
+                    return true;
+            return false;
+        };
+        if (word(L"rog") || word(L"republic of gamers") || value.starts_with(L"玩家国度")) return PeripheralBrand::Rog;
+        if (word(L"razer") || value.starts_with(L"雷蛇")) return PeripheralBrand::Razer;
+        if (word(L"logitech") || word(L"logi") || word(L"logicool") || value.starts_with(L"罗技"))
+            return PeripheralBrand::Logitech;
+        if (word(L"xiaomi") || value.starts_with(L"小米")) return PeripheralBrand::Xiaomi;
+        if (word(L"airpods") && value.find(L"beats") == std::wstring::npos) return PeripheralBrand::Apple;
+        return PeripheralBrand::Unknown;
     }
 
-    void ClearPeripheralBrandCache()
+    void ClearPeripheralIconCache()
     {
-        PeripheralBrandCache() = {};
+        PeripheralIconCache() = {};
         ControlGlyphCache() = {};
     }
 
-    bool DrawPeripheralBrand(ID2D1DeviceContext* context, PeripheralBrand brand,
+    static bool DrawPeripheralSvg(ID2D1DeviceContext* context, size_t index, const char* svg,
         Color color, float left, float top, float size)
     {
-        if (!context || size <= 0) return false;
-        const char* svg = nullptr;
-        switch (brand)
-        {
-        case PeripheralBrand::Rog: svg = BrandLogos::Rog; break;
-        case PeripheralBrand::Razer: svg = BrandLogos::Razer; break;
-        case PeripheralBrand::Logitech: svg = BrandLogos::Logitech; break;
-        case PeripheralBrand::Xiaomi: svg = BrandLogos::Xiaomi; break;
-        case PeripheralBrand::Apple: svg = BrandLogos::Apple; break;
-        default: return false;
-        }
         D2D1_MATRIX_3X2_F transform{};
         context->GetTransform(&transform);
         const float scale = transform._11;
@@ -762,14 +750,14 @@ namespace Cards
         const double x = static_cast<double>(left) * scale, y = static_cast<double>(top) * scale;
         const int phaseX = static_cast<int>(std::lround((x - std::floor(x)) * 256));
         const int phaseY = static_cast<int>(std::lround((y - std::floor(y)) * 256));
-        const BrandLogoKey key{size, scale, color.r, color.g, color.b, color.a, phaseX, phaseY};
-        // At most five tiny bitmaps per card thread, cleared by Graphics::Release
-        // or device replacement; theme/DPI/subpixel changes replace that brand.
-        auto& cache = PeripheralBrandCache();
+        const PeripheralIconKey key{size, scale, color.r, color.g, color.b, color.a, phaseX, phaseY};
+        // One small bitmap per used symbol on the card thread. DPI, tint or
+        // subpixel changes replace it. Graphics::Release clears the entire cache.
+        auto& cache = PeripheralIconCache();
         ComPtr<ID2D1Device> device;
         context->GetDevice(device.GetAddressOf());
         if (cache.device.Get() != device.Get()) { cache = {}; cache.device = device; }
-        auto& entry = cache.icons[static_cast<size_t>(brand) - 1];
+        auto& entry = cache.icons[index];
         constexpr float padding = 2;
         if (!entry.second || entry.first != key)
         {
@@ -821,65 +809,39 @@ namespace Cards
         return true;
     }
 
+    bool DrawPeripheralBrand(ID2D1DeviceContext* context, PeripheralBrand brand,
+        Color color, float left, float top, float size)
+    {
+        if (!context || size <= 0) return false;
+        const char* svg = nullptr;
+        switch (brand)
+        {
+        case PeripheralBrand::Rog: svg = BrandLogos::Rog; break;
+        case PeripheralBrand::Razer: svg = BrandLogos::Razer; break;
+        case PeripheralBrand::Logitech: svg = BrandLogos::Logitech; break;
+        case PeripheralBrand::Xiaomi: svg = BrandLogos::Xiaomi; break;
+        case PeripheralBrand::Apple: svg = BrandLogos::Apple; break;
+        default: return false;
+        }
+        return DrawPeripheralSvg(context, static_cast<size_t>(brand) - 1, svg, color, left, top, size);
+    }
+
     void DrawPeripheralIcon(ID2D1DeviceContext* context, const std::wstring& kind,
         Color color, float left, float top, float size)
     {
-        if (!context) return;
-        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
-        if (FAILED(context->CreateSolidColorBrush(D2D1::ColorF(color.r, color.g, color.b, color.a), &brush))) return;
-        D2D1_MATRIX_3X2_F original{}; context->GetTransform(&original);
-        context->SetTransform(D2D1::Matrix3x2F::Scale(size / 24, size / 24) *
-            D2D1::Matrix3x2F::Translation(left, top) * original);
-        const auto line = [&](float x, float y, float x2, float y2)
-        { context->DrawLine({x, y}, {x2, y2}, brush.Get(), 1.6f); };
-        const auto box = [&](float x, float y, float x2, float y2, float radius)
-        { context->DrawRoundedRectangle(D2D1::RoundedRect({x, y, x2, y2}, radius, radius), brush.Get(), 1.6f); };
-        if (kind == L"mouse")
+        if (!context || size <= 0) return;
+        size_t i = 0;
+        while (i + 1 < std::size(PeripheralIcons) && PeripheralIcons[i].kind != kind) ++i;
+        static_assert(PeripheralIcons[std::size(PeripheralIcons) - 1].kind == L"unknown");
+        if (DrawPeripheralSvg(context, BrandCount + i, PeripheralIcons[i].svg, color, left, top, size)) return;
+
+        // Keep a readable device outline on contexts without SVG support.
+        if (const auto brush = Solid(context, color))
         {
-            box(5, 2, 19, 22, 7); line(12, 2, 12, 10); line(5, 10, 19, 10);
+            const float u = size / 24;
+            context->DrawRoundedRectangle(D2D1::RoundedRect(
+                D2D1::RectF(left + 3*u, top + 5*u, left + 21*u, top + 19*u), 3*u, 3*u), brush.Get(), 2*u);
+            context->DrawLine({left + 9*u, top + 15*u}, {left + 15*u, top + 15*u}, brush.Get(), 2*u);
         }
-        else if (kind == L"keyboard")
-        {
-            box(1, 5, 23, 20, 2);
-            for (float y : {9.f, 13.f}) for (float x : {5.f, 9.f, 13.f, 17.f}) line(x, y, x + 1, y);
-            line(7, 17, 17, 17);
-        }
-        else if (kind == L"headset")
-        {
-            // Open headband: a closed rounded rectangle incorrectly joins the
-            // earcups under the listener's chin. Use the same 1.6-DIP stroke.
-            ComPtr<ID2D1PathGeometry> headband;
-            ComPtr<ID2D1GeometrySink> sink;
-            const auto factory = IconFactory(context);
-            if (factory && SUCCEEDED(factory->CreatePathGeometry(headband.GetAddressOf())) &&
-                SUCCEEDED(headband->Open(sink.GetAddressOf())))
-            {
-                sink->BeginFigure({3, 15}, D2D1_FIGURE_BEGIN_HOLLOW);
-                sink->AddLine({3, 11});
-                sink->AddBezier(D2D1::BezierSegment({3, 6.03f}, {7.03f, 2}, {12, 2}));
-                sink->AddBezier(D2D1::BezierSegment({16.97f, 2}, {21, 6.03f}, {21, 11}));
-                sink->AddLine({21, 15});
-                sink->EndFigure(D2D1_FIGURE_END_OPEN);
-                if (SUCCEEDED(sink->Close())) context->DrawGeometry(headband.Get(), brush.Get(), 1.6f);
-            }
-            box(2, 11, 6, 21, 2); box(18, 11, 22, 21, 2);
-        }
-        else if (kind == L"earbuds")
-        {
-            box(3, 3, 10, 11, 3); box(14, 3, 21, 11, 3);
-            line(8, 10, 8, 21); line(16, 10, 16, 21);
-        }
-        else if (kind == L"gamepad")
-        {
-            box(1, 6, 23, 20, 5); line(7, 10, 7, 16); line(4, 13, 10, 13);
-            line(16, 11, 17, 11); line(19, 14, 20, 14);
-        }
-        else if (kind == L"pen")
-        {
-            line(4, 20, 7, 13); line(7, 13, 18, 2); line(18, 2, 22, 6);
-            line(22, 6, 11, 17); line(11, 17, 4, 20); line(7, 13, 11, 17);
-        }
-        else { box(3, 6, 21, 20, 2); line(9, 3, 15, 3); line(8, 11, 16, 11); line(12, 8, 12, 15); }
-        context->SetTransform(original);
     }
 }

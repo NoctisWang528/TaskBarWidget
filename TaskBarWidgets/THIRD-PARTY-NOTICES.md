@@ -118,7 +118,9 @@ Earlier [Meteocons](https://github.com/basmilius/meteocons) SVG source remains u
 
 WinUI 3 settings and cards use the Microsoft.WindowsAppSDK.WinUI 2.3.9, InteractiveExperiences 2.1.9, Foundation 2.3.12, Base 2.0.4 and Runtime 2.5.1 components (NuGet), without the AI/ML/Search/Widgets metapackage dependencies. Their license terms and notices are consolidated in [licenses/Microsoft-WindowsAppSDK.txt](licenses/Microsoft-WindowsAppSDK.txt), and the transitive WebView2 terms in [licenses/Microsoft-WebView2.txt](licenses/Microsoft-WebView2.txt). The GUI is under `UI/`; lyrics/media services retain the source attribution above. Native VC143 runtime files retain Microsoft's redistributable terms. The lightweight package does not bundle a private shared .NET runtime.
 
-## Brand artwork
+## Peripheral symbols and brand artwork
+
+Twelve [Solar Bold](https://www.figma.com/community/file/1166831539721848736) symbols by 480 Design are used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The card and settings page use grouped, scaled paths with theme colors. [Brand-Artwork.txt](licenses/Brand-Artwork.txt) lists the symbols, [source snapshot](https://github.com/iconify/icon-sets/blob/30edee7e14f961e5612871bb74f559bbf3fa15f5/json/solar.json) and changes. The touchpad is an original drawing.
 
 Peripheral battery ROG / Republic of Gamers, Razer, Xiaomi and Apple marks (`Native/Cards/BrandLogos.h`) are unmodified SVG artwork from [Simple Icons 15.0.0](https://github.com/simple-icons/simple-icons/tree/15.0.0), under CC0 1.0 Universal. The Logitech G HUB mark is separately redrawn from the installed G HUB Windows icon resource and is **not CC0**. Source records, modification notes, the CC0 text and the proprietary Logitech notice are in [licenses/Brand-Artwork.txt](licenses/Brand-Artwork.txt). These marks identify devices and do not imply affiliation or endorsement. No runtime network assets or icon font are required.
 

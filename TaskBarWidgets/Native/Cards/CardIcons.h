@@ -81,6 +81,8 @@ namespace Cards
         Color color, float left, float top, float size);
 
     enum class PeripheralBrand { Unknown, Rog, Razer, Logitech, Xiaomi, Apple };
+    // Unsupported codes (including Beats) suppress legacy inference. Only an
+    // empty identity enables the old HID++ and bounded device-name hints.
     PeripheralBrand PeripheralBrandFrom(const std::wstring& name, const std::wstring& source,
         const std::wstring& brand = {});
     // Source-backed Simple Icons artwork; false leaves the full name width available.
@@ -89,5 +91,5 @@ namespace Cards
     // Called on the rendering thread by the shared graphics teardown, before
     // releasing its device. Also clears the thread-local system glyph/font cache.
     // Safe when unused or already cleared.
-    void ClearPeripheralBrandCache();
+    void ClearPeripheralIconCache();
 }
