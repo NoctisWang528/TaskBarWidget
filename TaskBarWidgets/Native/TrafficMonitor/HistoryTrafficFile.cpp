@@ -1,13 +1,46 @@
 #include "stdafx.h"
 #include "HistoryTrafficFile.h"
 #include "Common.h"
+#include <cerrno>
 #include <charconv>
+#include <chrono>
+#include <string_view>
+#include <climits>
+#include <cstdlib>
 
 namespace
 {
+	bool ReadDeclaredCount(std::string_view header, size_t& count)
+	{
+		if (header.starts_with("\xEF\xBB\xBF")) header.remove_prefix(3);
+		if (!header.starts_with("lines:")) return false;
+		const auto quote = header.find_first_not_of(" \t", 6);
+		if (quote == string::npos || header[quote] != '"') return false;
+		const auto end = header.find('"', quote + 1);
+		if (end == string::npos || header.find_first_not_of(" \t\r", end + 1) != string::npos) return false;
+		const auto digits = std::from_chars(header.data() + quote + 1, header.data() + end, count);
+		return digits.ec == std::errc{} && digits.ptr == header.data() + end;
+	}
+
+	bool ReadDate(std::string_view line, HistoryTraffic& traffic)
+	{
+		if (line.size() < 12 || line[4] != '/' || line[7] != '/' || (line[10] != ' ' && line[10] != '\t'))
+			return false;
+		const auto field = [&](size_t offset, size_t width, auto& value) {
+			const auto start = line.data() + offset;
+			const auto digits = std::from_chars(start, start + width, value);
+			return digits.ec == std::errc{} && digits.ptr == start + width;
+		};
+		if (!field(0, 4, traffic.year) || !field(5, 2, traffic.month) || !field(8, 2, traffic.day) ||
+			traffic.year < 1900 || traffic.year > 3000) return false;
+		const auto date = std::chrono::year{static_cast<int>(traffic.year)} /
+			static_cast<unsigned>(traffic.month) / static_cast<unsigned>(traffic.day);
+		return date.ok();
+	}
+
 	// Preserve permissive historical totals, but never infer a direction
 	// from a missing, negative, overflowing or partly numeric field.
-	unsigned __int64 ReadAmount(const string& field, bool& incomplete)
+	unsigned __int64 ReadAmount(const string& field, bool& incomplete, bool& records_complete)
 	{
 		__int64 value{};
 		const auto end = field.data() + field.size();
@@ -15,15 +48,24 @@ namespace
 		if (parsed.ec == std::errc{} && parsed.ptr == end && value >= 0)
 			return static_cast<unsigned __int64>(value);
 		incomplete = true;
-		return static_cast<unsigned __int64>(atoll(field.c_str()));
+		// Keep the legacy numeric prefix for display. Never rewrite a missing or damaged amount.
+		char* tail{};
+		errno = 0;
+		const auto legacy = std::strtoll(field.c_str(), &tail, 10);
+		if (errno == ERANGE || legacy < 0 || tail == field.c_str() ||
+			field.find_first_not_of(" \t\r", tail - field.c_str()) != string::npos)
+			records_complete = false;
+		return static_cast<unsigned __int64>(legacy);
 	}
 
-	void Accumulate(HistoryTraffic& sum, const HistoryTraffic& part)
+	void Accumulate(HistoryTraffic& sum, const HistoryTraffic& part, bool& read_complete)
 	{
 		const auto up = sum.up_kBytes + part.up_kBytes;
 		const auto down = sum.down_kBytes + part.down_kBytes;
-		sum.splitIncomplete |= part.splitIncomplete || part.mixed || sum.mixed ||
-			up < sum.up_kBytes || down < sum.down_kBytes;
+		// Each counter must survive the signed decimal reader on the next load.
+		const bool overflow = up < sum.up_kBytes || down < sum.down_kBytes || up > LLONG_MAX || down > LLONG_MAX;
+		if (overflow) read_complete = false;
+		sum.splitIncomplete |= part.splitIncomplete || part.mixed || sum.mixed || overflow;
 		sum.up_kBytes = up;
 		sum.down_kBytes = down;
 		sum.mixed = false;
@@ -56,7 +98,8 @@ HistoryTraffic CHistoryTrafficFile::CreateTodayTraffic() const
 void CHistoryTrafficFile::WriteTrafficRecord(ofstream& file, const HistoryTraffic& traffic) const
 {
 	char buff[64];
-	if (traffic.mixed)
+	// Normalization clears mixed. A single total is still lossless until an upload is recorded.
+	if (traffic.mixed || (traffic.splitIncomplete && traffic.up_kBytes == 0))
 	{
 		sprintf_s(buff, "%.4d/%.2d/%.2d %llu", traffic.year, traffic.month, 
 			traffic.day, traffic.down_kBytes);
@@ -76,9 +119,10 @@ deque<HistoryTraffic> CHistoryTrafficFile::GetTraffics() const
 	return result;
 }
 
-bool CHistoryTrafficFile::Save() const
+bool CHistoryTrafficFile::Save(bool includeBackup) const
 {
-	if (!m_read_complete) return false;
+	if (!m_read_complete || m_today_traffic.up_kBytes > LLONG_MAX / 1024 ||
+		m_today_traffic.down_kBytes > LLONG_MAX / 1024) return false;
 	const auto temporary = m_file_path + L".saving";
 	if (GetFileAttributesW(temporary.c_str()) != INVALID_FILE_ATTRIBUTES && (GetFileAttributesW(temporary.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
 	ofstream file{ temporary };
@@ -108,47 +152,51 @@ bool CHistoryTrafficFile::Save() const
 	file.close();
 	if (!written || !file.good() || !MoveFileExW(temporary.c_str(), m_file_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
 	{ DeleteFileW(temporary.c_str()); return false; }
+	if (includeBackup && !m_keep_backup)
+	{
+		const auto backup = m_file_path + L".bak";
+		// The primary was committed first. A failed copy must leave the old backup intact.
+		const auto pending = backup + L".saving";
+		// A crash can strand our temporary copy. Unlink only this regular
+		// file, never write through a link or touch the previous backup.
+		const auto attributes = GetFileAttributesW(pending.c_str());
+		if (attributes != INVALID_FILE_ATTRIBUTES &&
+			((attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) || !DeleteFileW(pending.c_str())))
+			return false;
+		if (!CopyFileW(m_file_path.c_str(), pending.c_str(), TRUE)) return false;
+		if (!MoveFileExW(pending.c_str(), backup.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+		{
+			DeleteFileW(pending.c_str());
+			return false;
+		}
+	}
 	return true;
 }
 
-void CHistoryTrafficFile::Load()
+size_t CHistoryTrafficFile::Load()
 {
+	size_t declared{};
 	m_today_traffic = HistoryTraffic{}; // 初始化今天的记录
 	m_history_traffics.clear(); // 清空历史记录链表
 
 	ifstream file{ m_file_path };
 	string current_line, temp;
 	HistoryTraffic traffic;
+	bool records_complete = true;
 	bool is_first_data_line = true; // 标记是否是第一条数据行（今天的记录）
 	
 	if (file.is_open())
 	{
-		// 跳过第一行（lines:）
-		std::getline(file, current_line);
-		
+		// Older incremental saves can leave a stale count. Reject an invalid
+		// header or an entirely missing body, not a historical count mismatch.
+		records_complete = std::getline(file, current_line) && ReadDeclaredCount(current_line, declared);
+
 		while (std::getline(file, current_line))
 		{
-
-			if (current_line.size() < 12)
+			if (current_line.find_first_not_of(" \t\r") == string::npos) continue;
+			if (!ReadDate(current_line, traffic))
 			{
-				continue;
-			}
-			temp = current_line.substr(0, 4);
-			traffic.year = atoi(temp.c_str());
-			if (traffic.year < 1900 || traffic.year > 3000)
-			{
-				continue;
-			}
-			temp = current_line.substr(5, 2);
-			traffic.month = atoi(temp.c_str());
-			if (traffic.month < 1 || traffic.month > 12)
-			{
-				continue;
-			}
-			temp = current_line.substr(8, 2);
-			traffic.day = atoi(temp.c_str());
-			if (traffic.day < 1 || traffic.day > 31)
-			{
+				records_complete = false;
 				continue;
 			}
 
@@ -158,33 +206,29 @@ void CHistoryTrafficFile::Load()
 			if (traffic.mixed)
 			{
 				temp = current_line.substr(11);
-				traffic.down_kBytes = ReadAmount(temp, traffic.splitIncomplete);
+				traffic.down_kBytes = ReadAmount(temp, traffic.splitIncomplete, records_complete);
 				traffic.up_kBytes = 0;
 			}
 			else
 			{
 				temp = current_line.substr(11, separator_index - 11);
-				traffic.up_kBytes = ReadAmount(temp, traffic.splitIncomplete);
+				traffic.up_kBytes = ReadAmount(temp, traffic.splitIncomplete, records_complete);
 				temp = current_line.substr(separator_index + 1);
-				traffic.down_kBytes = ReadAmount(temp, traffic.splitIncomplete);
+				traffic.down_kBytes = ReadAmount(temp, traffic.splitIncomplete, records_complete);
 			}
 			
-			if (traffic.year > 0 && traffic.month > 0 && traffic.day > 0)
+			if (is_first_data_line)
 			{
-				if (is_first_data_line)
-				{
-					// 第一条数据行是今天的记录
-					m_today_traffic = traffic;
-					is_first_data_line = false;
-				}
-				else
-				{
-					// 其余是历史记录，插入到链表
-					m_history_traffics.push_back(traffic);
-				}
+				m_today_traffic = traffic;
+				is_first_data_line = false;
+			}
+			else
+			{
+				m_history_traffics.push_back(traffic);
 			}
 		}
 		m_read_complete = file.eof() && !file.bad();
+		if (is_first_data_line && (declared > 0 || !records_complete)) m_read_complete = false;
 	}
 	else
 	{
@@ -194,34 +238,35 @@ void CHistoryTrafficFile::Load()
 			(error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND);
 	}
 
+	const bool read_failed = !m_read_complete;
 	NormalizeData();
-	if (!m_read_complete)
+	if (read_failed)
 	{
 		m_today_traffic.splitIncomplete = true;
 		for (auto& row : m_history_traffics) row.splitIncomplete = true;
 	}
+	// A malformed row prevents replacement without hiding valid directions on other dates.
+	m_read_complete &= records_complete;
+	return declared;
 }
 
-void CHistoryTrafficFile::LoadSize()
+size_t CHistoryTrafficFile::RecoverLargerBackup()
 {
-	ifstream file{ m_file_path };
-	string current_line, temp;
-	if (CCommon::FileExist(m_file_path.c_str()))
-	{
-		std::getline(file, current_line); // 读取第一行
-		size_t index = current_line.find("lines:");
-		if (index != wstring::npos)
-		{
-			index = current_line.find("\"", index + 6);
-			size_t index1 = current_line.find("\"", index + 1);
-			temp = current_line.substr(index + 1, index1 - index - 1);
-			m_size = atoll(temp.c_str());
-		}
-	}
+	CHistoryTrafficFile backup{m_file_path + L".bak"};
+	const size_t declared = backup.Load();
+	m_keep_backup = !backup.m_read_complete;
+	// Preserve the two original gates: declared count, then count after
+	// discarding future dates and normalizing duplicates. Parse only once.
+	const size_t before = Size();
+	if (m_keep_backup || declared <= before || backup.Size() <= before) return 0;
+	Merge(backup, true);
+	return Size() > before ? Size() - before : 0;
 }
 
 void CHistoryTrafficFile::Merge(const CHistoryTrafficFile& history_traffic, bool ignore_same_data)
 {
+	// A partial recovery must not contaminate a healthy primary.
+	if (!history_traffic.m_read_complete) return;
 	HistoryTraffic today_traffic = CreateTodayTraffic();
 
 	// 合并今天的记录（只合并日期相同的）
@@ -245,7 +290,7 @@ void CHistoryTrafficFile::Merge(const CHistoryTrafficFile& history_traffic, bool
 		else
 		{
 			// 正常合并时，累加数据
-			Accumulate(m_today_traffic, history_traffic.m_today_traffic);
+			Accumulate(m_today_traffic, history_traffic.m_today_traffic, m_read_complete);
 		}
 	}
 
@@ -327,7 +372,7 @@ void CHistoryTrafficFile::NormalizeData()
 			++next_it;
 			if (next_it != m_history_traffics.end() && HistoryTraffic::DateEqual(*it, *next_it))
 			{
-				Accumulate(*it, *next_it);
+				Accumulate(*it, *next_it, m_read_complete);
 				m_history_traffics.erase(next_it);
 			}
 			else
@@ -376,7 +421,7 @@ void CHistoryTrafficFile::NormalizeData()
 		if (HistoryTraffic::DateEqual(m_today_traffic, today_traffic))
 		{
 			// 如果 m_today_traffic 也是今天的，合并数据（避免数据丢失）
-			Accumulate(m_today_traffic, *it);
+			Accumulate(m_today_traffic, *it, m_read_complete);
 		}
 		else
 		{
@@ -404,8 +449,15 @@ void CHistoryTrafficFile::NormalizeData()
 	}
 
 	// 更新今天的流量统计
-	m_today_up_traffic = static_cast<__int64>(m_today_traffic.up_kBytes) * 1024;
-	m_today_down_traffic = static_cast<__int64>(m_today_traffic.down_kBytes) * 1024;
+	const auto to_bytes = [this](unsigned __int64 kib) -> __int64
+	{
+		if (kib <= LLONG_MAX / 1024) return static_cast<__int64>(kib) * 1024;
+		m_read_complete = false;
+		m_today_traffic.splitIncomplete = true;
+		return 0;
+	};
+	m_today_up_traffic = to_bytes(m_today_traffic.up_kBytes);
+	m_today_down_traffic = to_bytes(m_today_traffic.down_kBytes);
 	m_today_traffic.mixed = false;
 
 	// 更新总记录数

@@ -180,9 +180,8 @@ protected:
     void UpdateNotifyIconTip();     //更新通知区图标的鼠标提示
 
     void RecordTrafficSample(uint64_t uploaded, uint64_t downloaded, MonitorExchange::Sample& sample);
-    bool SaveHistoryTraffic();
+    bool SaveHistoryTraffic(bool includeBackup = false);
     void LoadHistoryTraffic();
-    void BackupHistoryTrafficFile();
 
     void SetItemPosition();     //设置显示的4个项目的位置
 

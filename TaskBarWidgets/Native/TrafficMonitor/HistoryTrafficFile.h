@@ -6,9 +6,9 @@ public:
 	CHistoryTrafficFile(const wstring& file_path);
 	~CHistoryTrafficFile();
 
-	bool Save() const;
-	void Load();
-	void LoadSize();			//仅读取文件的大小
+	bool Save(bool includeBackup = false) const;
+	size_t Load(); // Returns the declared count, which can differ from the normalized Size().
+	size_t RecoverLargerBackup();
 	void Merge(const CHistoryTrafficFile& history_traffic, bool ignore_same_data = false);		//合并另一个CHistoryTrafficFile对象。如果ignore_same_data为true，则忽略相同日期的项，否则将相同日期的流量数据相加
 	void OnDateChanged();		//日期改变时调用，将今天的记录移到历史记录，创建新的今天的记录
 
@@ -36,6 +36,7 @@ private:
 
 private:
 	wstring m_file_path;
+	bool m_keep_backup{}; // Never replace an unreadable backup with a smaller history.
 	bool m_read_complete{ true }; // A failed read must never replace an existing history.
 	HistoryTraffic m_today_traffic;        // 今天的记录（单独存储，频繁更新）
 	list<HistoryTraffic> m_history_traffics;	// 历史记录链表（按日期从大到小排序）
