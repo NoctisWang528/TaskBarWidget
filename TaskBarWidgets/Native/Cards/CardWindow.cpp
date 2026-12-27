@@ -36,6 +36,23 @@ namespace Cards
             return true;
         }
 
+        const AudioEndpoint* SliderEndpoint(const AudioState& audio, const std::wstring& action)
+        {
+            return AudioState::ActiveEndpoint(action == L"setVolume:input" ? audio.inputs : audio.outputs);
+        }
+
+        bool SameSliderTarget(const Snapshot& before, const Snapshot& after, const std::wstring& action)
+        {
+            if (action == L"seek")
+                return after.media.canSeek && after.media.duration > 0 &&
+                    before.media.selectedSourceId == after.media.selectedSourceId &&
+                    (!after.media.selectedSourceId.empty() || before.media.source == after.media.source);
+            const auto* previous = SliderEndpoint(before.audio, action);
+            const auto* next = SliderEndpoint(after.audio, action);
+            return previous && next && next->canControl && previous->id == next->id &&
+                (!previous->isDefault || next->isDefault);
+        }
+
         auto StableMedia(const MediaState& media)
         {
             return std::tie(media.title, media.artist, media.source, media.selectedSourceId,
@@ -256,6 +273,20 @@ namespace Cards
         bool sliderSeeking{};
         ULONGLONG lastSliderSent{};
         ULONGLONG sliderPendingUntil{};
+
+        void DiscardSlider(HWND window)
+        {
+            sliderId = 0;
+            sliderAction.clear();
+            sliderPendingUntil = lastSliderSent = 0;
+            if (!dragging) return; // A pending preview can coexist with a different button press.
+            dragging = false;
+            capturedRegion = 0;
+            // ReleaseCapture synchronously sends WM_CAPTURECHANGED. Disarm first
+            // so CancelPointer cannot commit the old gesture to the new target.
+            if (GetCapture() == window) ReleaseCapture();
+        }
+
         double mediaPosition{};
         ULONGLONG mediaPositionTick{};
         ULONGLONG lastWeatherAlert{};
@@ -315,9 +346,8 @@ namespace Cards
                 const auto* region = regions.Find(id);
                 if (!region) return 0.0;
                 if (region->action == L"seek") return snapshot.media.duration > 0 ? snapshot.media.position / snapshot.media.duration : 0.0;
-                const auto& endpoints = region->action == L"setVolume:input" ? snapshot.audio.inputs : snapshot.audio.outputs;
-                for (const auto& endpoint : endpoints) if (endpoint.isDefault) return endpoint.volume;
-                return endpoints.empty() ? 0.0 : endpoints.front().volume;
+                const auto* endpoint = SliderEndpoint(snapshot.audio, region->action);
+                return endpoint ? endpoint->volume : 0.0;
             },
             [this](const Layout::Region& region, const std::wstring& payload)
             {
@@ -657,6 +687,13 @@ namespace Cards
 
     void CardWindow::SetSnapshot(const Snapshot& value)
     {
+        // Region IDs survive a default-device or playback-source switch. Drop
+        // the old projection before painting even if the new slider is enabled.
+        if (impl->sliderId && !SameSliderTarget(snapshot, value, impl->sliderAction))
+        {
+            impl->DiscardSlider(window);
+            impl->dirty = true;
+        }
         if (kind == Kind::PeripheralBattery)
         {
             const auto& incoming = value.peripheralBattery;
@@ -1747,15 +1784,12 @@ namespace Cards
         const auto* captured = regions.Find(impl->capturedRegion);
         if (impl->capturedRegion && (!captured || !captured->enabled))
         {
-            // A disconnected/disabled control cancels the gesture without
-            // committing its last slider value to a different source/device.
-            impl->dragging = false;
-            impl->capturedRegion = 0;
-            impl->sliderId = 0;
-            impl->sliderAction.clear();
-            impl->sliderPendingUntil = 0;
-            impl->lastSliderSent = 0;
-            if (GetCapture() == window) ReleaseCapture();
+            if (impl->dragging) impl->DiscardSlider(window);
+            else
+            {
+                impl->capturedRegion = 0;
+                if (GetCapture() == window) ReleaseCapture();
+            }
         }
         UpdateTimer();
     }
@@ -1950,12 +1984,12 @@ namespace Cards
                 {
                     const auto copy = *region;
                     double value = 0;
-                    if (copy.action == L"seek") value = snapshot.media.duration > 0 ? snapshot.media.position / snapshot.media.duration : 0;
-                    else
-                    {
-                        const auto& endpoints = copy.action == L"setVolume:input" ? snapshot.audio.inputs : snapshot.audio.outputs;
-                        for (const auto& endpoint : endpoints) if (endpoint.isDefault) value = endpoint.volume;
-                    }
+                    if (impl->sliderId == copy.id && impl->sliderPendingUntil > GetTickCount64())
+                        value = impl->sliderRatio;
+                    else if (copy.action == L"seek")
+                        value = snapshot.media.duration > 0 ? snapshot.media.position / snapshot.media.duration : 0;
+                    else if (const auto* endpoint = SliderEndpoint(snapshot.audio, copy.action))
+                        value = endpoint->volume;
                     UpdateSlider(copy, static_cast<float>(std::clamp(value + (virtualKey == VK_LEFT ? -0.05 : 0.05), 0.0, 1.0)));
                     FinishSlider();
                     return true;

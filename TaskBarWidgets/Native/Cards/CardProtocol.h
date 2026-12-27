@@ -85,7 +85,5 @@ namespace Cards::Protocol
     bool ApplyAiUsageReply(AiUsageState& target, const std::wstring& payloadJson);
     bool ApplyMediaReply(MediaState& target, const std::wstring& payloadJson);
 
-    // Builders for the requests the card UI issues.
-    std::wstring JsonAudioRequest(const wchar_t* flow, const wchar_t* deviceId, double volume, int muted);
     std::wstring JsonString(const std::wstring& value);
 }

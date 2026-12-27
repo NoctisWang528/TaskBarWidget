@@ -627,16 +627,19 @@ static void CheckSliderPainting()
         Require(environment.device != nullptr, "slider composition device");
         environment.material.kind = material;
         environment.reducedMotion = true;
-        for (auto kind : {Kind::Device, Kind::Media})
+        for (const int id : {202, 212, 4})
         {
-            const bool seek = kind == Kind::Media;
-            const int id = seek ? 4 : 202;
-            const std::wstring action = seek ? L"seek" : L"setVolume:output";
+            const bool seek = id == 4, input = id == 212;
+            const auto kind = seek ? Kind::Media : Kind::Device;
+            const std::wstring action = seek ? L"seek" : input ? L"setVolume:input" : L"setVolume:output";
             SliderServices services;
             Snapshot state;
             state.media.canSeek = true;
             state.media.duration = 100;
-            state.audio.outputs.push_back({L"fixture", L"Output", true});
+            state.media.selectedSourceId = L"player-a";
+            state.audio.outputs.push_back({L"speaker", L"Output", true});
+            state.audio.inputs.push_back({L"mic", L"Input", true});
+            auto& endpoints = input ? state.audio.inputs : state.audio.outputs;
             CardWindow card(kind, services);
             Require(card.Create(environment, GetModuleHandleW(nullptr)), "create slider fixture");
             card.SetSnapshot(state);
@@ -649,11 +652,18 @@ static void CheckSliderPainting()
             const auto rail = slider->bounds;
             const POINT center{x + (rail.left + rail.right) / 2, y + (rail.top + rail.bottom) / 2};
             const POINT end{x + rail.right + 40, center.y};
-            const auto displayed = [&] {
+            const auto confirmedRatio = [&] {
                 const auto& current = card.CurrentSnapshot();
+                if (seek) return current.media.position / current.media.duration;
+                const auto& devices = input ? current.audio.inputs : current.audio.outputs;
+                for (const auto& device : devices) if (device.isDefault) return device.volume;
+                return devices.empty() ? 0. : devices.front().volume;
+            };
+            const auto displayed = [&] {
                 const auto interaction = card.CurrentInteraction();
-                return seek ? interaction.SliderValue(id, current.media.position, current.media.duration) / current.media.duration
-                    : interaction.SliderValue(id, current.audio.outputs.front().volume);
+                const auto& media = card.CurrentSnapshot().media;
+                return seek ? interaction.SliderValue(id, media.position, media.duration) / media.duration
+                    : interaction.SliderValue(id, confirmedRatio());
             };
             const auto press = [&](POINT point) {
                 const auto before = card.ContentPaintCount();
@@ -677,12 +687,11 @@ static void CheckSliderPainting()
             Require(card.ContentPaintCount() == pressed + 2, "clamped duplicates do not repaint");
 
             state.media.position = 25;
-            state.audio.outputs.front().volume = .25;
+            endpoints.front().volume = .25;
             state.statusText = L"Updated";
             card.AcknowledgeSlider(action);
             card.SetSnapshot(state);
-            Require(card.ContentPaintCount() == pressed + 3 && displayed() == 1 &&
-                (seek ? card.CurrentSnapshot().media.position == 25 : card.CurrentSnapshot().audio.outputs.front().volume == .25),
+            Require(card.ContentPaintCount() == pressed + 3 && displayed() == 1 && confirmedRatio() == .25,
                 "external update stays authoritative without displacing the captured thumb");
             const auto sent = services.requests;
             card.OnPointer(WM_LBUTTONUP, end, false);
@@ -720,11 +729,105 @@ static void CheckSliderPainting()
             if (glass) Require(displayed() == 1, "pressing inside the glass thumb preserves its position");
             const auto beforeDisable = services.requests;
             state.media.canSeek = false;
-            state.audio.outputs.front().canControl = false;
+            endpoints.front().canControl = false;
             card.SetSnapshot(state);
+            Require(GetCapture() != card.Handle() && card.CurrentInteraction().sliderId == 0,
+                "disabled slider immediately drops capture and projection");
             card.OnPointer(WM_LBUTTONUP, center, false);
+            Require(card.CurrentInteraction().pressed == 0 && services.requests == beforeDisable && displayed() == .25,
+                "disabled slider cancels without committing");
+
+            state.media.canSeek = true;
+            endpoints.front().canControl = true;
+            card.SetSnapshot(state);
+            // Both targets remain enabled and use the same region and display name.
+            // A change on the opposite flow or a label refresh must not interrupt a drag.
+            press(center);
+            const auto beforeSwitch = services.requests;
+            if (seek) state.media.source = L"Updated label";
+            else (input ? state.audio.outputs : state.audio.inputs).front().id = L"other";
+            card.SetSnapshot(state);
+            Require(GetCapture() == card.Handle() && card.CurrentInteraction().pressed == id,
+                "unrelated snapshot retains capture");
+            auto switched = state;
+            if (seek)
+            {
+                switched.media.selectedSourceId = L"player-b";
+                switched.media.position = 75;
+            }
+            else
+            {
+                auto& devices = input ? switched.audio.inputs : switched.audio.outputs;
+                devices.front().isDefault = false;
+                devices.push_back({L"replacement", devices.front().name, true});
+                devices.back().volume = .75;
+            }
+            card.SetSnapshot(switched);
+            const auto* replacement = card.Regions().Find(id);
             Require(GetCapture() != card.Handle() && card.CurrentInteraction().pressed == 0 &&
-                services.requests == beforeDisable && displayed() == .25, "disabled slider cancels without committing");
+                card.CurrentInteraction().sliderId == 0 && displayed() == .75 && replacement && replacement->enabled,
+                "changing a still-enabled target cancels the drag immediately");
+            card.OnPointer(WM_MOUSEMOVE, end, true);
+            card.OnPointer(WM_LBUTTONUP, end, false);
+            Require(services.requests == beforeSwitch, "neither capture loss nor late input writes to a replacement");
+
+            // The pointer left keyboard focus on the slider. Exercise the actual
+            // key and Alt+key paths without acknowledging intermediate requests.
+            const auto arrow = [&](UINT message, UINT key, float expected) {
+                const auto count = services.requests;
+                SendMessageW(card.Handle(), message, key, message == WM_SYSKEYDOWN ? (1L << 29) | 1 : 1);
+                Require(services.requests > count && services.action == action &&
+                    std::abs(displayed() - expected) < .00001 && services.payload == std::to_wstring(expected),
+                    "arrow uses this slider's projected position");
+            };
+            arrow(WM_KEYDOWN, VK_RIGHT, .80f);
+            card.SetSnapshot(switched);
+            arrow(WM_SYSKEYDOWN, VK_RIGHT, .85f);
+            arrow(WM_SYSKEYDOWN, VK_RIGHT, .90f);
+            arrow(WM_KEYDOWN, VK_LEFT, .85f);
+            card.SetSnapshot(state);
+            Require(card.CurrentInteraction().sliderId == 0 && displayed() == .25,
+                "a new target discards the previous keyboard projection");
+            arrow(WM_KEYDOWN, VK_RIGHT, .30f);
+            card.AcknowledgeSlider(action);
+            arrow(WM_KEYDOWN, VK_LEFT, .20f);
+
+            if (seek)
+            {
+                state.media.selectedSourceId.clear();
+                card.SetSnapshot(state);
+                press(center);
+                const auto beforeRename = services.requests;
+                state.media.source = L"Another player";
+                card.SetSnapshot(state);
+                card.OnPointer(WM_LBUTTONUP, center, false);
+                Require(GetCapture() != card.Handle() && card.CurrentInteraction().sliderId == 0 &&
+                    services.requests == beforeRename, "without a source ID, a changed player cancels seeking");
+            }
+            else
+            {
+                const int otherId = input ? 202 : 212;
+                for (auto n = card.Regions().All().size(); n && card.CurrentInteraction().focused != otherId; --n)
+                    SendMessageW(card.Handle(), WM_KEYDOWN, VK_TAB, 0);
+                Require(card.CurrentInteraction().focused == otherId, "tab can reach the other volume slider");
+                SendMessageW(card.Handle(), WM_KEYDOWN, VK_RIGHT, 0);
+                Require(services.action == (input ? L"setVolume:output" : L"setVolume:input") &&
+                    services.payload == std::to_wstring(.05f), "volume projections stay on their own flow");
+
+                press(center);
+                const auto beforeDefaultLoss = services.requests;
+                endpoints.front().isDefault = false;
+                card.SetSnapshot(state);
+                Require(GetCapture() != card.Handle() && card.CurrentInteraction().sliderId == 0 &&
+                    services.requests == beforeDefaultLoss, "losing the default cancels even if the fallback is identical");
+                press(center);
+                const auto beforeRemoval = services.requests;
+                endpoints.clear();
+                card.SetSnapshot(state);
+                card.OnPointer(WM_LBUTTONUP, center, false);
+                Require(GetCapture() != card.Handle() && card.CurrentInteraction().sliderId == 0 &&
+                    services.requests == beforeRemoval, "removing the endpoint cannot commit a gesture");
+            }
         }
     }
 }

@@ -10,21 +10,14 @@ namespace Cards::Paint
         constexpr float SelectorHeight{ 32.0f };
         constexpr float SliderRowHeight{ 32.0f };
 
-        const AudioEndpoint* Default(const std::vector<AudioEndpoint>& endpoints)
-        {
-            for (const auto& endpoint : endpoints)
-                if (endpoint.isDefault) return &endpoint;
-            return endpoints.empty() ? nullptr : &endpoints.front();
-        }
-
         // A footer row appears only when the audio service reports a message or
         // when the current device exposes no volume control. Both the painter and
         // the height measurement derive from this so they can never diverge.
         bool HasFooter(const AudioState& audio)
         {
             if (!audio.message.empty()) return true;
-            const auto* output = Default(audio.outputs);
-            const auto* input = Default(audio.inputs);
+            const auto* output = AudioState::ActiveEndpoint(audio.outputs);
+            const auto* input = AudioState::ActiveEndpoint(audio.inputs);
             return (output && !output->canControl) || (input && !input->canControl);
         }
 
@@ -39,7 +32,7 @@ namespace Cards::Paint
                 false, false, false, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             top += LabelHeight + 3.0f;
 
-            const auto* current = Default(endpoints);
+            const auto* current = AudioState::ActiveEndpoint(endpoints);
             const D2D1_RECT_F selector = Draw::Rect(left, top, left + width, top + SelectorHeight);
             Draw::ControlBackground(context, selector, 9.0f, palette.fill,
                 palette.accent, interaction, baseId, !endpoints.empty() && !busy);

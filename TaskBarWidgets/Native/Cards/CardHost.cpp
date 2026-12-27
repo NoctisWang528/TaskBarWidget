@@ -2142,30 +2142,16 @@ namespace Cards
             request = action;
             kind = L"update";
         }
-        else if (action.rfind(L"toggleMute:", 0) == 0)
+        else if (action.rfind(L"toggleMute:", 0) == 0 || action.rfind(L"setVolume:", 0) == 0)
         {
-            const std::wstring flow = action.substr(11);
-            const auto& endpoints = flow == L"input" ? snapshot.audio.inputs : snapshot.audio.outputs;
-            const AudioEndpoint* endpoint = nullptr;
-            for (const auto& item : endpoints) if (item.isDefault) { endpoint = &item; break; }
-            if (!endpoint && !endpoints.empty()) endpoint = &endpoints.front();
-            if (!endpoint) return;
-            payload = L"{\"muted\":" + std::wstring(endpoint->isMuted ? L"false" : L"true") +
-                L",\"flow\":" + quote(flow) + L",\"deviceId\":" + quote(endpoint->id) + L"}";
-            request = L"setMute";
-            kind = L"audio";
-        }
-        else if (action.rfind(L"setVolume:", 0) == 0)
-        {
-            const std::wstring flow = action.substr(10);
-            const auto& endpoints = flow == L"input" ? snapshot.audio.inputs : snapshot.audio.outputs;
-            const AudioEndpoint* endpoint = nullptr;
-            for (const auto& item : endpoints) if (item.isDefault) { endpoint = &item; break; }
-            if (!endpoint && !endpoints.empty()) endpoint = &endpoints.front();
-            if (!endpoint) return;
-            payload = L"{\"volume\":" + jsonPayload + L",\"flow\":" + quote(flow) +
-                L",\"deviceId\":" + quote(endpoint->id) + L"}";
-            request = L"setVolume";
+            const bool mute = action.rfind(L"toggleMute:", 0) == 0;
+            const auto flow = action.substr(action.find(L':') + 1);
+            const auto* endpoint = AudioState::ActiveEndpoint(flow == L"input" ? snapshot.audio.inputs : snapshot.audio.outputs);
+            if (!endpoint || !endpoint->canControl) return;
+            payload = mute ? (endpoint->isMuted ? L"{\"muted\":false" : L"{\"muted\":true")
+                : L"{\"volume\":" + jsonPayload;
+            payload += L",\"flow\":" + quote(flow) + L",\"deviceId\":" + quote(endpoint->id) + L"}";
+            request = mute ? L"setMute" : L"setVolume";
             kind = L"audio";
         }
         else if (action.rfind(L"showDevices:", 0) == 0)

@@ -116,6 +116,14 @@ namespace Cards
         std::vector<AudioEndpoint> inputs;
         std::wstring message;
         long long revision{ -1 };
+
+        // Rendering, keyboard input and commands must resolve the very same
+        // endpoint, including the legacy fallback when no default is marked.
+        static const AudioEndpoint* ActiveEndpoint(const std::vector<AudioEndpoint>& devices)
+        {
+            for (const auto& device : devices) if (device.isDefault) return &device;
+            return devices.empty() ? nullptr : &devices.front();
+        }
     };
 
     struct LyricLine

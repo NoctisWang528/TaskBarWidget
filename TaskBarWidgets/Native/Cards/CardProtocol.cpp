@@ -787,16 +787,6 @@ namespace Cards::Protocol
         try { return MediaFrom(JsonObject::Parse(payloadJson), target); }
         catch (...) { return false; }
     }
-
-    std::wstring JsonAudioRequest(const wchar_t* flow, const wchar_t* deviceId, double volume, int muted)
-    {
-        std::wstring json = L"\"flow\":";
-        json += JsonString(flow ? flow : L"output");
-        if (deviceId) { json += L",\"deviceId\":"; json += JsonString(deviceId); }
-        if (volume >= 0) { wchar_t buffer[32]{}; swprintf_s(buffer, L"%.6f", volume); json += L",\"volume\":"; json += buffer; }
-        if (muted >= 0) json += muted ? L",\"muted\":true" : L",\"muted\":false";
-        return json;
-    }
 }
 
 bool Cards::ReadCardConfiguration(const JsonObject& message, Config& config)
