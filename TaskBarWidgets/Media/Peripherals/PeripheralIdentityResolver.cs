@@ -11,13 +11,17 @@ internal sealed class PeripheralIdentityResolver
 
     public string ResolveId(string id) => _aliases.GetValueOrDefault(id, id);
 
-    internal void LoadAliases(IReadOnlyDictionary<string, string> aliases)
+    internal void LoadAliases(IReadOnlyDictionary<string, string> aliases,
+        IEnumerable<string>? priority = null)
     {
         _aliases.Clear();
         // Reject cycles, overlong chains and invalid IDs rather than choosing a
         // winner from corrupt cache data. Store only flattened, bounded links.
-        foreach (var id in aliases.Keys.Order(StringComparer.Ordinal).Take(MaximumAliases))
+        var keys = aliases.Keys.Order(StringComparer.Ordinal);
+        foreach (var id in priority is null ? keys.AsEnumerable() : priority.Concat(keys).Distinct(StringComparer.Ordinal))
         {
+            if (_aliases.Count >= MaximumAliases) break;
+            if (!PeripheralIdentity.IsValid(id) || !aliases.ContainsKey(id)) continue;
             var seen = new HashSet<string>(StringComparer.Ordinal) { id };
             var target = id;
             while (aliases.TryGetValue(target, out var next))
@@ -26,7 +30,7 @@ internal sealed class PeripheralIdentityResolver
                 { target = ""; break; }
                 target = next;
             }
-            if (PeripheralIdentity.IsValid(id) && PeripheralIdentity.IsValid(target) && target != id)
+            if (target != "" && target != id)
                 _aliases[id] = target;
         }
     }
@@ -157,7 +161,14 @@ internal sealed class PeripheralIdentityResolver
         // Migrate aliases of a losing entity as well as its current endpoint IDs.
         var combined = new Dictionary<string, string>(_aliases, StringComparer.Ordinal);
         foreach (var (id, target) in additions) combined[id] = target;
-        LoadAliases(combined);
+        // An arbitrary hash order must not evict user selections or the very
+        // migration this batch is publishing. Build the priority list only on overflow.
+        IEnumerable<string> ActiveAliases() => settings.Order
+            .Concat(taskbar.Order(StringComparer.Ordinal))
+            .Concat(settings.CardVisibility.Keys.Order(StringComparer.Ordinal))
+            .Concat(routes.Keys.Select(e => e.Id).Order(StringComparer.Ordinal))
+            .Concat(additions.Keys.Order(StringComparer.Ordinal));
+        LoadAliases(combined, combined.Count > MaximumAliases ? ActiveAliases() : null);
         return routes;
 
         IEnumerable<string> CandidateIds(List<int> group) => group.SelectMany(i => nodes[i].Ids).Distinct(StringComparer.Ordinal)

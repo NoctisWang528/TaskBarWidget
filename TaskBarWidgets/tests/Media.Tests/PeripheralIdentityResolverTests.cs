@@ -12,6 +12,9 @@ public sealed class PeripheralIdentityResolverTests
     private static Observation EndpointDevice(int provider, string key, PeripheralIdentityEvidence? evidence = null,
         params string[] legacy) => new(new(provider, Id(key)), new()
         { Id = Id(key), Name = "Identical product name", Identity = evidence, LegacyIds = legacy });
+    private static string HexId(int value) => value.ToString("x32");
+    private static Observation EndpointDeviceWithId(int provider, string id, PeripheralIdentityEvidence evidence) =>
+        new(new(provider, id), new() { Id = id, Name = "Identical product name", Identity = evidence });
 
     private static Dictionary<Endpoint, string> Resolve(PeripheralIdentityResolver resolver, Observation[] endpoints,
         PeripheralBatterySettings? settings = null, string[]? selected = null,
@@ -211,6 +214,78 @@ public sealed class PeripheralIdentityResolverTests
         Assert.Equal(2, resolver.Aliases.Count);
         resolver.LoadAliases(Enumerable.Range(0, 3000).ToDictionary(n => Id("alias" + n), _ => Id("target")));
         Assert.Equal(PeripheralIdentityResolver.MaximumAliases, resolver.Aliases.Count);
+    }
+
+    [Fact]
+    public void FullAliasTableKeepsNewMergeMappingAndIsDeterministic()
+    {
+        var history = Enumerable.Range(1, PeripheralIdentityResolver.MaximumAliases)
+            .ToDictionary(HexId, _ => HexId(0x10000));
+        var evidence = new PeripheralIdentityEvidence { BluetoothAddress = "112233445566" };
+        var loserId = "f" + new string('0', 31);
+        var survivorId = "e" + new string('0', 31);
+        var loser = EndpointDeviceWithId(0, loserId, evidence);
+        var survivor = EndpointDeviceWithId(1, survivorId, evidence);
+
+        var resolver = new PeripheralIdentityResolver();
+        resolver.LoadAliases(history);
+        var routes = Resolve(resolver, [loser, survivor]);
+
+        Assert.Equal(PeripheralIdentityResolver.MaximumAliases, resolver.Aliases.Count);
+        Assert.Equal(survivorId, routes[loser.Endpoint]);
+        Assert.Equal(survivorId, routes[survivor.Endpoint]);
+        Assert.Equal(survivorId, resolver.ResolveId(loserId));
+
+        var reversed = new PeripheralIdentityResolver();
+        reversed.LoadAliases(history.Reverse().ToDictionary(p => p.Key, p => p.Value));
+        Resolve(reversed, [survivor, loser]);
+        Assert.Equal(
+            resolver.Aliases.OrderBy(p => p.Key, StringComparer.Ordinal).ToArray(),
+            reversed.Aliases.OrderBy(p => p.Key, StringComparer.Ordinal).ToArray());
+    }
+
+    [Fact]
+    public void FullAliasTableKeepsActiveOldOptionAndSurvivesReload()
+    {
+        var legacyId = "d" + new string('0', 31);
+        var currentId = "e" + new string('0', 31);
+        var nextId = "f" + new string('0', 31);
+        var aliases = Enumerable.Range(1, PeripheralIdentityResolver.MaximumAliases - 1)
+            .ToDictionary(HexId, _ => HexId(0x10000));
+        aliases[legacyId] = currentId;
+        var evidence = new PeripheralIdentityEvidence { BluetoothAddress = "112233445566" };
+        var current = EndpointDeviceWithId(0, currentId, evidence);
+        var next = EndpointDeviceWithId(1, nextId, evidence);
+        var settings = new PeripheralBatterySettings { Order = [legacyId, nextId],
+            CardVisibility = new() { [legacyId] = false } };
+        var resolver = new PeripheralIdentityResolver();
+        resolver.LoadAliases(aliases);
+        Assert.Equal(PeripheralIdentityResolver.MaximumAliases, resolver.Aliases.Count);
+
+        var routes = Resolve(resolver, [current, next], settings, [legacyId, nextId]);
+
+        Assert.Equal(nextId, routes[current.Endpoint]);
+        Assert.Equal(nextId, routes[next.Endpoint]);
+        Assert.Equal(nextId, resolver.ResolveId(currentId));
+        Assert.Equal(nextId, resolver.ResolveId(legacyId));
+        var normalized = resolver.NormalizeSettings(settings);
+        Assert.Equal(new[] { nextId }, normalized.Order);
+        Assert.False(normalized.CardVisibility[nextId]);
+        Assert.Equal(PeripheralIdentityResolver.MaximumAliases, resolver.Aliases.Count);
+
+        var saved = resolver.Aliases;
+        var restored = new PeripheralIdentityResolver();
+        restored.LoadAliases(saved);
+        Assert.Equal(
+            saved.OrderBy(p => p.Key, StringComparer.Ordinal).ToArray(),
+            restored.Aliases.OrderBy(p => p.Key, StringComparer.Ordinal).ToArray());
+        Assert.Equal(nextId, restored.ResolveId(currentId));
+        Assert.Equal(nextId, restored.ResolveId(legacyId));
+        Assert.Equal(new[] { nextId }, restored.NormalizeSettings(settings).Order);
+        var reloaded = Resolve(restored, [current, next], normalized, [nextId], previous: routes);
+        Assert.Equal(nextId, reloaded[current.Endpoint]);
+        Assert.Equal(nextId, reloaded[next.Endpoint]);
+        Assert.Equal(PeripheralIdentityResolver.MaximumAliases, restored.Aliases.Count);
     }
 
     [Fact]
