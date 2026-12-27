@@ -1,7 +1,9 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using TaskbarLyrics.App;
 using TaskBarWidgets.Media.Peripherals;
+using TaskBarWidgets.UI.Settings;
 using Xunit;
 
 namespace TaskBarWidgets.Media.Tests;
@@ -11,6 +13,13 @@ public sealed class PeripheralIconPreferencesTests
 {
     private static string Id(int value) => value.ToString("x32");
     private static readonly string Legacy = new('f', 32);
+
+    private static MediaSettingsService CreateEditor(PeripheralIdentityResolver resolver, Func<AppSettings, bool> save) =>
+        new(null, () => throw new NotSupportedException(),
+            () => throw new NotSupportedException(), (_, _, _) => throw new NotSupportedException(),
+            (_, _, _) => throw new NotSupportedException(), () => { }, save,
+            getDisplays: () => [], getPrimaryDpiScale: () => 1, getWorkAreaWidth: () => 1920,
+            normalizePeripherals: resolver.NormalizeSettings);
 
     [Fact]
     public void AutomaticIsEmptyAndInvalidOverridesAreDiscardedOnAnIndependentCopy()
@@ -44,11 +53,7 @@ public sealed class PeripheralIconPreferencesTests
         preferences.IconOverrides[Legacy] = "tablet";
 
         AppSettings saved = new();
-        using var editor = new MediaSettingsService(null, () => throw new NotSupportedException(),
-            () => throw new NotSupportedException(), (_, _, _) => throw new NotSupportedException(),
-            (_, _, _) => throw new NotSupportedException(), () => { }, values => { saved = values; return true; },
-            getDisplays: () => [], getPrimaryDpiScale: () => 1, getWorkAreaWidth: () => 1920,
-            normalizePeripherals: resolver.NormalizeSettings);
+        using var editor = CreateEditor(resolver, values => { saved = values; return true; });
         static JsonElement Icons(JsonElement payload) => payload.GetProperty("peripheralBattery").GetProperty("iconOverrides");
         var current = new AppSettings { PeripheralBattery = preferences };
         Assert.Equal("tablet", Icons(editor.ReadServiceSettings(current)).GetProperty(Legacy).GetString());
@@ -67,6 +72,74 @@ public sealed class PeripheralIconPreferencesTests
         Assert.False(readback.TryGetProperty(Legacy, out _));
         Assert.Equal("watch", readback.GetProperty(Id(257)).GetString());
         Assert.Equal("tablet", restored.PeripheralBattery.IconOverrides[Legacy]);
+    }
+
+    [Theory]
+    [InlineData(1, null)]
+    [InlineData(2, null)]
+    [InlineData(2, "pen")]
+    public void WithoutAMergeTheAuthoritativeIconSettlesInOneSave(int version, string? normalized)
+    {
+        var draft = new SettingsDraft();
+        var icons = new JsonObject { [Id(1)] = "watch" };
+        var reply = new JsonObject { ["peripheralBattery"] = new JsonObject { ["iconOverrides"] = icons } };
+        draft.Readback(reply);
+        var devices = new PeripheralSettingsDraft(draft);
+        devices.SetIcon(Legacy, "speaker");
+        var sent = draft.Capture();
+        if (normalized is not null) icons[Legacy] = normalized;
+        var checkAliases = draft.NeedsPeripheralAliasCheck(sent, reply);
+        Assert.Equal(normalized is null, checkAliases);
+        if (checkAliases)
+            draft.SetPeripheralAliases(new JsonObject { ["version"] = version, ["aliases"] = new JsonObject() });
+        draft.Readback(reply, sent);
+        Assert.Empty(draft.Pending);
+        devices.Set("mode", "detailed");
+        Assert.Equal(normalized, devices.Icon(Legacy));
+        Assert.Equal("watch", devices.Icon(Id(1)));
+        Assert.False(draft.NeedsPeripheralAliasCheck(draft.Capture(), reply));
+    }
+
+    [Theory]
+    [InlineData("speaker", false, "speaker")]
+    [InlineData(null, false, null)]
+    [InlineData("speaker", true, "tablet")]
+    [InlineData("speaker", true, null)]
+    public void SaveReplyBeforeAliasPollReplaysOnlyTheLatestIcon(string? first, bool editAgain, string? expected)
+    {
+        var retained = Id(1);
+        var resolver = new PeripheralIdentityResolver();
+        var saved = new AppSettings();
+        saved.PeripheralBattery.IconOverrides[retained] = "watch";
+        if (first is null) saved.PeripheralBattery.IconOverrides[Legacy] = "mouse";
+        using var editor = CreateEditor(resolver, values => { saved = values; return true; });
+        JsonObject Apply(SettingsDraft.SaveSnapshot patch) => JsonNode.Parse(editor.ApplyServiceSettings(
+            saved, JsonSerializer.SerializeToElement(patch.Values)).GetRawText())!.AsObject();
+        var draft = new SettingsDraft();
+        draft.Readback(JsonNode.Parse(editor.ReadServiceSettings(saved).GetRawText())!.AsObject());
+        var devices = new PeripheralSettingsDraft(draft);
+        devices.SetIcon(Legacy, first);
+        resolver.LoadAliases(new Dictionary<string, string> { [Legacy] = retained });
+        var sent = draft.Capture();
+        var reply = Apply(sent);
+        Assert.Equal("watch", Assert.Single(saved.PeripheralBattery.IconOverrides).Value);
+        Assert.Equal("watch", reply["peripheralBattery"]!["iconOverrides"]![retained]!.GetValue<string>());
+        if (editAgain) devices.SetIcon(Legacy, expected);
+        Assert.True(draft.NeedsPeripheralAliasCheck(sent, reply));
+        var snapshot = JsonSerializer.SerializeToNode(new PeripheralBatterySnapshot { Aliases = resolver.Aliases })!.AsObject();
+        draft.SetPeripheralAliases(snapshot);
+        draft.Readback(reply, sent);
+        Assert.Equal(expected, devices.Icon(retained));
+        var retry = draft.Capture();
+        var icons = retry.Values["peripheralBattery"]!["iconOverrides"]!.AsObject();
+        Assert.False(icons.ContainsKey(Legacy));
+        Assert.Equal(expected, icons[retained]?.GetValue<string>());
+        var confirmed = Apply(retry);
+        Assert.False(draft.NeedsPeripheralAliasCheck(retry, confirmed));
+        draft.Readback(confirmed, retry);
+        draft.SetPeripheralAliases(snapshot);
+        Assert.Equal(expected, saved.PeripheralBattery.IconOverrides.GetValueOrDefault(retained));
+        Assert.Empty(draft.Pending);
     }
 
     [Fact]

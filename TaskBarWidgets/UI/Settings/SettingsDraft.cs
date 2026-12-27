@@ -161,6 +161,15 @@ internal sealed class SettingsDraft
                 edits[retained] = value;
         }
     }
+
+    // A missing override may have lost to a retained ID. Clearing an old ID
+    // can even leave the submitted and returned maps identical (only the survivor).
+    internal bool NeedsPeripheralAliasCheck(SaveSnapshot saved, JsonObject reply) =>
+        saved.Values.ContainsKey("peripheralBattery") && reply["peripheralBattery"] is JsonObject peripheral &&
+        peripheral["iconOverrides"] is JsonObject { Count: > 0 } icons &&
+        _peripheralEdits.Any(pair => pair.Key.Map == "iconOverrides" &&
+            (pair.Value.Value is null || !icons.ContainsKey(pair.Key.Id)));
+
     private void RetirePeripheralEdits(SaveSnapshot? saved, Dictionary<string, JsonNode?> newer)
     {
         if (saved is null) { _peripheralEdits.Clear(); return; }

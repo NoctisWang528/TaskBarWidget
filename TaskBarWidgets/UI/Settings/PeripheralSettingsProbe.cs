@@ -118,6 +118,8 @@ public sealed partial class SettingsWindow
                 case "applyMediaSettings":
                     submittedMedia = (JsonObject)payload!.DeepClone();
                     foreach (var pair in payload.AsObject()) media[pair.Key] = pair.Value?.DeepClone();
+                    if (snapshot["aliases"] is JsonObject aliases && media["peripheralBattery"] is JsonObject preferences)
+                        PeripheralSettingsDraft.NormalizeInPlace(preferences, id => Text(aliases[id], id));
                     applyCount++;
                     saveStarted?.TrySetResult(true);
                     if (saveRelease is { } release) await release.Task;
@@ -413,6 +415,26 @@ public sealed partial class SettingsWindow
             snapshot["revision"] = 6;
             await window.ReadPeripheralBatteriesAsync(session);
             AssertOrder(earbuds, canonicalMouse, keyboard);
+
+            // The poll timer is stopped. Media merges two rows before the debounced
+            // write, so its acknowledgement still carries the retained row's watch.
+            window.SetPeripheralIcon(page, earbuds, "watch");
+            await window.SaveAsync();
+            window.SetPeripheralIcon(page, canonicalMouse, "speaker");
+            snapshot["revision"] = 7;
+            snapshot["aliases"] = new JsonObject { [mouse] = earbuds, [canonicalMouse] = earbuds };
+            var beforeMerge = reads;
+            await window.SaveAsync();
+            if (reads != beforeMerge + 1 || Text(media["peripheralBattery"]?["iconOverrides"]?[earbuds]) != "watch" ||
+                page.Rows[earbuds].IconKind != "speaker" || !window._media.Pending.ContainsKey("peripheralBattery"))
+                throw new InvalidOperationException("A save reply preceding the inventory poll lost the edited icon.");
+            AssertOrder(earbuds, keyboard);
+            await window.SaveAsync();
+            if (window._media.Pending.Count != 0 || reads != beforeMerge + 1 ||
+                submittedMedia?["peripheralBattery"]?["iconOverrides"] is not JsonObject { Count: 1 } icons ||
+                Text(icons[earbuds]) != "speaker")
+                throw new InvalidOperationException("The merged icon did not settle on the retained ID in one more save.");
+
             heldRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var leaveReply = heldRead;
             readStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);

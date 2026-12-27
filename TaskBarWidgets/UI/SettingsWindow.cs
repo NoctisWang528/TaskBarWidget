@@ -478,7 +478,15 @@ public sealed partial class SettingsWindow : Window
                 if (native.Values.ContainsKey("taskbar.horizontal_arrange") || native.Values.Keys.Any(key => key.StartsWith("items.") && (key.EndsWith(".show") || key.EndsWith(".row") || key.EndsWith(".order")))) _layout?.IncludeWholeLayout(native.Values);
                 SetNativeReadback(await RequestAsync("applyNativeSettings", native.Values), native);
             }
-            if (media.Values.Count > 0) _media.Readback(MediaValues(await RequestAsync("applyMediaSettings", media.Values)), media);
+            if (media.Values.Count > 0)
+            {
+                var reply = await RequestAsync("applyMediaSettings", media.Values);
+                // The periodic inventory poll can lag this write. Read only the published
+                // snapshot before retiring edits, so a proven merge uses the usual replay.
+                if (_media.NeedsPeripheralAliasCheck(media, reply))
+                    _media.SetPeripheralAliases(await RequestAsync("getPeripheralBatteries"));
+                _media.Readback(MediaValues(reply), media);
+            }
             ApplyTheme();
             if (media.Values.ContainsKey("cardMaterial") || media.Values.ContainsKey("cardGlassBlur") ||
                 media.Values.ContainsKey("cardMicaVivid") ||
