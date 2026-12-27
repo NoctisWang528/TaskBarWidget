@@ -124,6 +124,68 @@ public sealed class PeripheralBasFreshnessTests
         Assert.Equal(4, samples.Export().Length); // A different endpoint's independent battery survives.
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LastPollCannotOutrankThisRoundsPropertyFallback(bool throws)
+    {
+        var pnp = Ble with { Path = "pnp", InstanceId = "property", Pnp = true, BluetoothLE = false, Battery = 40 };
+        var catalog = new Catalog { Nodes = [Ble, pnp] };
+        var calls = 0;
+        await using var provider = new WindowsPeripheralBatteryProvider(catalog,
+            (_, _) => Task.FromResult<int?>(40), openBas: (_, _, _) => Task.FromResult<IWindowsBasBatteryLease?>(
+                new Lease(["level"]) { Poll = () => ++calls == 1 ? 70 : throws ? throw new System.IO.IOException("Synthetic failure") : null }));
+        var ids = new HashSet<string> { Assert.Single(await provider.DiscoverAsync(default)).Id };
+        await provider.SetDemandAsync(ids, default);
+        var first = Assert.Single(await provider.ReadAsync(ids, new(), default));
+        Assert.Equal(70, Assert.Single(first.Batteries).Percentage);
+        var fallback = Assert.Single(await provider.ReadAsync(ids, new(), default));
+        Assert.Equal("windows-pnp", fallback.Source);
+        Assert.Equal(40, Assert.Single(fallback.Batteries).Percentage);
+        Assert.False(fallback.Stale);
+        Assert.Equal(40, Assert.Single(Assert.Single(await provider.DiscoverAsync(default)).Batteries).Percentage);
+    }
+
+    [Fact]
+    public async Task FailedPollClearsOnlyItsOwnSlotAndCannotUndoAnInFlightNotification()
+    {
+        var catalog = new Catalog { Nodes = [Ble] };
+        var lease = new Lease(["a", "b"]);
+        await using var provider = new WindowsPeripheralBatteryProvider(catalog,
+            openBas: (_, _, _) => Task.FromResult<IWindowsBasBatteryLease?>(lease));
+        var ids = new HashSet<string> { Assert.Single(await provider.DiscoverAsync(default)).Id };
+        await provider.SetDemandAsync(ids, default);
+        lease.Notify(70, "b");
+        lease.Poll = () => 40;
+        var first = Assert.Single(await provider.ReadAsync(ids, new(), default));
+        Assert.Equal(new int?[] { 40, 70 }, first.Batteries.Select(b => b.Percentage));
+        lease.Poll = () => null;
+        var second = Assert.Single(await provider.ReadAsync(ids, new(), default));
+        Assert.Equal(new int?[] { null, 70 }, second.Batteries.Select(b => b.Percentage));
+        lease.Poll = () => { lease.Notify(20, "a"); return 40; };
+        var third = Assert.Single(await provider.ReadAsync(ids, new(), default));
+        Assert.Equal(new int?[] { 20, 70 }, third.Batteries.Select(b => b.Percentage));
+    }
+
+    [Fact]
+    public void RestoringNumberedBatteriesKeepsTheirWireOrder()
+    {
+        var endpoint = new PeripheralIdentityResolver.Endpoint(0, "windows");
+        var samples = new PeripheralReadings();
+        var at = DateTimeOffset.UtcNow;
+        var multiple = new PeripheralDeviceSnapshot { State = "online", Source = "bluetooth-bas", UpdatedAt = at,
+            Batteries = [new() { Role = "battery1", Percentage = 35 }, new() { Role = "battery2", Percentage = 30 }] };
+        samples.Observe(endpoint, multiple);
+        samples.Observe(endpoint, multiple with { Source = "windows-pnp", UpdatedAt = at.AddSeconds(1),
+            Batteries = [new() { Percentage = 40 }] });
+        var current = multiple with { UpdatedAt = at.AddSeconds(2) };
+        samples.Observe(endpoint, current);
+        var live = samples.Present([endpoint], new Dictionary<PeripheralIdentityResolver.Endpoint, PeripheralDeviceSnapshot>
+            { [endpoint] = current });
+        Assert.Equal(multiple.Batteries, live.Batteries);
+        Assert.Equal(multiple.Batteries, samples.Export().Select(s => s.Reading).ToArray());
+    }
+
     [Fact]
     public async Task CatalogChangeWithActiveLeaseVisitsAddresslessNodesLinearly()
     {
@@ -178,13 +240,18 @@ public sealed class PeripheralBasFreshnessTests
         public event Action<string, int>? BatteryChanged;
         public event Action? Invalidated { add { } remove { } }
         public bool Connected => true;
-        public bool HasFallback => false;
+        internal Func<int?>? Poll { get; set; }
+        public bool HasFallback => Poll is not null;
         public bool NeedsSubscription => false;
         public IReadOnlyList<string> BatteryKeys => keys;
         internal void Notify(int level, string key = "level") => BatteryChanged?.Invoke(key, level);
         public Task SubscribeAsync(CancellationToken token) => Task.CompletedTask;
-        public Task<IReadOnlyList<(string Key, PeripheralBatteryReading Reading)>> ReadFallbackAsync(CancellationToken token) =>
-            throw new NotSupportedException();
+        public Task<IReadOnlyList<(string Key, PeripheralBatteryReading Reading)>> ReadFallbackAsync(CancellationToken token)
+        {
+            var level = Poll!();
+            return Task.FromResult<IReadOnlyList<(string, PeripheralBatteryReading)>>(
+                level.HasValue ? [(keys[0], new() { Percentage = level })] : []);
+        }
         public void Deactivate() => BatteryChanged = null;
         public void Dispose() => Deactivate();
     }

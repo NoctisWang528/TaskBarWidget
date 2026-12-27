@@ -128,7 +128,13 @@ internal sealed class PeripheralReadings
         _roles[role] = merged;
     }
 
-    internal Sample[] Export() => _roles.Values.ToArray();
+    // Dictionary slot reuse after a main/numbered transition must not
+    // change which cell is chosen automatically by the ring.
+    private IEnumerable<Sample> Ordered() => _roles.Count > 1 && _roles.Keys.Any(Numbered)
+        ? _roles.Values.OrderBy(s => Numbered(s.Reading.Role) ? s.Reading.Role[^1] - '0' : 0)
+        : _roles.Values;
+
+    internal Sample[] Export() => Ordered().ToArray();
 
     internal readonly record struct View(PeripheralBatteryReading[] Batteries, DateTimeOffset? UpdatedAt, string? Source, bool Stale);
 
@@ -159,7 +165,7 @@ internal sealed class PeripheralReadings
         var values = selected._roles.Values;
         var latest = values.Where(r => r.Reading.HasValue).OrderByDescending(r => r.UpdatedAt)
             .ThenByDescending(r => Priority(r.Source)).ThenBy(r => r.Source, StringComparer.Ordinal).FirstOrDefault();
-        return new(values.Select(r => r.Reading).ToArray(), latest?.UpdatedAt, latest?.Source,
+        return new(selected.Ordered().Select(r => r.Reading).ToArray(), latest?.UpdatedAt, latest?.Source,
             !fresh || latest is null || values.Any(r => r.Reading.HasValue && r.ValueOwner is null ||
                 r.Reading.Charging.HasValue && r.ChargingOwner is null));
 

@@ -14,8 +14,40 @@ internal sealed partial class WindowsPeripheralBatteryProvider
     {
         internal readonly string Id = id, Path = path;
         internal readonly CancellationTokenSource Stop = new();
-        internal readonly Dictionary<string, PeripheralBatteryReading> Values = new(StringComparer.Ordinal);
+        // Subscribed values stay current until notification or disconnection.
+        // A polled characteristic must be read successfully again each round.
+        private readonly Dictionary<string, (int? Value, DateTimeOffset? At, bool Polled)> _values = new(StringComparer.Ordinal);
         internal PeripheralDeviceSnapshot Snapshot = snapshot;
+
+        internal void Register(string key) => _values.TryAdd(key, default);
+
+        internal void BeginPoll()
+        {
+            if (!_values.Values.Any(sample => sample.Polled)) return;
+            foreach (var (key, sample) in _values)
+                if (sample.Polled) _values[key] = default;
+            Rebuild();
+        }
+
+        internal bool Accept(string key, int percentage, bool notification)
+        {
+            if (!_values.TryGetValue(key, out var current)) return false;
+            if (!notification && current is { Value: not null, Polled: false }) return false;
+            _values[key] = (percentage, DateTimeOffset.UtcNow, !notification);
+            Rebuild();
+            return true;
+        }
+
+        private void Rebuild()
+        {
+            Snapshot = Snapshot with
+            {
+                Batteries = WindowsPeripheralIdentity.Roles(_values.Select(p =>
+                    (p.Key, new PeripheralBatteryReading { Percentage = p.Value.Value }))),
+                UpdatedAt = _values.Values.Max(sample => sample.At), Stale = false, State = "online",
+                Source = "bluetooth-bas", CanRead = true
+            };
+        }
         internal IWindowsBasBatteryLease? Lease;
         internal bool Active = true;
         internal int Retired;
@@ -88,7 +120,7 @@ internal sealed partial class WindowsPeripheralBatteryProvider
                     {
                         state.Lease = lease; // The retirement owner also owns a late factory result.
                         if (lease is not null)
-                            foreach (var key in lease.BatteryKeys) state.Values.TryAdd(key, new());
+                            foreach (var key in lease.BatteryKeys) state.Register(key);
                     }
                     if (lease is null || !IsCurrent(state)) { Remove(state); continue; }
                     lease.BatteryChanged += (key, percentage) => Accept(state, key, percentage, true);
@@ -165,13 +197,8 @@ internal sealed partial class WindowsPeripheralBatteryProvider
         PeripheralDeviceSnapshot snapshot;
         lock (_notificationSync)
         {
-            if (!IsCurrent(state) || state.Lease?.Connected != true || !state.Values.ContainsKey(key)) return;
-            state.Values[key] = new() { Percentage = percentage };
-            snapshot = state.Snapshot = state.Snapshot with
-            {
-                Batteries = WindowsPeripheralIdentity.Roles(state.Values.Select(p => (p.Key, p.Value))),
-                UpdatedAt = DateTimeOffset.UtcNow, Stale = false, State = "online", Source = "bluetooth-bas", CanRead = true
-            };
+            if (!IsCurrent(state) || state.Lease?.Connected != true || !state.Accept(key, percentage, publish)) return;
+            snapshot = state.Snapshot;
         }
         if (publish) Emit(snapshot);
     }
@@ -198,6 +225,7 @@ internal sealed partial class WindowsPeripheralBatteryProvider
         lock (_notificationSync) _leases.TryGetValue(id, out state);
         if (state?.Lease is null || !IsCurrent(state) || !state.Lease.Connected) return null;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, state.Stop.Token);
+        lock (_notificationSync) state.BeginPoll();
         if (state.SubscriptionFailures > 0 && _ticks() >= state.RetryAt && state.Lease.NeedsSubscription)
             await Subscribe(state, state.Lease, linked.Token).ConfigureAwait(false);
         if (state.Lease.HasFallback)
