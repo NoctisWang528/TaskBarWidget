@@ -219,22 +219,17 @@ internal sealed partial class WindowsPeripheralBatteryProvider
         state.RetryAt = _ticks() + 1000L * PeripheralPollSchedule.DelaySeconds(state.SubscriptionFailures);
     }
 
-    private async Task<PeripheralDeviceSnapshot?> ReadLease(string id, CancellationToken token)
+    private async Task PollLease(string id, CancellationToken token)
     {
         BasState? state;
         lock (_notificationSync) _leases.TryGetValue(id, out state);
-        if (state?.Lease is null || !IsCurrent(state) || !state.Lease.Connected) return null;
+        if (state?.Lease is null || !IsCurrent(state) || !state.Lease.Connected) return;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, state.Stop.Token);
         lock (_notificationSync) state.BeginPoll();
         if (state.SubscriptionFailures > 0 && _ticks() >= state.RetryAt && state.Lease.NeedsSubscription)
             await Subscribe(state, state.Lease, linked.Token).ConfigureAwait(false);
         if (state.Lease.HasFallback)
-        {
-            var readings = await state.Lease.ReadFallbackAsync(linked.Token).ConfigureAwait(false);
-            foreach (var (key, reading) in readings)
-                if (reading.Percentage.HasValue) Accept(state, key, reading.Percentage.Value, false);
-        }
-        return CurrentBasReading(id);
+            await state.Lease.PollAsync((key, level) => Accept(state, key, level, false), linked.Token).ConfigureAwait(false);
     }
 
     private PeripheralDeviceSnapshot? CurrentBasReading(string id)

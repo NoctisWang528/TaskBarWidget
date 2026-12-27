@@ -553,10 +553,11 @@ public sealed class PeripheralWindowsTests
         internal void Notify(string key, int level) => BatteryChanged?.Invoke(key, level);
         internal void Disconnect() { Connected = false; Invalidated?.Invoke(); }
         public Task SubscribeAsync(CancellationToken token) { Subscriptions++; return Subscribe?.Invoke(token) ?? Task.CompletedTask; }
-        public Task<IReadOnlyList<(string Key, PeripheralBatteryReading Reading)>> ReadFallbackAsync(CancellationToken token)
+        public Task PollAsync(Action<string, int> accept, CancellationToken token)
         {
             token.ThrowIfCancellationRequested(); FallbackReads++;
-            return Task.FromResult<IReadOnlyList<(string, PeripheralBatteryReading)>>([("00002", new() { Percentage = 30 })]);
+            accept("00002", 30);
+            return Task.CompletedTask;
         }
         public void Deactivate() { Deactivated = true; BatteryChanged = null; Invalidated = null; }
         public void Dispose() { Disposals++; Deactivate(); Released.TrySetResult(); }

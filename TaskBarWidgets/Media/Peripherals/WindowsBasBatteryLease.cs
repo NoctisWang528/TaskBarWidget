@@ -13,7 +13,7 @@ internal interface IWindowsBasBatteryLease : IDisposable
     bool NeedsSubscription { get; }
     IReadOnlyList<string> BatteryKeys { get; }
     Task SubscribeAsync(CancellationToken token);
-    Task<IReadOnlyList<(string Key, PeripheralBatteryReading Reading)>> ReadFallbackAsync(CancellationToken token);
+    Task PollAsync(Action<string, int> accept, CancellationToken token);
     void Deactivate();
 }
 
@@ -170,28 +170,26 @@ internal sealed class WindowsBasBatteryLease : IWindowsBasBatteryLease
         if (early.HasValue) BatteryChanged?.Invoke(Key(handle), early.Value);
     }
 
-    public async Task<IReadOnlyList<(string Key, PeripheralBatteryReading Reading)>> ReadFallbackAsync(CancellationToken token)
+    public async Task PollAsync(Action<string, int> accept, CancellationToken token)
     {
-        var readings = new List<(string, PeripheralBatteryReading)>();
         foreach (var characteristic in _characteristics)
         {
             token.ThrowIfCancellationRequested();
-            // Also covers a CCCD acknowledgement that completed after cancellation.
-            await SeedAsync(characteristic, token).ConfigureAwait(false);
-            lock (_sync) if (_subscribed.Contains(characteristic.AttributeHandle)) continue;
-            if (!Connected || _device.ConnectionStatus != BluetoothConnectionStatus.Connected) break;
-            if (!characteristic.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Read)) continue;
-            var result = await _lifetime.Await(() =>
+            if (!Connected) break;
+            int? level;
+            try
             {
-                token.ThrowIfCancellationRequested();
-                if (!Connected || _device.ConnectionStatus != BluetoothConnectionStatus.Connected)
-                    throw new OperationCanceledException(token);
-                return characteristic.ReadValueAsync(BluetoothCacheMode.Uncached);
-            }, token).ConfigureAwait(false);
-            var level = result.Status == GattCommunicationStatus.Success ? Percentage(result.Value) : null;
-            if (level.HasValue) readings.Add((Key(characteristic.AttributeHandle), new() { Percentage = level }));
+                // A late CCCD acknowledgement can turn a fallback into a subscription.
+                await SeedAsync(characteristic, token).ConfigureAwait(false);
+                lock (_sync) if (_subscribed.Contains(characteristic.AttributeHandle)) continue;
+                if (!characteristic.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Read)) continue;
+                level = await ReadLevelAsync(characteristic, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) { break; }
+            catch (Exception ex) when (WindowsPeripheralBatteryProvider.Recoverable(ex)) { continue; }
+            token.ThrowIfCancellationRequested();
+            if (level.HasValue && Connected) accept(Key(characteristic.AttributeHandle), level.Value);
         }
-        return readings;
     }
 
     private Task SeedAsync(GattCharacteristic characteristic, CancellationToken token)
@@ -200,17 +198,20 @@ internal sealed class WindowsBasBatteryLease : IWindowsBasBatteryLease
         lock (_sync) subscribed = _subscribed.Contains(characteristic.AttributeHandle);
         return _initialRead.SeedAsync(Key(characteristic.AttributeHandle),
             characteristic.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Read), subscribed,
-            async readToken =>
-            {
-                var result = await _lifetime.Await(() =>
-                {
-                    readToken.ThrowIfCancellationRequested();
-                    if (!Connected || _device.ConnectionStatus != BluetoothConnectionStatus.Connected)
-                        throw new OperationCanceledException(readToken);
-                    return characteristic.ReadValueAsync(BluetoothCacheMode.Uncached);
-                }, readToken).ConfigureAwait(false);
-                return result.Status == GattCommunicationStatus.Success ? Percentage(result.Value) : null;
-            }, level => { if (Connected) BatteryChanged?.Invoke(Key(characteristic.AttributeHandle), level); }, token);
+            readToken => ReadLevelAsync(characteristic, readToken),
+            level => { if (Connected) BatteryChanged?.Invoke(Key(characteristic.AttributeHandle), level); }, token);
+    }
+
+    private async Task<int?> ReadLevelAsync(GattCharacteristic characteristic, CancellationToken token)
+    {
+        var result = await _lifetime.Await(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (!Connected || _device.ConnectionStatus != BluetoothConnectionStatus.Connected)
+                throw new OperationCanceledException(token);
+            return characteristic.ReadValueAsync(BluetoothCacheMode.Uncached);
+        }, token).ConfigureAwait(false);
+        return result.Status == GattCommunicationStatus.Success ? Percentage(result.Value) : null;
     }
 
     private static string Key(ushort handle) => handle.ToString("D5", System.Globalization.CultureInfo.InvariantCulture);

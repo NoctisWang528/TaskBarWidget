@@ -167,6 +167,35 @@ public sealed class PeripheralBasFreshnessTests
         Assert.Equal(new int?[] { 20, 70 }, third.Batteries.Select(b => b.Percentage));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SuccessfulBatteryIsNotDiscardedByAnErrorOnTheNextCharacteristic(bool driverCancelled)
+    {
+        var pnp = Ble with { Path = "pnp", InstanceId = "property", Pnp = true, BluetoothLE = false, Battery = 40 };
+        var catalog = new Catalog { Nodes = [Ble, pnp] };
+        var lease = new Lease(["first", "second"])
+        {
+            Poll = () => 81,
+            FailSecond = driverCancelled ? new OperationCanceledException() : new System.IO.IOException()
+        };
+        var pnpReads = 0;
+        await using var provider = new WindowsPeripheralBatteryProvider(catalog,
+            (_, _) => { pnpReads++; return Task.FromResult<int?>(40); },
+            openBas: (_, _, _) => Task.FromResult<IWindowsBasBatteryLease?>(lease));
+        var ids = new HashSet<string> { Assert.Single(await provider.DiscoverAsync(default)).Id };
+        await provider.SetDemandAsync(ids, default);
+        var reading = Assert.Single(await provider.ReadAsync(ids, new(), default));
+        Assert.Equal("bluetooth-bas", reading.Source);
+        Assert.Equal(new int?[] { 81, null }, reading.Batteries.Select(b => b.Percentage));
+        Assert.Equal(0, pnpReads);
+        lease.Poll = () => null;
+        var fallback = Assert.Single(await provider.ReadAsync(ids, new(), default));
+        Assert.Equal("windows-pnp", fallback.Source);
+        Assert.Equal(40, Assert.Single(fallback.Batteries).Percentage);
+        Assert.Equal(1, pnpReads);
+    }
+
     [Fact]
     public void RestoringNumberedBatteriesKeepsTheirWireOrder()
     {
@@ -241,16 +270,18 @@ public sealed class PeripheralBasFreshnessTests
         public event Action? Invalidated { add { } remove { } }
         public bool Connected => true;
         internal Func<int?>? Poll { get; set; }
+        internal Exception? FailSecond { get; init; }
         public bool HasFallback => Poll is not null;
         public bool NeedsSubscription => false;
         public IReadOnlyList<string> BatteryKeys => keys;
         internal void Notify(int level, string key = "level") => BatteryChanged?.Invoke(key, level);
         public Task SubscribeAsync(CancellationToken token) => Task.CompletedTask;
-        public Task<IReadOnlyList<(string Key, PeripheralBatteryReading Reading)>> ReadFallbackAsync(CancellationToken token)
+        public Task PollAsync(Action<string, int> accept, CancellationToken token)
         {
             var level = Poll!();
-            return Task.FromResult<IReadOnlyList<(string, PeripheralBatteryReading)>>(
-                level.HasValue ? [(keys[0], new() { Percentage = level })] : []);
+            if (level.HasValue) accept(keys[0], level.Value);
+            if (FailSecond is not null) throw FailSecond;
+            return Task.CompletedTask;
         }
         public void Deactivate() => BatteryChanged = null;
         public void Dispose() => Deactivate();

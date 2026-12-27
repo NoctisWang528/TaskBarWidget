@@ -64,13 +64,12 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
             {
                 token.ThrowIfCancellationRequested();
                 if (!devices.TryGetValue(id, out var device) || device.State == "disconnected") continue;
-                try
-                {
-                    var notified = await ReadLease(id, token).ConfigureAwait(false);
-                    if (notified is not null) { _known[id] = notified; continue; }
-                }
+                try { await PollLease(id, token).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
                 catch (Exception ex) when (Recoverable(ex)) { }
+                token.ThrowIfCancellationRequested();
+                // A later characteristic can fail after an earlier one succeeded.
+                if (CurrentBasReading(id) is { } current) { _known[id] = current; continue; }
                 var readings = new List<(string Key, PeripheralBatteryReading Reading)>();
                 string source = "windows-pnp";
                 if (groups.TryGetValue(id, out var group))

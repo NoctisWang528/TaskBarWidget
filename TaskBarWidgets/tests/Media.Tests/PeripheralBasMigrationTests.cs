@@ -158,7 +158,7 @@ public sealed class PeripheralBasMigrationTests
         public IReadOnlyList<string> BatteryKeys => ["level"];
         internal (Action<string, int> Notify, Action Invalidate) Capture() => (BatteryChanged!, Invalidated!);
         public Task SubscribeAsync(CancellationToken token) { Subscriptions++; return Task.CompletedTask; }
-        public Task<IReadOnlyList<(string Key, PeripheralBatteryReading Reading)>> ReadFallbackAsync(CancellationToken token) =>
+        public Task PollAsync(Action<string, int> accept, CancellationToken token) =>
             throw new NotSupportedException();
         public void Deactivate() { Deactivated = true; BatteryChanged = null; Invalidated = null; }
         public void Dispose() => Deactivate();
