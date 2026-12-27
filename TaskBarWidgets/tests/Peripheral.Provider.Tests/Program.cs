@@ -203,6 +203,41 @@ await using (var managed = new NativePeripheralBatteryProvider(directory, vigilW
     Check(mixed.Single(d => d.Id == first), first, 42);
     Check(mixed.Single(d => d.Id == second), second, 43);
     Expect("discover first second", "read second");
+
+    await managed.SuspendAsync();
+    File.WriteAllText(mode, "break-read");
+    Check((await Read(alias, second, unknown)).Single(), alias, 42);
+    Expect("discover first second", "read second");
+    Require(!managed.HasLiveProcess && managed.ClaimedPaths.Order().SequenceEqual(["path:first", "path:second"]),
+        "A broken follow-up pipe must retire the blocked host without releasing its claims.");
+    var failureEntry = managed.Diagnostics.Single();
+    Require(failureEntry.GetProperty("protocol").GetString() == "vigil-watt" &&
+        failureEntry.GetProperty("state").GetString() == "failed" &&
+        failureEntry.GetProperty("reason").GetString() == nameof(EndOfStreamException),
+        "A partial read must retain the pipe failure in diagnostics.");
+    File.WriteAllText(mode, "normal");
+    Check((await Read(second)).Single(), second, 42);
+    Expect("discover second");
+    Require(managed.Diagnostics.Length == 0, "New recovery must replace the previous failure diagnostic.");
+
+    await managed.SuspendAsync();
+    File.WriteAllText(mode, "break-read");
+    try { await Read(second); throw new InvalidOperationException("A broken read without fresh results must fail."); }
+    catch (EndOfStreamException) { }
+    Expect("discover second", "read second");
+
+    File.WriteAllText(mode, "stall-read");
+    using (var cancellation = new CancellationTokenSource())
+    {
+        var waiting = managed.ReadAsync(new HashSet<string> { first, second }, new(), cancellation.Token);
+        await WaitUntil(() => ReadTranscript(managedTranscript).Length >= offset + 2);
+        cancellation.Cancel();
+        try { await waiting; throw new InvalidOperationException("Cancellation returned a partial reading."); }
+        catch (OperationCanceledException) { }
+        Require(!managed.HasLiveProcess, "Cancelling the follow-up must retire the blocked host.");
+        Expect("discover first second", "read second");
+    }
+
     foreach (var failure in new[] { "old", "undated", "charging", "source" })
     {
         await managed.SuspendAsync();

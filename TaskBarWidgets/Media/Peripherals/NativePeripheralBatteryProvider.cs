@@ -94,14 +94,19 @@ internal sealed class NativePeripheralBatteryProvider(string applicationRoot, bo
         }
         catch (OperationCanceledException) when (!linked.IsCancellationRequested)
         {
-            if (!string.IsNullOrEmpty(_inProgress) && _quarantine.Count < 256)
-                _quarantine[_inProgress] = DateTimeOffset.UtcNow.AddMinutes(15);
+            QuarantineInProgress();
             await StopProcessAsync().ConfigureAwait(false);
             throw new TimeoutException("外设采集超时，已回收采集进程。");
         }
         catch
         { await StopProcessAsync().ConfigureAwait(false); throw; }
         finally { _serial.Release(); }
+    }
+
+    private void QuarantineInProgress()
+    {
+        if (!string.IsNullOrEmpty(_inProgress) && _quarantine.Count < 256)
+            _quarantine[_inProgress] = DateTimeOffset.UtcNow.AddMinutes(15);
     }
 
     // Empty deviceIds means full discovery to PeripheralHost. Resolve aliases
@@ -139,7 +144,21 @@ internal sealed class NativePeripheralBatteryProvider(string applicationRoot, bo
         }
         var remaining = requested.Keys.Except(result.Select(d => d.Id), StringComparer.Ordinal).ToArray();
         if (remaining.Length != 0)
-            result.AddRange(await ExecuteAsync("read", remaining, vendorExtensions, token).ConfigureAwait(false));
+        {
+            try { result.AddRange(await ExecuteAsync("read", remaining, vendorExtensions, token).ConfigureAwait(false)); }
+            catch (Exception error) when (result.Count != 0 &&
+                error is IOException or InvalidDataException or JsonException or OperationCanceledException)
+            {
+                // Keep this cycle's verified readings. The service backs off missing IDs.
+                token.ThrowIfCancellationRequested();
+                if (error is OperationCanceledException) QuarantineInProgress();
+                await StopProcessAsync().ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                var reason = error is OperationCanceledException ? nameof(TimeoutException) : error.GetType().Name;
+                Diagnostics = Diagnostics.Prepend(JsonSerializer.SerializeToElement(
+                    new { protocol = "vigil-watt", state = "failed", reason })).Take(512).ToArray();
+            }
+        }
         return result.Select(d => requested[d.Id] == d.Id ? d : d with { Id = requested[d.Id] }).ToArray();
     }
 

@@ -42,6 +42,14 @@ int main()
             };
             const bool full = op == "discover" && yyjson_arr_size(ids) == 0;
             const bool recovery = op == "discover" && !full;
+            const bool blockRead = mode == "break-read" || mode == "stall-read";
+            if (op == "read" && blockRead)
+            {
+                yyjson_doc_free(doc);
+                if (mode == "break-read") CloseHandle(GetStdHandle(STD_OUTPUT_HANDLE));
+                Sleep(INFINITE);
+                return 0;
+            }
             if (recovery && mode == "fail")
             {
                 std::cout << "{\"version\":1,\"requestId\":" << request << ",\"devices\":[],\"error\":\"fixture_failure\"}\n" << std::flush;
@@ -73,7 +81,7 @@ int main()
                     << R"(","kind":"mouse","canRead":true,"state":")" << (mode == "offline" ? "unavailable" : "online") << '"';
                 if (!recovery || mode != "undated")
                     std::cout << ",\"updatedAt\":\"" << (recovery && mode == "old" ? "2000-01-01T00:00:00Z" : timestamp) << '"';
-                if (recovery && mode == "stale" && unit == "second") std::cout << ",\"stale\":true";
+                if (recovery && (mode == "stale" || blockRead) && unit == "second") std::cout << ",\"stale\":true";
                 std::cout << ",\"batteries\":[";
                 if (recovery && mode == "charging") std::cout << R"({"role":"main","charging":true})";
                 else if (mode != "offline") std::cout << R"({"role":"main","percentage":)" << (full ? 41 : recovery ? 42 : 43) << '}';
