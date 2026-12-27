@@ -28,6 +28,7 @@ internal sealed class HidPeripheralBatteryProvider(string applicationRoot) : IPe
         {
             await _native.SuspendAsync().ConfigureAwait(false);
             await _vigil.SuspendAsync().ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
             if (_native.HasLiveProcess || _vigil.HasLiveProcess)
                 throw new IOException("外设采集组件仍在退出，稍后重试。");
             _vigil.ExcludePaths([]);
@@ -39,8 +40,10 @@ internal sealed class HidPeripheralBatteryProvider(string applicationRoot) : IPe
                 if (_vigil.HasLiveProcess) throw;
                 failure = ex.GetType().Name;
             }
+            token.ThrowIfCancellationRequested();
             _native.ExcludePaths(failure is null ? _vigil.ClaimedPaths : []);
             var fallback = await _native.DiscoverAsync(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
             // A helper restarted by its idle timeout must not rediscover interfaces
             // already assigned to fallback until the next complete discovery pass.
             _vigil.ExcludePaths(fallback.Select(d => d.Identity?.EndpointPath ?? "").Where(p => p.Length > 0));
@@ -83,6 +86,7 @@ internal sealed class HidPeripheralBatteryProvider(string applicationRoot) : IPe
     {
         var result = new List<PeripheralDeviceSnapshot>();
         string? vigilFailure = null, nativeFailure = null;
+        token.ThrowIfCancellationRequested();
         if (vigil.Ids.Count != 0)
         {
             try { result.AddRange(await vigil.Provider.ReadAsync(vigil.Ids, settings, token).ConfigureAwait(false)); }

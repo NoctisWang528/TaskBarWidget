@@ -36,6 +36,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
     private DateTimeOffset _nextDiscovery, _nextCacheWrite;
     private bool _cacheDirty;
     private CancellationTokenSource? _cycleStop;
+    private (int Provider, IReadOnlySet<string> Ids)? _inFlight;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     internal PeripheralBatteryService(IEnumerable<IPeripheralBatteryProvider> providers, string? cachePath,
@@ -110,16 +111,20 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            if (_settings.HeadsetControlEnabled != settings.HeadsetControlEnabled ||
-                _settings.VendorExtensionsEnabled != settings.VendorExtensionsEnabled ||
-                _settings.AirPodsAdvertisementEnabled != settings.AirPodsAdvertisementEnabled) _discoverPending = true;
+            var previous = _settings;
             _settings = _resolver.NormalizeSettings(settings);
+            _cardEnabled = cardEnabled; _cardVisible = visible; _resident = resident;
+            if (previous.HeadsetControlEnabled != _settings.HeadsetControlEnabled ||
+                previous.VendorExtensionsEnabled != _settings.VendorExtensionsEnabled ||
+                previous.AirPodsAdvertisementEnabled != _settings.AirPodsAdvertisementEnabled) _discoverPending = true;
+            // A provider may still be using the settings captured before an await.
+            CancelIfWithdrawnLocked(previous.HeadsetControlEnabled && !_settings.HeadsetControlEnabled ||
+                previous.VendorExtensionsEnabled && !_settings.VendorExtensionsEnabled ||
+                previous.AirPodsAdvertisementEnabled && !_settings.AirPodsAdvertisementEnabled);
             foreach (var extension in _providers.OfType<HeadsetControlProvider>()) extension.Configure(_settings);
             foreach (var native in _providers.OfType<NativePeripheralBatteryProvider>()) native.Configure(_settings);
             foreach (var hid in _providers.OfType<HidPeripheralBatteryProvider>()) hid.Configure(_settings);
             foreach (var airpods in _providers.OfType<AirPodsAdvertisementProvider>()) airpods.Configure(_settings);
-            _cardEnabled = cardEnabled; _cardVisible = visible; _resident = resident;
-            if (!HasDemandLocked) _cycleStop?.Cancel();
             PublishLocked(Snapshot.Refreshing, Snapshot.Error);
         }
         Signal();
@@ -133,7 +138,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         {
             if (_disposed || _cardVisible == visible) return;
             _cardVisible = visible;
-            if (!HasDemandLocked) _cycleStop?.Cancel();
+            CancelIfWithdrawnLocked();
         }
         Signal();
     }
@@ -145,7 +150,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
             if (_disposed) return;
             if (active && !_settingsActive) { _discoverPending = true; _refreshRequested = true; }
             _settingsActive = active;
-            if (!HasDemandLocked) _cycleStop?.Cancel();
+            CancelIfWithdrawnLocked();
         }
         Signal();
     }
@@ -160,7 +165,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
             if (automaticRing && !_automaticRing) { _discoverPending = true; _refreshRequested = true; }
             _automaticRing = automaticRing;
             _taskbar.Clear(); _taskbar.UnionWith(selected);
-            if (!HasDemandLocked) _cycleStop?.Cancel();
+            CancelIfWithdrawnLocked();
             PublishLocked(Snapshot.Refreshing, Snapshot.Error);
         }
         Signal();
@@ -191,6 +196,17 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
     private bool HasDemandLocked => _settingsActive || _automaticRing || _taskbar.Count != 0 || (_cardEnabled && (_cardVisible || _resident));
     private bool WantedLocked(string id) => _settingsActive || _automaticRing || _taskbar.Contains(id) ||
         (_cardEnabled && (_cardVisible || _resident) && _settings.CardVisibility.GetValueOrDefault(id, true));
+
+    private void CancelIfWithdrawnLocked(bool extensionDisabled = false)
+    {
+        if (_cycleStop is null) return;
+        var noDemand = !HasDemandLocked;
+        if (noDemand) _discoverPending = true;
+        if (noDemand || extensionDisabled || _inFlight is { } batch &&
+            batch.Ids.Any(id => !_routes.TryGetValue(new Endpoint(batch.Provider, id), out var entity) || !WantedLocked(entity)))
+            _cycleStop.Cancel();
+    }
+
     // A powered-off wireless peripheral can still be queried through its present
     // USB receiver. Do not reconnect Bluetooth devices just to read battery state.
     private static bool CanPoll(PeripheralDeviceSnapshot item) => item.CanRead &&
@@ -228,26 +244,32 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         {
             await LoadCacheAsync(_stop.Token).ConfigureAwait(false);
             var errors = new HashSet<string>(StringComparer.Ordinal);
+            // Resume an interrupted refresh without forcing completed providers to read twice.
+            var forced = new bool[_providers.Length];
             while (!_stop.IsCancellationRequested)
             {
-                bool discover, force, demand;
+                bool discover, demand;
                 lock (_gate)
                 {
                     demand = HasDemandLocked;
                     discover = demand && (_discoverPending || _clock.GetUtcNow() >= _nextDiscovery);
-                    force = demand && _refreshRequested;
+                    if (!demand) Array.Clear(forced);
+                    else if (_refreshRequested) Array.Fill(forced, true);
+                    _cycleStop = demand ? CancellationTokenSource.CreateLinkedTokenSource(_stop.Token) : null;
                     if (discover) _discoverPending = false;
                     _refreshRequested = false;
                 }
-                if (demand)
+                if (_cycleStop is { } cycle)
                 {
                     errors.Clear();
-                    using var cycle = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-                    lock (_gate) { _cycleStop = cycle; if (!HasDemandLocked) cycle.Cancel(); }
-                    try { await RefreshCycleAsync(discover, force, errors, cycle.Token).ConfigureAwait(false); }
+                    try { await RefreshCycleAsync(discover, forced, errors, cycle.Token).ConfigureAwait(false); }
                     catch (OperationCanceledException) when (!_stop.IsCancellationRequested && cycle.IsCancellationRequested)
-                    { lock (_gate) _discoverPending = true; }
-                    finally { lock (_gate) _cycleStop = null; }
+                    { errors.Clear(); }
+                    finally
+                    {
+                        lock (_gate) { _cycleStop = null; _inFlight = null; }
+                        cycle.Dispose();
+                    }
                 }
                 var beforeCleanup = errors.Count;
                 if (!demand)
@@ -289,7 +311,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
     }
 
-    private async Task RefreshCycleAsync(bool discover, bool force, HashSet<string> errors, CancellationToken token)
+    private async Task RefreshCycleAsync(bool discover, bool[] forced, HashSet<string> errors, CancellationToken token)
     {
         if (discover)
         {
@@ -299,10 +321,10 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
             var retiredBatch = new Dictionary<int, string[]>();
             for (var index = 0; index < _providers.Length; index++)
             {
-                token.ThrowIfCancellationRequested();
                 try
                 {
                     lock (_gate) discoveryVersions[index] = _notificationVersion;
+                    token.ThrowIfCancellationRequested();
                     var found = await _providers[index].DiscoverAsync(token).ConfigureAwait(false);
                     batch[index] = found.Where(ValidDevice).OrderBy(d => d.State == "disconnected").Take(256).ToArray();
                     if (_providers[index] is IPeripheralBatteryRetirements retirements)
@@ -311,9 +333,9 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                 catch (Exception error) when (IsProviderFailure(error, token))
                 { errors.Add("部分设备发现失败（" + error.GetType().Name + "）"); }
             }
-            token.ThrowIfCancellationRequested();
             lock (_gate)
             {
+                token.ThrowIfCancellationRequested();
                 var protectedEndpoints = new HashSet<Endpoint>();
                 foreach (var (provider, found) in batch)
                 {
@@ -369,30 +391,38 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         }
         for (var index = 0; index < _providers.Length; index++)
         {
-            token.ThrowIfCancellationRequested();
             HashSet<string> ids, wanted; PeripheralBatterySettings settings; long readVersion;
+            var notifications = _providers[index] as IPeripheralBatteryNotifications;
             lock (_gate)
             {
-                if (!HasDemandLocked) break;
+                token.ThrowIfCancellationRequested();
                 var now = _clock.GetUtcNow();
                 var endpoints = _endpoints.Where(p => p.Key.Provider == index && CanPoll(p.Value) &&
                     _routes.TryGetValue(p.Key, out var id) && WantedLocked(id)).Select(p => p.Key).ToArray();
                 wanted = endpoints.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
-                ids = endpoints.Where(e => force || NextAttemptLocked(e) <= now).Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+                ids = endpoints.Where(e => forced[index] || NextAttemptLocked(e) <= now).Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+                _inFlight = (index, notifications is null ? ids : wanted);
                 settings = _settings.Clone();
                 readVersion = _notificationVersion;
                 if (ids.Count != 0) PublishLocked(true, "");
             }
-            if (_providers[index] is IPeripheralBatteryNotifications notifications)
+            if (notifications is not null)
+            {
+                token.ThrowIfCancellationRequested();
                 await SetDemandAsync(notifications, wanted, errors, token).ConfigureAwait(false);
-            if (ids.Count == 0) continue;
+                lock (_gate) _inFlight = (index, ids);
+            }
+            token.ThrowIfCancellationRequested();
+            if (ids.Count == 0) { forced[index] = false; continue; }
             IReadOnlyList<PeripheralDeviceSnapshot> results = [];
             try { results = await _providers[index].ReadAsync(ids, settings, token).ConfigureAwait(false); }
             catch (Exception error) when (IsProviderFailure(error, token))
             { errors.Add("部分设备电量暂不可读（" + error.GetType().Name + "）"); }
-            token.ThrowIfCancellationRequested();
             lock (_gate)
             {
+                token.ThrowIfCancellationRequested();
+                forced[index] = false;
+                _inFlight = null;
                 var returned = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var item in results.Where(ValidDevice).Take(256))
                 {
