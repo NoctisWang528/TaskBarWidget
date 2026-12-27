@@ -176,8 +176,12 @@ function terms(text) {
   const vid = value.match(/vid_([a-f0-9]{4})(?![a-f0-9])/);
   const pid = value.match(/pid_([a-f0-9]{4})(?![a-f0-9])/);
   if (vid && pid) return [vid[1] + ":" + pid[1]];
-  const bluetooth = value.match(/vid&0001004c_pid&([a-f0-9]{4})(?![a-f0-9])/);
-  if (bluetooth) return ["bluetooth 004c:" + bluetooth[1]];
+  const bluetooth = value.match(/vid&(?:00)?(0[12])([a-f0-9]{4})_pid&([a-f0-9]{4})(?![a-f0-9])/);
+  if (bluetooth) {
+    const [, source, vendor, product] = bluetooth;
+    const prefix = source === "01" && vendor === "004c" ? "bluetooth " : "";
+    return [prefix + vendor + ":" + product];
+  }
   return value.trim().replace(/\s*:\s*/g, ":").split(/\s+/);
 }
 

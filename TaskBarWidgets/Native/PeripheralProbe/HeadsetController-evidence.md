@@ -1,10 +1,10 @@
 # Headset/controller battery adapters
 
-Owned implementation: `HeadsetController.h`, `HeadsetController.cpp`,
-`HeadsetControllerTargets.inc`, this evidence file. No catalog, central protocol,
-probe, build script, Media, UI or dependency edits are included.
+The adapter registry is `HeadsetControllerTargets.inc`. `Probe.cpp` owns HID
+discovery. `Protocol.cpp` admits a single collection and `HeadsetController.cpp`
+validates and decodes the device-specific reports.
 
-Contract: `peripheral::headset_controller::{KnownIdentity,Admit,Read,OfflineSelfTests}`.
+Contract: `peripheral::headset_controller::{KnownIdentity,KnownBluetoothInput,Admit,Read,OfflineSelfTests}`.
 Central `Protocol::HeadsetController`, `Candidate.adapter` / `usbProduct`, and
 `Reading.role` / `components` are required. Central classification still selects
 one unambiguous collection and revalidates it before dispatch. `Read` opens its
@@ -46,7 +46,7 @@ the source adapter's collection/report constraints, not a vendor-wide grant.
 | eightbitdo_input (2DC8:6011/6012/202F) | SDL 3.4.22 | Passive input report IDs 01/03/04; 6011/6012 require >=34 bytes, 202F >=15; byte14 low7 percent, bit7 charging, level100 charged; zero rejected; no checksum; no Feature/Output writes. |
 | amazon_luna | SDL 3.4.22 | Bluetooth only, 0171:0419 or 1949:0419. One declared report 04 with two bytes. Allow zero padding to the Windows input length. Reject USB-sized ten-byte packets. Byte 1 is scaled from 0–255 and marked estimated. |
 | hori_steam | SDL 3.4.22 | 0F0D:0196 wireless min25, 0F0D:01AB wired min44; header00/07 with numbered7 or unnumbered0 descriptor framing; byte24 low nibble*10, bit4 charging; band>10 rejected; wired non-charging CHARGED maps charging=false; estimated=true; no checksum; no writes. |
-| nintendo_bt | controller_hid.txt | Bluetooth only; passive21/30, battery nibble bands. If passive listening yields nothing, documented device-info subcommand02 may be sent once through the parent journal callback. No report-mode or pairing changes. |
+| nintendo_bt | controller_hid.txt | Bluetooth only; passive21/30, battery nibble bands. On Windows 1124/1812 service paths only listen. On previously supported paths a silent controller can receive the documented device-info subcommand02 once through the parent journal callback. No report-mode or pairing changes. |
 | flydigi_apex5, flydigi_vader5 | flydigi.txt | GET_INFO only; separate numbered/unumbered descriptors, product-ID guards, known band/status fields. Preserve x/5 bands; firmware metadata is not interpreted as capacity or used to reject known GET_INFO replies. |
 | leadjoy_zhiwan | leadjoy.txt | MI4 FF80:1 unnumbered64/native65; A5/CC JSON command14 only, bounded length/checksum, strict numeric fields, duplicate-key rejection at every object. Physical-container identity, never an XInput index. |
 
@@ -198,3 +198,16 @@ battery cadence and coexistence with games remain unverified.
 
 - Sony PULSE 3D (054C:0D5E, MI03) and the licensed Gold (12BA:0035) and Platinum (12BA:0050) receivers expose a status collection FF01:0020. Use only the matching eight-byte B0 input report. Read the current input once on a new handle, then listen within the existing deadline if unavailable. There is no output, feature write or initialization. Events may be infrequent. Never manufacture a fresh reading when silent. A charging event has no percentage and a disconnected report has no current battery. The wired Platinum 12BA:0060 is excluded. See [Battery Hub](https://github.com/battery-hub/battery-hub/blob/b4062f7d57128b92d819fd7f989e29a7dbc31002/src/main/hid/drivers/pulse3d.js) and its [report examples](https://github.com/battery-hub/battery-hub/blob/b4062f7d57128b92d819fd7f989e29a7dbc31002/test/scan-1129.test.js).
 - Cloud III S uses separate replies for remaining capacity and charge state. Code 2 means fully charged. An absent, malformed or echo-like status leaves charging unknown and cannot invalidate a confirmed percentage. See [HyperHeadset](https://github.com/LennardKittner/HyperHeadset/blob/45757661fdd7bfcd53601f4ca347c5cf7b505a9d/src/devices/cloud_iii_s_wireless.rs). These additions are covered by synthetic report fixtures only.
+
+## Windows Bluetooth HID service paths
+
+Classic HID (1124) and HID over GATT (1812) use different widths for the
+[VendorIdSource](https://learn.microsoft.com/windows/win32/properties/props-system-deviceinterface-bluetooth-vendoridsource).
+Source 1 uses Bluetooth SIG numbers, source 2 uses USB-IF numbers. See the
+[Windows Bluetooth ID format](https://learn.microsoft.com/windows-hardware/drivers/bluetooth/installing-a-bluetooth-device)
+and the two Amazon vendor IDs in [SDL 3.4.22](https://github.com/libsdl-org/SDL/blob/release-3.4.22/src/joystick/usb_ids.h).
+Only matching Bluetooth controller reports are consumed from these service
+paths. USB vendor channels and initialization requests are excluded. Standard
+HID battery fields remain available on eligible collections. The offline fixtures
+exercise complete synthetic paths, invalid source/vendor pairs, unexpected
+interface markers, mismatched report IDs and a USB-only receiver collision.

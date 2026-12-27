@@ -143,7 +143,7 @@
       ],
       "hardwareValidated": false,
       "hardwareValidatedIdentities": [],
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "仅蓝牙。需要系统声明并上报 04 电量报告，按 0–255 换算为估算值，不使用 USB 游戏输入。"
     },
     {
       "sourceProtocol": "apple-ble-proximity",
@@ -1499,7 +1499,7 @@
       ],
       "hardwareValidated": false,
       "hardwareValidatedIdentities": [],
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "按对应型号校验输入长度与报告编号，按十档估算，未上报时电量未知。"
     },
     {
       "sourceProtocol": "ikf",
@@ -1995,7 +1995,7 @@
       ],
       "hardwareValidated": false,
       "hardwareValidatedIdentities": [],
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "蓝牙的 21 或 30 输入报告，按档位估算。Windows 蓝牙服务路径仅被动监听，不切换模式。"
     },
     {
       "sourceProtocol": "nordic54",
@@ -2640,7 +2640,7 @@
       ],
       "hardwareValidated": false,
       "hardwareValidatedIdentities": [],
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "只接收匹配传输类型的输入。蓝牙需 78 字节的 11 报告，未切换模式。"
     },
     {
       "sourceProtocol": "sony_dualsense",
@@ -2658,7 +2658,7 @@
       ],
       "hardwareValidated": false,
       "hardwareValidatedIdentities": [],
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "只接收匹配传输类型的输入。蓝牙需 78 字节的 31 报告，未切换模式。"
     },
     {
       "sourceProtocol": "sony_h5",
@@ -5446,7 +5446,7 @@
       "status": "implemented",
       "hardwareValidated": false,
       "hardwareEvidence": "",
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "只接收匹配传输类型的输入。蓝牙需 78 字节的 11 报告，未切换模式。"
     },
     {
       "section": "wireless_receivers",
@@ -5457,7 +5457,7 @@
       "status": "implemented",
       "hardwareValidated": false,
       "hardwareEvidence": "",
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "只接收匹配传输类型的输入。蓝牙需 78 字节的 11 报告，未切换模式。"
     },
     {
       "section": "wireless_receivers",
@@ -5468,7 +5468,7 @@
       "status": "implemented",
       "hardwareValidated": false,
       "hardwareEvidence": "",
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "只接收匹配传输类型的输入。蓝牙需 78 字节的 11 报告，未切换模式。"
     },
     {
       "section": "wireless_receivers",
@@ -5479,7 +5479,7 @@
       "status": "implemented",
       "hardwareValidated": false,
       "hardwareEvidence": "",
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "只接收匹配传输类型的输入。蓝牙需 78 字节的 11 报告，未切换模式。"
     },
     {
       "section": "wireless_receivers",
@@ -5490,7 +5490,7 @@
       "status": "implemented",
       "hardwareValidated": false,
       "hardwareEvidence": "",
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "只接收匹配传输类型的输入。蓝牙需 78 字节的 31 报告，未切换模式。"
     },
     {
       "section": "wireless_receivers",
@@ -5501,7 +5501,7 @@
       "status": "implemented",
       "hardwareValidated": false,
       "hardwareEvidence": "",
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "只接收匹配传输类型的输入。蓝牙需 78 字节的 31 报告，未切换模式。"
     },
     {
       "section": "wireless_receivers",
@@ -5589,7 +5589,7 @@
       "status": "implemented",
       "hardwareValidated": false,
       "hardwareEvidence": "",
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "蓝牙的 21 或 30 输入报告，按档位估算。Windows 蓝牙服务路径仅被动监听，不切换模式。"
     },
     {
       "section": "wireless_receivers",
@@ -5600,7 +5600,7 @@
       "status": "implemented",
       "hardwareValidated": false,
       "hardwareEvidence": "",
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "蓝牙的 21 或 30 输入报告，按档位估算。Windows 蓝牙服务路径仅被动监听，不切换模式。"
     },
     {
       "section": "wireless_receivers",
@@ -5611,7 +5611,7 @@
       "status": "implemented",
       "hardwareValidated": false,
       "hardwareEvidence": "",
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "蓝牙的 21 或 30 输入报告，按档位估算。Windows 蓝牙服务路径仅被动监听，不切换模式。"
     },
     {
       "section": "wireless_receivers",
@@ -8427,7 +8427,7 @@
       "status": "implemented",
       "hardwareValidated": false,
       "hardwareEvidence": "",
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "仅蓝牙。需要系统声明并上报 04 电量报告，按 0–255 换算为估算值，不使用 USB 游戏输入。"
     },
     {
       "section": "native_targets",
@@ -8438,7 +8438,7 @@
       "status": "implemented",
       "hardwareValidated": false,
       "hardwareEvidence": "",
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "仅蓝牙。需要系统声明并上报 04 电量报告，按 0–255 换算为估算值，不使用 USB 游戏输入。"
     },
     {
       "section": "native_targets",
@@ -8504,7 +8504,7 @@
       "status": "implemented",
       "hardwareValidated": false,
       "hardwareEvidence": "",
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "按对应型号校验输入长度与报告编号，按十档估算，未上报时电量未知。"
     },
     {
       "section": "native_targets",
@@ -8515,7 +8515,7 @@
       "status": "implemented",
       "hardwareValidated": false,
       "hardwareEvidence": "",
-      "limit": "同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。"
+      "limit": "按对应型号校验输入长度与报告编号，按十档估算，未上报时电量未知。"
     },
     {
       "section": "native_targets",

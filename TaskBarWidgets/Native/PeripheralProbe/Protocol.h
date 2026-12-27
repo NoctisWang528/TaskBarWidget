@@ -23,8 +23,11 @@ struct Layout
     bool Has(Report type, unsigned id, unsigned length) const;
 };
 Layout ParseDescriptor(const Bytes& descriptor);
+// HID service paths specify whether their vendor number comes from the SIG or USB-IF.
+enum class BluetoothVendor { None, Sig, Usb };
 struct Candidate
 {
+    BluetoothVendor bluetoothVendor = BluetoothVendor::None;
     unsigned vid = 0, pid = 0, revision = 0, page = 0, usage = 0;
     int mi = -1;
     unsigned input = 0, output = 0, feature = 0;

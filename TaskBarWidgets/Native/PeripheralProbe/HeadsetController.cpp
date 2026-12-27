@@ -13,6 +13,7 @@
 #include <memory>
 #include <random>
 #include <stdexcept>
+#include <string_view>
 #include "hidapi.h"
 #include "tests/HidTrace.h"
 #include "HeadsetController.h"
@@ -77,6 +78,15 @@ bool EightBitDoInput(const Candidate& c,unsigned id)
     const auto length=Size(c,Report::Input,id);
     // Earlier 12-byte Ultimate 2 firmware has no power field.
     return length>=(ultimate2?34u:15u)&&length<=64&&length<=c.input;
+}
+bool BluetoothInput(const Candidate& c,std::string_view p)
+{
+    // The SIG and USB-IF vendor number spaces overlap. Only the assigned
+    // Amazon VID is known here outside of the USB-IF space.
+    if(c.bluetoothVendor==BluetoothVendor::Sig)return p=="amazon_luna"&&c.vid==0x0171;
+    return c.bluetoothVendor==BluetoothVendor::Usb&&(
+        (p=="amazon_luna"&&c.vid==0x1949)||p=="eightbitdo_input"||p=="sony_dualsense"||
+        p=="nintendo_bt"||(p=="sony_ds4"&&c.pid!=0x0ba0)||(p=="hori_steam"&&c.pid==0x0196));
 }
 bool Geometry(const Candidate& c,const std::string& p)
 {
@@ -585,13 +595,20 @@ std::optional<Reading> IkfRead(Session& io)
 
 bool KnownIdentity(unsigned vid,unsigned pid)
 {for(const auto& t:targets)if(t.vid==vid&&t.pid==pid)return true;return false;}
+bool KnownBluetoothInput(const Candidate& c)
+{
+    for(const auto& t:targets)
+        if(t.vid==c.vid&&t.pid==c.pid&&BluetoothInput(c,t.adapter))return true;
+    return false;
+}
 bool Admit(Candidate& c)
 {
     const Target* found=nullptr;
     for(const auto& t:targets)
     {
         if(c.vid!=t.vid||c.pid!=t.pid||(t.mi>=0&&c.mi!=t.mi)||(t.page&&c.page!=t.page)||(t.usage&&c.usage!=t.usage)||
-            (t.revision&&c.revision!=t.revision)||!Geometry(c,t.adapter))continue;
+            (t.revision&&c.revision!=t.revision)||
+            (c.bluetoothVendor!=BluetoothVendor::None&&!BluetoothInput(c,t.adapter))||!Geometry(c,t.adapter))continue;
         if(found&&std::strcmp(found->adapter,t.adapter))return false;found=&t;
     }
     if(!found)return false;
@@ -615,6 +632,7 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
     auto info=hid_get_device_info(device.h);
     if(!info||info->vendor_id!=c.vid||info->product_id!=c.pid||info->usage_page!=c.page||info->usage!=c.usage||
         info->release_number!=c.revision||info->interface_number!=c.mi||
+        (c.bluetoothVendor!=BluetoothVendor::None&&info->bus_type!=HID_API_BUS_BLUETOOTH)||
         (c.adapter=="mchose_v9pro"&&Utf8(info->product_string)!="V9 PRO"))return {};
     Candidate live=c;if(!Caps(live,device.h)||!Admit(live)||live.adapter!=c.adapter||live.layout.bytes!=c.layout.bytes||
         live.input!=c.input||live.output!=c.output||live.feature!=c.feature||c.physical.empty()||Container(c.path)!=c.physical)return {};
@@ -635,8 +653,10 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
             if(hid_get_input_report(device.h,frame.data(),frame.size())==8)
                 if(auto current=decode(frame))return current;
         }
-        auto result=io.Wait(decode,p=="nintendo_bt"?150:1400);
-        if(p=="nintendo_bt"&&!result&&c.output>=49&&c.layout.Has(Report::Output,1,49))
+        // Newly recognized Windows Bluetooth service paths only consume existing input.
+        const bool bootstrap=p=="nintendo_bt"&&c.bluetoothVendor==BluetoothVendor::None;
+        auto result=io.Wait(decode,bootstrap?150:1400);
+        if(bootstrap&&!result&&c.output>=49&&c.layout.Has(Report::Output,1,49))
         {
             // Read-only device-info subcommand, once per parent-owned journal.
             // Denial/reconnect never repeats initialization; continue listening.

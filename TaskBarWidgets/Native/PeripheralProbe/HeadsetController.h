@@ -4,6 +4,7 @@
 namespace peripheral::headset_controller
 {
 bool KnownIdentity(unsigned vid, unsigned pid);
+bool KnownBluetoothInput(const Candidate& candidate);
 bool Admit(Candidate& candidate);
 // Caller revalidates the selected collection first. initialize() journals an
 // attempted once-only session request BEFORE it is sent; false means listen only.

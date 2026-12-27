@@ -227,11 +227,27 @@ static bool RazerProductName(const std::string& name)
         name != "Razer mouse" && name != "Razer Mouse" &&
         std::none_of(name.begin(), name.end(), [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
 }
+static Protocol StandardCollection(Candidate& c)
+{
+    if (c.standard)
+    {
+        c.protocol = Protocol::Standard;
+        // A sibling can emulate a mouse or keyboard. Use this collection's
+        // declared role, especially for pens and touchpads.
+        c.kind = StandardKind(c.page, c.usage);
+    }
+    return c.protocol;
+}
+
 Protocol Classify(Candidate& c)
 {
     c.protocol = Protocol::None;
     c.adapter.clear();
     if (c.physical.empty() || c.path.empty()) return c.protocol;
+    // A Bluetooth service may advertise the same VID/PID as a USB receiver.
+    // Never route it through the USB keyboard, pointer or receiver adapters.
+    if (c.bluetoothVendor != BluetoothVendor::None)
+        return headset_controller::Admit(c) ? c.protocol : StandardCollection(c);
     // The 1ACE collection is present with only a keyboard paired too. Its
     // legacy reader cannot identify a downstream mouse; do not invent one.
     if (c.vid == 0x0b05 && c.pid == 0x1ace &&
@@ -322,14 +338,7 @@ Protocol Classify(Candidate& c)
             p.protocol == Protocol::F87Passive || p.protocol == Protocol::Rainy75 || p.protocol == Protocol::Irok || p.protocol == Protocol::Langtu ? "keyboard" : "mouse";
         return c.protocol;
     }
-    if (c.standard)
-    {
-        c.protocol = Protocol::Standard;
-        // A sibling can emulate a mouse or keyboard. Use this collection's
-        // declared role, especially for pens and touchpads.
-        c.kind = StandardKind(c.page, c.usage);
-    }
-    return c.protocol;
+    return StandardCollection(c);
 }
 
 static bool AzothSerialIdentity(const Candidate& c)

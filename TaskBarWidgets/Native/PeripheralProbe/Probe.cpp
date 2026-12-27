@@ -13,6 +13,8 @@
 #include <io.h>
 #include <algorithm>
 #include <atomic>
+#include <charconv>
+#include <string_view>
 #include <condition_variable>
 #include <deque>
 #include <iostream>
@@ -226,12 +228,12 @@ bool Metadata(Channel& ch)
             std::any_of(value.begin(), value.end(), [](char ch) { return ch != '0' && ch != ' ' && ch != '-'; });
         if (meaningful) ch.c.serial = value;
     }
-    if (ch.c.vid == 0x0b05 && (ch.c.pid == 0x1a83 || ch.c.pid == 0x1a85))
-    { ch.c.hidSerial = ch.c.serial; ch.c.serial = UsbParentSerial(ch.c); }
-    ch.c.uniqueSerial = UsbParentSerial(ch.c);
+    ch.c.uniqueSerial = ch.c.bluetoothVendor == BluetoothVendor::None ? UsbParentSerial(ch.c) : std::string{};
+    if (ch.c.vid == 0x0b05 && (ch.c.pid == 0x1a83 || ch.c.pid == 0x1a85) && ch.c.bluetoothVendor == BluetoothVendor::None)
+    { ch.c.hidSerial = ch.c.serial; ch.c.serial = ch.c.uniqueSerial; }
     // Discovery and validation must inspect the same layout, including
     // known devices that fall back to a standard battery collection.
-    if (NeedsDescriptor(ch.c.vid, ch.c.pid))
+    if (ch.c.bluetoothVendor == BluetoothVendor::None ? NeedsDescriptor(ch.c.vid, ch.c.pid) : headset_controller::KnownBluetoothInput(ch.c))
     {
         ch.c.layout = {};
         HidHandle hid(ch.c.path);
@@ -263,20 +265,41 @@ std::string Container(HDEVINFO list, SP_DEVINFO_DATA& info)
 }
 bool ParsePath(Candidate& c)
 {
-    auto readHex = [&](const char* key, unsigned digits, unsigned& target) {
-        size_t at = c.path.find(key); if (at == std::string::npos || at + strlen(key) + digits > c.path.size()) return false;
-        target = 0;
-        for (unsigned i = 0; i < digits; ++i)
-        {
-            char ch = c.path[at + strlen(key) + i];
-            int value = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : -1;
-            if (value < 0) return false; target = target * 16 + value;
-        }
+    const std::string_view path = c.path;
+    const auto hex = [](std::string_view text, unsigned digits, unsigned& value) {
+        if (text.size() < digits) return false;
+        const auto end = text.data() + digits;
+        auto parsed = std::from_chars(text.data(), end, value, 16);
+        return parsed.ec == std::errc{} && parsed.ptr == end;
+    };
+    c.mi = -1;
+    c.bluetoothVendor = BluetoothVendor::None;
+    // BTHENUM uses a 16-bit source and BTHLEDEVICE uses 8 bits. The
+    // following four digits are the vendor ID, not the source prefix.
+    constexpr std::string_view classic = R"(\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&)";
+    constexpr std::string_view energy = R"(\\?\hid#{00001812-0000-1000-8000-00805f9b34fb}_dev_vid&)";
+    const bool le = path.find(energy) == 0;
+    if (le || path.find(classic) == 0)
+    {
+        auto fields = path.substr(le ? energy.size() : classic.size());
+        fields = fields.substr(0, fields.find('#'));
+        const auto length = le ? 2u : 4u;
+        unsigned source = 0;
+        if (!hex(fields, length, source) || (source != 1 && source != 2)) return false;
+        fields.remove_prefix(length);
+        if (!hex(fields, 4, c.vid) || fields.substr(4, 5) != "_pid&" || !hex(fields.substr(9), 4, c.pid) ||
+            (fields.size() > 13 && fields[13] != '_' && fields[13] != '&') ||
+            fields.find("&mi_") != fields.npos || !c.vid) return false;
+        c.bluetoothVendor = source == 1 ? BluetoothVendor::Sig : BluetoothVendor::Usb;
         return true;
+    }
+    const auto field = [&](std::string_view token, unsigned digits, unsigned& value) {
+        auto at = path.find(token);
+        return at != path.npos && hex(path.substr(at + token.size()), digits, value);
     };
     unsigned mi = 0;
-    if (!readHex("vid_", 4, c.vid) || !readHex("pid_", 4, c.pid)) return false;
-    c.mi = readHex("&mi_", 2, mi) ? int(mi) : -1;
+    if (!field("vid_", 4, c.vid) || !field("pid_", 4, c.pid)) return false;
+    if (field("&mi_", 2, mi)) c.mi = int(mi);
     return true;
 }
 bool Excluded(const std::set<std::string>& excluded, const Candidate& c)
@@ -322,7 +345,8 @@ std::vector<Channel> Discover(yyjson_val* requestId, const std::set<std::string>
         Event(requestId, "progress", "hid-path:v1|" + ch.c.path);
         // HIDClass publishes collection usages as hardware IDs. Some drivers
         // also expose a system alias in compatible IDs. Neither grants a vendor query.
-        const bool known = KnownIdentity(ch.c.vid, ch.c.pid);
+        const bool known = ch.c.bluetoothVendor == BluetoothVendor::None ? KnownIdentity(ch.c.vid, ch.c.pid)
+            : headset_controller::KnownBluetoothInput(ch.c);
         if (!known && !StandardCandidate(Lower(Utf8(Property(list, info, SPDRP_HARDWAREID)))) &&
             !StandardCandidate(Lower(Utf8(Property(list, info, SPDRP_COMPATIBLEIDS))))) continue;
         ch.c.physical = Container(list, info);
@@ -708,7 +732,9 @@ void Device(Response& response, yyjson_mut_val* devices, const Candidate& c, con
         (c.protocol == Protocol::Razer && c.vid == 0x1532 && c.pid == 0x00e6) || c.adapter == "blackshark_v2_hs" ||
         IsHeadsetOrControllerReceiver(c) || c.adapter == "rog_omni_keyboard" ||
         (c.adapter == "rog_azoth_x" && (c.pid == 0x1a85 || c.pid == 0x1c25));
-    response.String(item, "kind", c.kind); response.String(item, "connection", c.wired ? "usb" : wireless ? "wireless" : "unknown");
+    response.String(item, "kind", c.kind);
+    response.String(item, "connection", c.bluetoothVendor != BluetoothVendor::None ? "bluetooth" :
+        c.wired ? "usb" : wireless ? "wireless" : "unknown");
     response.String(item, "state", reading ? reading->state : c.presentUnreadable ? "unavailable" : c.protocol == Protocol::None || c.identityOnly ? "unsupported" : "unavailable");
     response.String(item, "source", c.adapter.empty() ? ProtocolName(c.protocol) : c.adapter);
     if (c.adapter == "rog_omni_keyboard")
@@ -791,6 +817,54 @@ bool ReceiverConnectionTests()
     c.path = R"(\\?\hid#vid_291d&pid_385d&mi_00#fixture)";
     c.usbProduct = "V9 PRO"; c.revision = 3;
     if (!ParsePath(c) || Classify(c) != Protocol::HeadsetController || !check(c, "unknown")) return false;
+
+    const std::string classic = R"(\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&)";
+    const std::string energy = R"(\\?\hid#{00001812-0000-1000-8000-00805f9b34fb}_dev_vid&)";
+    for (const auto& path : {classic + "00010171_pid&0419#node", classic + "00021949_pid&0419&col02#node",
+            energy + "010171_pid&0419_rev&0101&col01#node", energy + "021949_pid&0419#node"})
+    {
+        Candidate luna;
+        luna.path = path;
+        if (!ParsePath(luna) || luna.pid != 0x0419 || luna.mi != -1 || !headset_controller::KnownBluetoothInput(luna)) return false;
+        luna.physical = "fixture"; luna.page = 1; luna.usage = 5; luna.input = 64;
+        luna.layout.valid = true; luna.layout.bytes = {{{Report::Input, 4}, 2}};
+        if (Classify(luna) != Protocol::HeadsetController || luna.adapter != "amazon_luna" || !check(luna, "bluetooth")) return false;
+        luna.layout.bytes.clear();
+        if (Classify(luna) != Protocol::None) return false;
+    }
+    for (const auto& path : {classic + "00030171_pid&0419#node", classic + "010171_pid&0419#node",
+            energy + "00010171_pid&0419#node", energy + "020171_pid&0419f#node", energy + "02zzzz_pid&0419#node",
+            energy + "021949&mi_02_pid&0419#node", energy + "021949_pid&0419&mi_01#node"})
+    {
+        Candidate invalid; invalid.path = path;
+        if (ParsePath(invalid)) return false;
+    }
+    auto controller = [&](const std::string& path, unsigned report, unsigned bytes, const char* adapter) {
+        Candidate pad; pad.path = path; pad.physical = "fixture";
+        pad.page = 1; pad.usage = 5; pad.input = bytes;
+        pad.layout.valid = true; pad.layout.bytes = {{{Report::Input, report}, bytes}};
+        return ParsePath(pad) && headset_controller::KnownBluetoothInput(pad) && Classify(pad) == Protocol::HeadsetController &&
+            pad.adapter == adapter && check(pad, "bluetooth");
+    };
+    if (!controller(classic + "0002054c_pid&0ce6#node", 0x31, 78, "sony_dualsense") ||
+        !controller(classic + "0002054c_pid&05c4#node", 0x11, 78, "sony_ds4") ||
+        !controller(energy + "022dc8_pid&6011#node", 1, 34, "eightbitdo_input") ||
+        !controller(classic + "00020f0d_pid&0196#node", 0, 25, "hori_steam") ||
+        !controller(classic + "0002057e_pid&2009#node", 0x30, 49, "nintendo_bt")) return false;
+    Candidate wrongBus;
+    wrongBus.physical = "fixture"; wrongBus.page = 1; wrongBus.usage = 5; wrongBus.input = 64;
+    wrongBus.layout.valid = true; wrongBus.layout.bytes = {{{Report::Input, 4}, 2}};
+    for (const auto& path : {classic + "00020171_pid&0419#node", energy + "011949_pid&0419#node",
+            std::string(R"(\\?\hid#vid_1949&pid_0419#node)")})
+    {
+        wrongBus.path = path;
+        if (!ParsePath(wrongBus) || headset_controller::KnownBluetoothInput(wrongBus) || Classify(wrongBus) != Protocol::None) return false;
+    }
+    // A USB vendor route cannot opt in just because a Bluetooth HID shares the IDs.
+    c.path = energy + "02373b_pid&1262#node";
+    if (!ParsePath(c) || Classify(c) != Protocol::None) return false;
+    c.standard = true; c.page = 1; c.usage = 2;
+    if (Classify(c) != Protocol::Standard || !check(c, "bluetooth")) return false;
 
     Candidate sony;
     sony.physical = "fixture"; sony.page = 0xff01; sony.usage = 0x20; sony.input = 8;

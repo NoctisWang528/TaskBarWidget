@@ -114,12 +114,12 @@ wireless_receivers,rog_azoth_x,0B05:1C25,ROG Azoth X,ExtraKeyboard,implemented,F
 wireless_receivers,leadjoy_zhiwan,4131:3519,LEADJOY 兼容手柄,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,flydigi_apex5,37D7:2501,飞智 八爪鱼 5,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,flydigi_vader5,37D7:2401,飞智 黑武士 5 Pro,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,sony_ds4,054C:05C4,Sony DualShock 4,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,sony_ds4,054C:09CC,Sony DualShock 4 v2,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,sony_ds4,054C:05C5,Sony DualShock 4,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,sony_ds4,054C:0BA0,Sony DualShock 4 无线适配器,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,sony_dualsense,054C:0CE6,Sony DualSense,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,sony_dualsense,054C:0DF2,Sony DualSense Edge,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+wireless_receivers,sony_ds4,054C:05C4,Sony DualShock 4,HeadsetController,implemented,False,,只接收匹配传输类型的输入。蓝牙需 78 字节的 11 报告，未切换模式。
+wireless_receivers,sony_ds4,054C:09CC,Sony DualShock 4 v2,HeadsetController,implemented,False,,只接收匹配传输类型的输入。蓝牙需 78 字节的 11 报告，未切换模式。
+wireless_receivers,sony_ds4,054C:05C5,Sony DualShock 4,HeadsetController,implemented,False,,只接收匹配传输类型的输入。蓝牙需 78 字节的 11 报告，未切换模式。
+wireless_receivers,sony_ds4,054C:0BA0,Sony DualShock 4 无线适配器,HeadsetController,implemented,False,,只接收匹配传输类型的输入。蓝牙需 78 字节的 11 报告，未切换模式。
+wireless_receivers,sony_dualsense,054C:0CE6,Sony DualSense,HeadsetController,implemented,False,,只接收匹配传输类型的输入。蓝牙需 78 字节的 31 报告，未切换模式。
+wireless_receivers,sony_dualsense,054C:0DF2,Sony DualSense Edge,HeadsetController,implemented,False,,只接收匹配传输类型的输入。蓝牙需 78 字节的 31 报告，未切换模式。
 wireless_receivers,eightbitdo_input,2DC8:6000,八位堂 SF30 Pro,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
 wireless_receivers,eightbitdo_input,2DC8:6100,八位堂 SF30 Pro,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
 wireless_receivers,eightbitdo_input,2DC8:6001,八位堂 SN30 Pro,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
@@ -127,9 +127,9 @@ wireless_receivers,eightbitdo_input,2DC8:6101,八位堂 SN30 Pro,HeadsetControll
 wireless_receivers,eightbitdo_input,2DC8:6003,八位堂 Pro 2,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
 wireless_receivers,eightbitdo_input,2DC8:6006,八位堂 Pro 2,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
 wireless_receivers,eightbitdo_input,2DC8:6009,八位堂 Pro 3,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
-wireless_receivers,nintendo_bt,057E:2006,Nintendo Joy-Con (L),HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,nintendo_bt,057E:2007,Nintendo Joy-Con (R),HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,nintendo_bt,057E:2009,Nintendo Switch Pro Controller,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+wireless_receivers,nintendo_bt,057E:2006,Nintendo Joy-Con (L),HeadsetController,implemented,False,,蓝牙的 21 或 30 输入报告，按档位估算。Windows 蓝牙服务路径仅被动监听，不切换模式。
+wireless_receivers,nintendo_bt,057E:2007,Nintendo Joy-Con (R),HeadsetController,implemented,False,,蓝牙的 21 或 30 输入报告，按档位估算。Windows 蓝牙服务路径仅被动监听，不切换模式。
+wireless_receivers,nintendo_bt,057E:2009,Nintendo Switch Pro Controller,HeadsetController,implemented,False,,蓝牙的 21 或 30 输入报告，按档位估算。Windows 蓝牙服务路径仅被动监听，不切换模式。
 wireless_receivers,epos_h3pro,1395:0303,EPOS H3PRO,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,dailing_g3,3654:4255,戴灵 G3 / G4,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,irok_royuan,3151:5038,艾石头无线键盘（MG68 系列）,Protocol::Irok,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
@@ -385,15 +385,15 @@ native_targets,zynoo_gp1,3886:CA03,zynoo gp1,ExtraMouse,implemented,False,,同�
 native_targets,zynoo_gp1,3886:CA04,zynoo gp1,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 native_targets,zynoo_gp1,3886:CBFE,zynoo gp1,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 native_targets,zynoo_gp1,3886:CBFF,zynoo gp1,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-native_targets,amazon_luna,0171:0419,Amazon Luna Controller,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-native_targets,amazon_luna,1949:0419,Amazon Luna Controller,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,amazon_luna,0171:0419,Amazon Luna Controller,HeadsetController,implemented,False,,仅蓝牙。需要系统声明并上报 04 电量报告，按 0–255 换算为估算值，不使用 USB 游戏输入。
+native_targets,amazon_luna,1949:0419,Amazon Luna Controller,HeadsetController,implemented,False,,仅蓝牙。需要系统声明并上报 04 电量报告，按 0–255 换算为估算值，不使用 USB 游戏输入。
 native_targets,eightbitdo_input,2DC8:202F,8BitDo Ultimate 3,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
 native_targets,eightbitdo_input,2DC8:6011,8BitDo Ultimate 2 Bluetooth,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
 native_targets,eightbitdo_input,2DC8:6012,8BitDo Ultimate 2 Wireless,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
 native_targets,hhl_sinput,2E8A:10DD,HHL GC Ultimate,HeadsetController,implemented,False,,只读已发送的 SInput 报告，未切换手柄模式或发送初始化命令。
 native_targets,hhl_sinput,2E8A:10DF,HHL ProGCC,HeadsetController,implemented,False,,只读已发送的 SInput 报告，未切换手柄模式或发送初始化命令。
-native_targets,hori_steam,0F0D:0196,HORI Wireless HORIPAD for Steam,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-native_targets,hori_steam,0F0D:01AB,HORI HORIPAD for Steam,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,hori_steam,0F0D:0196,HORI Wireless HORIPAD for Steam,HeadsetController,implemented,False,,按对应型号校验输入长度与报告编号，按十档估算，未上报时电量未知。
+native_targets,hori_steam,0F0D:01AB,HORI HORIPAD for Steam,HeadsetController,implemented,False,,按对应型号校验输入长度与报告编号，按十档估算，未上报时电量未知。
 native_targets,sony_b0,054C:0D5E,Sony PULSE 3D,HeadsetController,implemented,False,,只读 B0 输入报告。接收器可能只在状态变化时上报，充电包不含百分比。
 native_targets,sony_b0,12BA:0035,Sony Gold Wireless Headset (CUHYA-0080),HeadsetController,implemented,False,,只读 B0 输入报告。接收器可能只在状态变化时上报，充电包不含百分比。
 native_targets,sony_b0,12BA:0050,Sony Platinum Wireless Headset,HeadsetController,implemented,False,,只读 B0 输入报告。接收器可能只在状态变化时上报，充电包不含百分比。
