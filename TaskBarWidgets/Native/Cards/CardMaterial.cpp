@@ -27,6 +27,9 @@ namespace Cards
 {
     namespace
     {
+        constexpr float MaxBackdropBlur = 24.f;
+        constexpr float LensHeight = 24.f, LensAmount = 48.f, LensDispersion = 1.f;
+
         // SDK effect identifiers (the import library does not export the GUIDs).
         constexpr GUID BlurId{0x1feb6d69, 0x2fe6, 0x4ac9, {0x8c, 0x58, 0x1d, 0x7f, 0x93, 0xe7, 0xa6, 0xa5}};
         // Only the built-in Direct2D effects supported by Composition are exposed.
@@ -139,6 +142,14 @@ namespace Cards
         diagnostic.clear();
     }
 
+    int LiquidGlassBrush::SamplingMargin(float scale)
+    {
+        // Three standard deviations, the outer spectral taps and a filter guard.
+        // Reserve the full blur range so changing the slider never restarts capture.
+        const float spread = RefractionSurface::Spread(LensAmount, LensDispersion);
+        return static_cast<int>(std::ceil((3 * MaxBackdropBlur + std::max(LensHeight, spread)) * scale + 4));
+    }
+
     bool LiquidGlassBrush::MakeMasks(Graphics& graphics, const Compositor& compositor,
         const CompositionGraphicsDevice& device, float scale, bool dark)
     {
@@ -184,7 +195,7 @@ namespace Cards
             {
                 const float d = -Distance((x + .5f) / scale - size / 2,
                     (y + .5f) / scale - size / 2, size / 2, Layout::CornerRadius);
-                const float t = std::clamp(d / 24.f, 0.f, 1.f);
+                const float t = std::clamp(d / LensHeight, 0.f, 1.f);
                 const float smooth = t * t * (3.f - 2.f * t);
                 const auto alpha = static_cast<unsigned char>(std::lround(255 * smooth));
                 const auto index = (static_cast<size_t>(y) * pixels + x) * 4;
@@ -249,7 +260,7 @@ namespace Cards
                     winrt::throw_hresult(E_FAIL);
             if (!visual) MakeEffect(compositor);
             scrim.Mask(tintMask);
-            backdrop.Properties().InsertScalar(L"Blur.Amount", 24.f * amount * scale);
+            backdrop.Properties().InsertScalar(L"Blur.Amount", MaxBackdropBlur * amount * scale);
             // Keep the base clear. Theme tint is shared with the control input,
             // so neither path adds a fixed dark panel over the captured scene.
             const auto glassTint = GlassTint(dark);
@@ -317,8 +328,8 @@ namespace Cards
         const auto position = rotate * D2D1::Matrix3x2F::Translation(
             static_cast<float>(frame.screenBounds.left - bounds.left), static_cast<float>(frame.screenBounds.top - bounds.top));
         if (!refraction.Render(graphics, device, frame.bitmap.Get(), position, bounds.right - bounds.left,
-            bounds.bottom - bounds.top, Layout::CornerRadius * cachedScale, 24.f * cachedScale, 48.f * cachedScale,
-            24.f * cachedBlur * cachedScale, cachedScale, cachedDark, nullptr, 1.f, 1.f))
+            bounds.bottom - bounds.top, Layout::CornerRadius * cachedScale, LensHeight * cachedScale, LensAmount * cachedScale,
+            MaxBackdropBlur * cachedBlur * cachedScale, cachedScale, cachedDark, nullptr, 1.f, LensDispersion))
         {
             result = refraction.LastResult();
             diagnostic = L"refraction/" + std::wstring(refraction.LastStage());

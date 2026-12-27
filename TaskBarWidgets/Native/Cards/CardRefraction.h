@@ -30,6 +30,8 @@ namespace Cards
     class RefractionSurface
     {
     public:
+        // Maximum displacement across the seven spectral samples, in source pixels.
+        static float Spread(float amount, float dispersion);
         bool Render(Graphics& graphics,
             const winrt::Windows::UI::Composition::CompositionGraphicsDevice& device,
             ID2D1Image* source, const D2D1_MATRIX_3X2_F& sourceToLocal,

@@ -564,7 +564,11 @@ namespace Cards
         if (!impl->glassActive || !impl->captureExclusion.Active()) return false;
         try
         {
-            if (!impl->glass.RenderBackdrop(*impl->graphics, impl->compositor, impl->device, frame, Bounds())) return false;
+            RECT sampleBounds = Bounds();
+            // The visual moves inside a fixed HWND. Apply the same translation that ItemAt subtracts.
+            if (impl->transition.Running())
+                OffsetRect(&sampleBounds, 0, static_cast<int>(std::lround(impl->transition.OffsetDip() * impl->scale)));
+            if (!impl->glass.RenderBackdrop(*impl->graphics, impl->compositor, impl->device, frame, sampleBounds)) return false;
             return impl->controls.RenderBackdrop(*impl->graphics, impl->compositor, impl->device,
                 impl->glass.Scene(), impl->glass.SceneRevision());
         }
@@ -573,6 +577,16 @@ namespace Cards
 
     bool CardPopup::Visible() const { return impl->visible; }
     const std::wstring& CardPopup::Menu() const { return impl->menu; }
+
+    RECT CardPopup::CaptureBounds() const
+    {
+        auto bounds = Bounds();
+        if (IsRectEmpty(&bounds)) return {};
+        bounds.top -= static_cast<LONG>(std::ceil(CardMotion::TravelDip * impl->scale));
+        const int margin = LiquidGlassBrush::SamplingMargin(impl->scale);
+        InflateRect(&bounds, margin, margin);
+        return bounds;
+    }
 
     RECT CardPopup::Bounds() const
     {

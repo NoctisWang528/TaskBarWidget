@@ -80,6 +80,7 @@ namespace Cards
     class CardMotion
     {
     public:
+        static constexpr float TravelDip = 6.f;
         ~CardMotion() { Detach(); }
 
         void Bind(winrt::Windows::UI::Composition::Visual const& value, bool shown, float scale)
@@ -139,7 +140,7 @@ namespace Cards
                 const auto offset = compositor.CreateVector3KeyFrameAnimation();
                 offset.Duration(std::chrono::milliseconds(duration));
                 offset.InsertExpressionKeyFrame(0, L"this.StartingValue");
-                offset.InsertKeyFrame(1, {0, -6.0f * (1 - to) * scale, 0}, easing);
+                offset.InsertKeyFrame(1, {0, -TravelDip * (1 - to) * scale, 0}, easing);
                 batch = compositor.CreateScopedBatch(winrt::Windows::UI::Composition::CompositionBatchTypes::Animation);
                 const auto token = generation;
                 completed = batch.Completed([window, token](auto const&, auto const&)
@@ -162,7 +163,7 @@ namespace Cards
             from = to;
             if (batch) { batch.Completed(completed); batch = nullptr; }
             visual.Opacity(to);
-            visual.Offset({0, -6.0f * (1 - to) * animationScale, 0});
+            visual.Offset({0, -TravelDip * (1 - to) * animationScale, 0});
             visual.StopAnimation(L"Opacity");
             visual.StopAnimation(L"Offset");
             return true;
@@ -177,7 +178,7 @@ namespace Cards
             const float remaining = 1 - std::clamp(elapsed / duration, 0.0f, 1.0f);
             return from + (to - from) * (1 - remaining * remaining * remaining);
         }
-        float OffsetDip() const { return -6.0f * (1 - Opacity()); }
+        float OffsetDip() const { return -TravelDip * (1 - Opacity()); }
 
     private:
         void Cancel(bool stop = true)

@@ -53,6 +53,7 @@ namespace Cards
         uint64_t BackdropFrameCount() const;
         const std::wstring& Menu() const;
         RECT Bounds() const;
+        RECT CaptureBounds() const;
 
         // Hit testing and keyboard selection. \`Activate\` returns the index the user
         // accepted, or -1.

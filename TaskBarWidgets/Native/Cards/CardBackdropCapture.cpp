@@ -156,12 +156,36 @@ namespace Cards
         }
     }
 
+    BackdropDetail::CopyRegion BackdropDetail::PlanCopy(RECT monitor, RECT requested, RECT previous,
+        DXGI_MODE_ROTATION rotation, UINT sourceWidth, UINT sourceHeight)
+    {
+        // Rotated duplication textures and non-1:1 surfaces retain the full copy.
+        RECT sample{};
+        if (rotation != DXGI_MODE_ROTATION_IDENTITY ||
+            int64_t(monitor.right) - monitor.left != sourceWidth ||
+            int64_t(monitor.bottom) - monitor.top != sourceHeight ||
+            !IntersectRect(&sample, &monitor, &requested))
+            return {monitor, {0, 0, 0, sourceWidth, sourceHeight, 1}};
+
+        RECT retained{};
+        if (IntersectRect(&retained, &monitor, &previous)) UnionRect(&sample, &sample, &retained);
+        return {sample, {UINT(sample.left - monitor.left), UINT(sample.top - monitor.top), 0,
+            UINT(sample.right - monitor.left), UINT(sample.bottom - monitor.top), 1}, !EqualRect(&sample, &monitor)};
+    }
+
+    void BackdropDetail::CopyRegion::CopyTo(ID3D11DeviceContext* context,
+        ID3D11Texture2D* destination, ID3D11Texture2D* source) const
+    {
+        if (cropped) context->CopySubresourceRegion(destination, 0, 0, 0, 0, source, 0, &box);
+        else context->CopyResource(destination, source);
+    }
+
     struct DesktopBackdrop::Impl
     {
         struct StagingSlot
         {
             ComPtr<ID3D11Texture2D> texture;
-            bool pending{};
+            std::optional<ULONGLONG> submitted;
         };
 
         ComPtr<ID3D11Device> renderDevice;
@@ -185,10 +209,9 @@ namespace Cards
         bool sessionExclusion{};
         unsigned settlingFrames{};
         int64_t exclusionTime{};
-        ULONGLONG settlingStarted{};
         bool poolSessionExclusion{};
         std::vector<HWND> excludedWindows;
-        ULONGLONG captureStarted{};
+        BackdropDetail::FrameWait wait;
         const wchar_t* stage{L"capture/inactive"};
         std::wstring startupDiagnostic;
         ComPtr<ID3D11Texture2D> ownedTexture;
@@ -197,6 +220,9 @@ namespace Cards
         UINT readSlot{};
         UINT writeSlot{};
         UINT width{}, height{};
+        UINT sourceWidth{}, sourceHeight{};
+        RECT requestedBounds{};
+        BackdropDetail::CopyRegion sample{};
         HMONITOR monitor{};
         RECT bounds{};
         DXGI_MODE_ROTATION rotation{ DXGI_MODE_ROTATION_IDENTITY };
@@ -204,7 +230,6 @@ namespace Cards
         uint64_t serial{};
         HRESULT lastResult{ S_OK };
         bool crossAdapter{};
-        bool receivedImage{};
         bool resourcesReleased{};
 
         HRESULT StopSession()
@@ -212,9 +237,9 @@ namespace Cards
             // No callbacks or outstanding frames: all polling is on this thread.
             // Close the producer before draining frames from its exclusion list.
             frame = {};
-            receivedImage = false;
-            captureStarted = 0;
-            settlingFrames = 0; settlingStarted = 0; exclusionTime = 0;
+            wait = {};
+            sample = {};
+            settlingFrames = 0; exclusionTime = 0;
             sessionExclusion = false; excludedWindows.clear();
             HRESULT result = S_OK;
             try { if (captureSession) captureSession.Close(); }
@@ -237,16 +262,44 @@ namespace Cards
             else if (FAILED(StopSession())) ReleaseResources();
         }
 
+        void InvalidateFrame()
+        {
+            // A second invalidation before publication must not extend the deadline.
+            if (frame.bitmap) wait.since = GetTickCount64();
+            frame = {};
+        }
+
+        void ResetCopies()
+        {
+            InvalidateFrame();
+            bitmap.Reset();
+            ownedTexture.Reset();
+            for (auto& slot : staging) slot = {};
+            readSlot = writeSlot = width = height = 0;
+        }
+
+        void SetSampleBounds(RECT requested)
+        {
+            if (EqualRect(&requestedBounds, &requested)) return;
+            requestedBounds = requested;
+            if (!sample.Width()) return; // Plan at first frame, including after restart.
+            const auto next = BackdropDetail::PlanCopy(bounds, requested, sample.screenBounds,
+                rotation, sourceWidth, sourceHeight);
+            if (EqualRect(&next.screenBounds, &sample.screenBounds)) return;
+
+            // Discard both in-flight slots before Poll can upload old coordinates.
+            ResetCopies();
+            sample = next;
+            wait.expanded = true;
+        }
+
         void ReleaseResources(bool notifyHost = true)
         {
             if (notifyHost && (renderDevice || captureDevice || framePool)) resourcesReleased = true;
             StopSession();
             try { if (framePool) framePool.Close(); } catch (...) {}
             framePool = nullptr; captureItem = nullptr; poolSessionExclusion = false;
-            frame = {};
-            bitmap.Reset();
-            ownedTexture.Reset();
-            for (auto& slot : staging) slot = {};
+            ResetCopies();
             duplication.Reset();
             // D3D11 defers destruction until bindings are cleared and work submitted.
             if (captureContext) { captureContext->ClearState(); captureContext->Flush(); }
@@ -260,11 +313,11 @@ namespace Cards
             captureDevice.Reset();
             renderContext.Reset();
             renderDevice.Reset();
-            readSlot = writeSlot = width = height = 0;
+            sourceWidth = sourceHeight = 0;
             monitor = nullptr;
             bounds = {};
             rotation = DXGI_MODE_ROTATION_IDENTITY;
-            crossAdapter = receivedImage = false;
+            crossAdapter = false;
             // Keep the lifetime serial counter and diagnostic HRESULT.
         }
 
@@ -385,6 +438,7 @@ namespace Cards
                 return DXGI_ERROR_UNSUPPORTED;
             }
             monitor = requestedMonitor;
+            wait = {GetTickCount64()};
             stage = L"capture/dxgi";
             return DeviceResult();
         }
@@ -394,12 +448,12 @@ namespace Cards
         {
             try
             {
+                if (!device || !context || !requestedMonitor) return E_INVALIDARG;
                 stage = L"capture/wgc-session-exclusion-support";
                 if (exclusions && !winrt::Windows::Foundation::Metadata::ApiInformation::IsApiContractPresent(
                     L"Windows.Foundation.UniversalApiContract", 19)) return E_NOINTERFACE;
                 stage = L"capture/wgc-support";
                 if (!capture::GraphicsCaptureSession::IsSupported()) return DXGI_ERROR_UNSUPPORTED;
-                if (!device || !context || !requestedMonitor) return E_INVALIDARG;
                 ComPtr<ID3D11Device> requestedDevice;
                 winrt::check_hresult(device->QueryInterface(IID_PPV_ARGS(requestedDevice.GetAddressOf())));
                 MONITORINFO info{sizeof(info)};
@@ -464,7 +518,7 @@ namespace Cards
                 try { captureSession.IsBorderRequired(false); } catch (const winrt::hresult_error&) {}
                 captureSession.StartCapture();
                 poolSessionExclusion = exclusions != nullptr;
-                captureStarted = GetTickCount64();
+                wait = {GetTickCount64()};
                 monitor = requestedMonitor;
                 // WGC supplies an upright image on the supplied render device,
                 // including when the monitor is driven by another GPU.
@@ -495,9 +549,7 @@ namespace Cards
                 capture::Direct3D11CaptureFrame value{nullptr};
                 ~FrameScope() { try { if (value) value.Close(); } catch (...) {} }
             } acquired{framePool.TryGetNextFrame()};
-            if (!acquired.value)
-                return ((!receivedImage && GetTickCount64() - captureStarted > 3000) ||
-                    (settlingFrames && GetTickCount64() - settlingStarted > 3000)) ? DXGI_ERROR_WAIT_TIMEOUT : S_FALSE;
+            if (!acquired.value) return S_FALSE;
             // Count each post-update frame, including a frame superseded in this
             // poll. QPC timestamps reject frames already in flight at the update.
             const auto countSettled = [&](const auto& value)
@@ -512,7 +564,7 @@ namespace Cards
                 countSettled(newer);
                 acquired.value.Close(); acquired.value = std::move(newer);
             }
-            if (settlingFrames) return GetTickCount64() - settlingStarted > 3000 ? DXGI_ERROR_WAIT_TIMEOUT : S_FALSE;
+            if (settlingFrames) return S_FALSE;
             if (exclusionTime && acquired.value.SystemRelativeTime().count() <= exclusionTime) return S_FALSE;
             const auto size = acquired.value.ContentSize();
             if (size.Width != bounds.right - bounds.left || size.Height != bounds.bottom - bounds.top)
@@ -532,12 +584,19 @@ namespace Cards
                 source.ArraySize != 1 || source.SampleDesc.Count != 1 || source.SampleDesc.Quality != 0)
                 return DXGI_ERROR_UNSUPPORTED;
             // A mode change needs a caller-controlled restart, not a retry loop.
-            if (width || height)
-                return source.Width == width && source.Height == height ? S_OK : DXGI_ERROR_ACCESS_LOST;
+            if (sourceWidth && (source.Width != sourceWidth || source.Height != sourceHeight))
+                return DXGI_ERROR_ACCESS_LOST;
+            sourceWidth = source.Width;
+            sourceHeight = source.Height;
+            if (!sample.Width())
+                sample = BackdropDetail::PlanCopy(bounds, requestedBounds, sample.screenBounds, rotation, sourceWidth, sourceHeight);
 
             D3D11_TEXTURE2D_DESC desc{};
-            desc.Width = source.Width;
-            desc.Height = source.Height;
+            desc.Width = sample.Width();
+            desc.Height = sample.Height();
+            if (width == desc.Width && height == desc.Height) return S_OK;
+            // A retained WGC pool can start a new session with a smaller sample.
+            if (width) ResetCopies();
             desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
             desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
             const auto properties = BitmapProperties();
@@ -577,16 +636,17 @@ namespace Cards
             if (serial == (std::numeric_limits<uint64_t>::max)())
                 return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
             frame.bitmap = bitmap;
-            frame.screenBounds = bounds;
+            frame.screenBounds = sample.screenBounds;
             frame.rotation = rotation;
             frame.serial = ++serial;
+            wait = {};
             return S_OK;
         }
 
         HRESULT UploadPending()
         {
             auto& slot = staging[readSlot];
-            if (!slot.pending) return S_FALSE;
+            if (!slot.submitted) return S_FALSE;
             D3D11_MAPPED_SUBRESOURCE mapped{};
             HRESULT result = captureContext->Map(slot.texture.Get(), 0, D3D11_MAP_READ,
                 D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
@@ -598,14 +658,15 @@ namespace Cards
                 return E_UNEXPECTED;
             result = bitmap->CopyFromMemory(nullptr, mapped.pData, mapped.RowPitch);
             if (FAILED(result)) return result;
-            slot.pending = false;
+            slot.submitted.reset();
             readSlot = (readSlot + 1) % 2;
             return Publish();
         }
 
         HRESULT CopyAcquired(IDXGIResource* resource, const DXGI_OUTDUPL_FRAME_INFO& info)
         {
-            if (receivedImage && info.LastPresentTime.QuadPart == 0) return S_FALSE;
+            if (info.LastPresentTime.QuadPart == 0 && (frame.bitmap || staging[readSlot].submitted))
+                return S_FALSE;
             ComPtr<ID3D11Texture2D> texture;
             HRESULT result = resource->QueryInterface(IID_PPV_ARGS(texture.GetAddressOf()));
             if (FAILED(result)) return result;
@@ -618,20 +679,65 @@ namespace Cards
             texture->GetDesc(&desc);
             HRESULT result = EnsureResources(desc);
             if (FAILED(result)) return result;
+            auto* destination = crossAdapter ? staging[writeSlot].texture.Get() : ownedTexture.Get();
+            sample.CopyTo(captureContext.Get(), destination, texture);
             if (crossAdapter)
             {
-                auto& slot = staging[writeSlot];
-                captureContext->CopyResource(slot.texture.Get(), texture);
                 // Submit once; do not wait/spin. Otherwise a DO_NOT_WAIT Map can
                 // keep seeing an unsubmitted copy on this capture-only device.
                 captureContext->Flush();
-                slot.pending = true;
+                staging[writeSlot].submitted = GetTickCount64();
                 writeSlot = (writeSlot + 1) % 2;
             }
-            else
-                captureContext->CopyResource(ownedTexture.Get(), texture);
-            receivedImage = true;
             return S_OK;
+        }
+
+        HRESULT RestartProducer(const std::vector<HWND>* updated = nullptr)
+        {
+            ComPtr<IDXGIDevice> device;
+            HRESULT result = renderDevice.As(&device);
+            if (FAILED(result)) return result;
+            auto context = renderContext;
+            const auto output = monitor;
+            const RECT accumulated = sample.screenBounds;
+            const bool wgc = captureSession != nullptr;
+            auto windows = std::move(excludedWindows);
+            const auto* exclusions = updated ? updated : (sessionExclusion ? &windows : nullptr);
+
+            // Never publish a settling frame. Discard the old producer and pool
+            // together, then install the full list BEFORE starting the new WGC
+            // producer. Failure goes to Fail(), never to another capture backend.
+            if (settlingFrames || updated)
+            {
+                if (!wgc || !sessionExclusion) return E_UNEXPECTED;
+                ReleaseResources();
+            }
+            else Stop();
+            result = wgc ? StartWindowsCapture(device.Get(), context.Get(), output, exclusions)
+                : Start(device.Get(), context.Get(), output, false);
+            // Keep the session union but recompute the box against the new source.
+            if (SUCCEEDED(result)) sample.screenBounds = accumulated;
+            return result;
+        }
+
+        bool FinishPoll(HRESULT result)
+        {
+            if (FAILED(result)) return Fail(result);
+            if (result == S_FALSE)
+            {
+                using Action = BackdropDetail::FrameWait::Action;
+                const auto action = wait.Check(GetTickCount64(), frame.bitmap != nullptr, staging[readSlot].submitted);
+                if (action == Action::Timeout) return Fail(DXGI_ERROR_WAIT_TIMEOUT);
+                if (action == Action::Restart)
+                {
+                    // A static desktop may stop producing frames after expansion.
+                    // A fresh producer gets a first-frame deadline and no further retry.
+                    const HRESULT restart = RestartProducer();
+                    if (FAILED(restart)) return Fail(restart);
+                }
+            }
+            lastResult = result;
+            return result == S_OK;
         }
 
         bool Poll()
@@ -645,9 +751,7 @@ namespace Cards
                 try { result = PollWindowsCapture(); }
                 catch (const winrt::hresult_error& error) { result = error.code(); }
                 catch (...) { result = E_FAIL; }
-                if (FAILED(result)) return Fail(result);
-                lastResult = result;
-                return result == S_OK;
+                return FinishPoll(result);
             }
             stage = L"capture/dxgi-frame";
             bool changed = false;
@@ -659,7 +763,7 @@ namespace Cards
             }
             // Never overwrite an in-flight staging copy, or consume a desktop
             // update we have no space to keep. The next poll can acquire it.
-            if (!crossAdapter || !staging[writeSlot].pending)
+            if (!crossAdapter || !staging[writeSlot].submitted)
             {
                 DXGI_OUTDUPL_FRAME_INFO info{};
                 ComPtr<IDXGIResource> resource;
@@ -683,8 +787,7 @@ namespace Cards
             }
             result = DeviceResult();
             if (FAILED(result)) return Fail(result);
-            lastResult = changed ? S_OK : S_FALSE;
-            return changed;
+            return FinishPoll(changed ? S_OK : S_FALSE);
         }
     };
 
@@ -730,6 +833,7 @@ namespace Cards
     bool DesktopBackdrop::Poll() { return impl->Poll(); }
     bool DesktopBackdrop::Settling() const { return impl->settlingFrames != 0; }
     bool DesktopBackdrop::SessionExclusion() const { return impl->sessionExclusion; }
+    void DesktopBackdrop::SetSampleBounds(RECT screenPixels) { impl->SetSampleBounds(screenPixels); }
     void DesktopBackdrop::SetTargetFrameInterval(std::chrono::nanoseconds interval)
     {
         interval = std::max(std::chrono::nanoseconds(1), interval);
@@ -759,18 +863,13 @@ namespace Cards
             }
             impl->excludedWindows = windows;
             impl->settlingFrames = 2;
-            impl->settlingStarted = GetTickCount64();
+            impl->InvalidateFrame();
             impl->lastResult = S_OK;
             return true;
         }
         catch (...) {} // Retain the producer restart fallback for older/failed sessions.
-        ComPtr<IDXGIDevice> device;
-        HRESULT result = impl->renderDevice.As(&device);
-        auto context = impl->renderContext;
-        const auto monitor = impl->monitor;
-        impl->Stop();
         impl->startupDiagnostic.clear();
-        if (SUCCEEDED(result)) result = impl->StartWindowsCapture(device.Get(), context.Get(), monitor, &windows);
+        const HRESULT result = impl->RestartProducer(&windows);
         if (FAILED(result)) return impl->Fail(result);
         impl->lastResult = S_OK;
         return true;
@@ -783,7 +882,11 @@ namespace Cards
         impl->resourcesReleased = false;
         return released;
     }
-    bool DesktopBackdrop::ResourcesRetained() const { return impl->framePool != nullptr; }
+    bool DesktopBackdrop::ResourcesRetained() const
+    {
+        // Duplication has no frame pool, but its adapter device also needs the idle timer.
+        return impl->framePool != nullptr || impl->cachedOutputDevice != nullptr;
+    }
     bool DesktopBackdrop::Running() const { return impl->duplication != nullptr || impl->captureSession != nullptr; }
     HMONITOR DesktopBackdrop::Monitor() const { return impl->monitor; }
     const BackdropFrame& DesktopBackdrop::Frame() const { return impl->frame; }

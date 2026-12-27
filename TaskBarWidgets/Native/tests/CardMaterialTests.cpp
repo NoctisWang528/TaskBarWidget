@@ -490,6 +490,61 @@ namespace
         }
     }
 
+    // The same glass must sample the same physical pixels regardless of how much
+    // of the monitor is resident. Use a nonzero, negative desktop origin.
+    void CheckCroppedRefraction(Graphics& graphics, const Compositor& compositor,
+        const CompositionGraphicsDevice& device)
+    {
+        constexpr UINT width = 1640, height = 1232;
+        constexpr RECT monitor{-1640, -128, 0, 1104};
+        std::vector<uint32_t> pixels(width * height);
+        for (unsigned i = 0; i < pixels.size(); ++i)
+            pixels[i] = 0xff000000u | ((i * 2654435761u) & 0xffffffu);
+        auto* context = graphics.ResourceContext();
+        LiquidGlassBrush glass;
+        uint64_t serial = 0;
+        for (const float scale : {1.f, 1.5f, 2.f})
+        {
+            const RECT card{-1222, 226, -1222 + static_cast<int>(384 * scale), 226 + static_cast<int>(234 * scale)};
+            RECT requested = card;
+            const int margin = LiquidGlassBrush::SamplingMargin(scale);
+            InflateRect(&requested, margin, margin);
+            const auto region = BackdropDetail::PlanCopy(monitor, requested, {},
+                DXGI_MODE_ROTATION_IDENTITY, width, height);
+            RequireMaterial(region.cropped, "synthetic glass scene must exercise a real crop");
+            const auto frame = [&](const BackdropDetail::CopyRegion& area) {
+                BackdropFrame value;
+                value.screenBounds = area.screenBounds;
+                winrt::check_hresult(context->CreateBitmap(D2D1::SizeU(area.Width(), area.Height()),
+                    pixels.data() + area.box.top * width + area.box.left, width * 4,
+                    D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+                        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96),
+                    &value.bitmap));
+                return value;
+            };
+            auto full = frame(BackdropDetail::PlanCopy(monitor, monitor, {}, DXGI_MODE_ROTATION_IDENTITY, width, height));
+            auto cropped = frame(region);
+            for (const double amount : {0., .35, 1.})
+            {
+                RequireMaterial(glass.Update(graphics, compositor, device, 384 * scale, 234 * scale,
+                    scale, amount, false), "configure glass sampling radius");
+                const auto render = [&](BackdropFrame& f) {
+                    f.serial = ++serial;
+                    RequireMaterial(glass.RenderBackdrop(graphics, compositor, device, f, card), "sample glass source");
+                    return ReadCellPixels(context, glass.Scene());
+                };
+                const auto a = render(full), b = render(cropped);
+                RequireMaterial(a.size() == b.size() && !a.empty(), "cropping preserves the drawing extent");
+                int maxDelta = 0;
+                for (size_t i = 0; i < a.size(); ++i)
+                    maxDelta = std::max(maxDelta, std::abs(int(a[i]) - int(b[i])));
+                if (maxDelta > 1) std::cerr << "Cropped glass scale=" << scale << " blur=" << amount
+                    << " maxDelta=" << maxDelta << std::endl;
+                RequireMaterial(maxDelta <= 1, "cropped refraction must preserve the full scene");
+            }
+        }
+    }
+
     void CheckGlassRefraction(Graphics& graphics, const Compositor& compositor, const CompositionGraphicsDevice& device)
     {
         constexpr int width = 384;
@@ -713,6 +768,7 @@ void TestCardMaterials(Cards::CardEnvironment environment, const Cards::Snapshot
         CheckGlassGraph(*environment.graphics, environment.compositor, environment.device);
         CheckGlassControlGraph(*environment.graphics, environment.compositor, environment.device);
         CheckGlassRefraction(*environment.graphics, environment.compositor, environment.device);
+        CheckCroppedRefraction(*environment.graphics, environment.compositor, environment.device);
         CheckCellAtlas(*environment.graphics, environment.compositor, environment.device);
         CheckMaterialCards(environment, snapshot);
         std::cout << "Material wire defaults/revisions, real glass graph reuse, card transitions and idle timer checks passed.\n";

@@ -170,8 +170,10 @@ namespace Cards
         float groupReflowProgress{1};
         HANDLE groupTimer{};
         DesktopBackdrop backdrop;
+        std::vector<HWND> excludedWindows; // STA scratch, overwritten before each capture update.
         HANDLE backdropTimer{};
         bool backdropTimerArmed{};
+        bool waitForGroupRest{};
         HMONITOR backdropMonitor{};
         ULONGLONG backdropRetryAt{};
         unsigned backdropRetries{};
@@ -614,6 +616,7 @@ namespace Cards
         if (backdropTimer) CancelWaitableTimer(backdropTimer);
         backdropTimerArmed = false;
         nextControlFrame = {};
+        waitForGroupRest = false;
         backdropRetryAt = 0;
         // Stop acquiring before restoring any HWND to the captured desktop.
         const bool hadCapture = backdrop.Running() || backdrop.ResourcesRetained();
@@ -776,12 +779,16 @@ namespace Cards
         {
             StopBackdrop(true, false, backdrop.Monitor() && backdrop.Monitor() != monitor);
             backdropMonitor = monitor;
+            backdropEffectiveFps = 0;
         }
-        const int targetFps = TargetFrameRate(backdropMonitor);
-        if (!backdropEffectiveFps || backdropTargetFps != targetFps || backdropFpsSetting != config.animationFps)
+        if (waitForGroupRest && groupMoving) return;
+        waitForGroupRest = false;
+        // Monitor changes (including WM_DISPLAYCHANGE), a new opening or a new
+        // FPS setting invalidate this rate. Don't enumerate modes every tick.
+        if (!backdropEffectiveFps || backdropFpsSetting != config.animationFps)
         {
             backdropFpsSetting = config.animationFps;
-            backdropTargetFps = backdropEffectiveFps = targetFps;
+            backdropTargetFps = backdropEffectiveFps = TargetFrameRate(backdropMonitor);
             backdropOverBudgetTicks = backdropBudgetTicks = 0;
         }
         // Set before Start as well as on the live WGC session. Animation keeps
@@ -822,11 +829,39 @@ namespace Cards
             RECT cardBounds = card.Bounds(), overlap{};
             return menuOpen && IntersectRect(&overlap, &cardBounds, &menuBounds);
         };
-        std::vector<HWND> excludedWindows;
+        // Reserve the entire path once, including the last settling frame.
+        // During reflow each edge interpolates between its old and new bounds.
+        RECT sample = restBounds;
+        if (groupMoving && groupReflowFrom.empty())
+        {
+            RECT end = restBounds;
+            OffsetRect(&end, 0, static_cast<int>(std::lround(std::max(groupFrom, groupTo))));
+            UnionRect(&sample, &sample, &end);
+        }
+        for (const auto& [kind, from] : groupReflowFrom) UnionRect(&sample, &sample, &from);
+        float scale = 1.f;
+        excludedWindows.clear();
+        excludedWindows.reserve(cards.size() + 1);
         for (auto& [kind, card] : cards)
-            if (card->Visible() && card->HasLiquidGlass() && !underMenu(*card))
-                excludedWindows.push_back(card->Handle());
-        if (popupGlass) excludedWindows.push_back(popup->Handle());
+        {
+            if (!card->Visible() || !card->HasLiquidGlass()) continue;
+            const auto current = card->Bounds();
+            UnionRect(&sample, &sample, &current);
+            scale = std::max(scale, card->DpiScale());
+            if (!underMenu(*card)) excludedWindows.push_back(card->Handle());
+        }
+        if (!IsRectEmpty(&sample))
+        {
+            const int margin = LiquidGlassBrush::SamplingMargin(scale);
+            InflateRect(&sample, margin, margin);
+        }
+        if (popupGlass)
+        {
+            const auto menu = popup->CaptureBounds();
+            UnionRect(&sample, &sample, &menu);
+            excludedWindows.push_back(popup->Handle());
+        }
+        backdrop.SetSampleBounds(sample);
         // Update the live WGC list before changing renderer exclusions. Its
         // settling gate rejects queued/in-flight frames from the previous list.
         if (!backdrop.SetExcludedWindows(excludedWindows))
@@ -876,12 +911,13 @@ namespace Cards
             const auto startBegan = std::chrono::steady_clock::now();
             if (!backdrop.Start(graphics.DxgiDevice(), graphics.ResourceContext(), monitor, excludedWindows, !groupMoving))
             {
-                if (backdrop.LastResult() == E_PENDING)
+                if (backdrop.LastResult() == E_PENDING && groupMoving)
                 {
                     if (backdrop.TakeResourcesReleased()) graphics.TrimResources();
                     UpdateBackdropDiagnostics(L"entrance-delay");
-                    if (!backdropTimerArmed && !ArmBackdropTimer(166'667))
-                        FailBackdrop(L"startup timer", HRESULT_FROM_WIN32(GetLastError()));
+                    // An uncached output adapter cannot be created until the
+                    // entrance ends. Re-enumerating it every 16 ms stalls motion.
+                    waitForGroupRest = true;
                     return;
                 }
                 FailBackdrop(backdrop.Diagnostic(), backdrop.LastResult());
@@ -1051,6 +1087,7 @@ namespace Cards
         {
             if (!visible) FinishHiding();
             MoveGroup(0);
+            if (visible && waitForGroupRest) ConfigureBackdrop();
             if (!visible && wasMoving) ScheduleWarmup();
         }
     }

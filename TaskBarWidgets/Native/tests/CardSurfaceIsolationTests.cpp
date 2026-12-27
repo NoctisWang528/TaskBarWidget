@@ -3,6 +3,7 @@
 #include "CardWindow.h"
 #include "CardDraw.h"
 #include "CardMaterial.h"
+#include "CardBackdropCapture.h"
 #include <windows.graphics.capture.interop.h>
 #include <windows.graphics.directx.direct3d11.interop.h>
 #include <winrt/Windows.Graphics.Capture.h>
@@ -23,6 +24,122 @@ namespace
     void RequireIsolation(bool condition, const char* message)
     {
         if (!condition) throw std::runtime_error(message);
+    }
+
+    void TestBackdropWait()
+    {
+        using Cards::BackdropDetail::FrameWait;
+        using Action = FrameWait::Action;
+        constexpr FrameWait initial{0}, expansion{100, true}, restarted{350};
+        // No samples, one settling frame, in-flight uploads and a static published
+        // frame have different deadlines. No sleeps or real capture are needed.
+        static_assert(initial.Check(2999, false, {}) == Action::None);
+        static_assert(initial.Check(3000, false, {}) == Action::Timeout);
+        static_assert(expansion.Check(349, false, {}) == Action::None);
+        static_assert(expansion.Check(350, false, {}) == Action::Restart);
+        static_assert(restarted.Check(600, false, {}) == Action::None);
+        static_assert(restarted.Check(3350, false, {}) == Action::Timeout);
+        static_assert(expansion.Check(350, false, 200) == Action::None);
+        static_assert(expansion.Check(3100, false, 200) == Action::Timeout);
+        static_assert(initial.Check(4999, true, 2000) == Action::None);
+        static_assert(initial.Check(5000, true, 2000) == Action::Timeout);
+        static_assert(initial.Check(60000, true, {}) == Action::None);
+
+        // Null arguments fail before WinRT, output enumeration or device creation.
+        Cards::DesktopBackdrop invalid;
+        RequireIsolation(!invalid.Start(nullptr, nullptr, nullptr, {}) && invalid.LastResult() == E_INVALIDARG,
+            "reject invalid capture arguments");
+        invalid.Stop();
+        invalid.ReleaseResources();
+        RequireIsolation(!invalid.Running() && !invalid.ResourcesRetained() && !invalid.Frame().bitmap &&
+            !invalid.Settling() && !invalid.SessionExclusion() && !invalid.Poll() &&
+            invalid.LastResult() == E_INVALIDARG, "failed startup keeps no capture state after repeated cleanup");
+    }
+
+    // No capture item, window or output. Both copy paths use a synthetic BGRA
+    // texture on the fixture device, with CPU coordinates as an independent oracle.
+    void TestBackdropCopies(Cards::Graphics& graphics)
+    {
+        using Cards::BackdropDetail::PlanCopy;
+        constexpr auto upright = DXGI_MODE_ROTATION_IDENTITY;
+        constexpr RECT monitor4k{-3840, -240, 0, 1920};
+        const auto cropped4k = PlanCopy(monitor4k, {-960, 840, -192, 1920}, {}, upright, 3840, 2160);
+        RequireIsolation(cropped4k.cropped && cropped4k.Width() == 768 && cropped4k.Height() == 1080 &&
+            cropped4k.Width() * cropped4k.Height() * 10 == 3840 * 2160, "4K sample should copy 10% of source pixels");
+
+        constexpr RECT monitor{-215, -64, -88, 7};
+        constexpr UINT width = 127, height = 71;
+        constexpr RECT initial{-196, -51, -137, -20};
+        const auto first = PlanCopy(monitor, initial, {}, upright, width, height);
+        const auto inside = PlanCopy(monitor, {-190, -50, -145, -25}, first.screenBounds, upright, width, height);
+        RequireIsolation(EqualRect(&initial, &first.screenBounds) && EqualRect(&initial, &inside.screenBounds),
+            "a contained sample must not shrink the live copy");
+        const auto moved = PlanCopy(monitor, {-180, -40, -72, 14}, first.screenBounds, upright, width, height);
+        constexpr RECT expanded{-196, -51, -88, 7};
+        RequireIsolation(EqualRect(&expanded, &moved.screenBounds), "move must union samples and clip to the monitor");
+        const auto restarted = PlanCopy(monitor, initial, moved.screenBounds, upright, width, height);
+        RequireIsolation(EqualRect(&restarted.screenBounds, &expanded), "internal restart keeps the expanded union");
+        const auto clipped = PlanCopy(monitor, {-300, -100, -190, -40}, {}, upright, width, height);
+        RequireIsolation(clipped.box.left == 0 && clipped.box.top == 0 && clipped.Width() == 25 &&
+            clipped.Height() == 24, "clip negative desktop coordinates before computing the source box");
+        for (auto rotation : {DXGI_MODE_ROTATION_ROTATE90, DXGI_MODE_ROTATION_ROTATE270})
+        {
+            const auto rotated = PlanCopy(monitor, initial, {}, rotation, height, width);
+            RequireIsolation(!rotated.cropped && rotated.Width() == height && rotated.Height() == width &&
+                EqualRect(&monitor, &rotated.screenBounds), "quarter turns keep the full unrotated texture");
+        }
+        RequireIsolation(!PlanCopy(monitor, initial, {}, DXGI_MODE_ROTATION_ROTATE180, width, height).cropped &&
+            !PlanCopy(monitor, initial, {}, upright, width + 1, height).cropped &&
+            !PlanCopy(monitor, {}, {}, upright, width, height).cropped &&
+            !PlanCopy(monitor, {0, 0, 1, 1}, {}, upright, width, height).cropped,
+            "rotation, size mismatch or missing intersection must keep the full source");
+
+        ComPtr<ID3D11Device> device;
+        winrt::check_hresult(graphics.DxgiDevice()->QueryInterface(IID_PPV_ARGS(device.GetAddressOf())));
+        ComPtr<ID3D11DeviceContext> context;
+        device->GetImmediateContext(context.GetAddressOf());
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = width; desc.Height = height;
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        std::vector<uint32_t> pixels(width * height);
+        for (UINT i = 0; i < pixels.size(); ++i) pixels[i] = 0xff000000u | i;
+        const D3D11_SUBRESOURCE_DATA data{pixels.data(), width * 4, 0};
+        ComPtr<ID3D11Texture2D> source;
+        winrt::check_hresult(device->CreateTexture2D(&desc, &data, source.GetAddressOf()));
+        for (const auto& region : {first, moved, clipped})
+        {
+            const auto& r = region.screenBounds;
+            RequireIsolation(region.cropped && r.left >= monitor.left && r.top >= monitor.top &&
+                r.right <= monitor.right && r.bottom <= monitor.bottom && !IsRectEmpty(&r) &&
+                region.Width() == UINT(r.right - r.left) && region.Height() == UINT(r.bottom - r.top) &&
+                region.box.right <= width && region.box.bottom <= height, "bounded one-to-one source box");
+            auto target = desc;
+            target.Width = region.Width(); target.Height = region.Height();
+            ComPtr<ID3D11Texture2D> owned, staging[2];
+            winrt::check_hresult(device->CreateTexture2D(&target, nullptr, owned.GetAddressOf()));
+            target.Usage = D3D11_USAGE_STAGING;
+            target.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            target.BindFlags = 0;
+            for (auto& slot : staging)
+                winrt::check_hresult(device->CreateTexture2D(&target, nullptr, slot.GetAddressOf()));
+            region.CopyTo(context.Get(), owned.Get(), source.Get());
+            context->CopyResource(staging[0].Get(), owned.Get());
+            region.CopyTo(context.Get(), staging[1].Get(), source.Get());
+            for (auto& slot : staging)
+            {
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                winrt::check_hresult(context->Map(slot.Get(), 0, D3D11_MAP_READ, 0, &mapped));
+                const auto* origin = pixels.data() + (r.top - monitor.top) * width + (r.left - monitor.left);
+                bool match = mapped.pData && mapped.RowPitch >= target.Width * 4;
+                for (UINT y = 0; match && y < target.Height; ++y)
+                    match = std::memcmp(static_cast<const BYTE*>(mapped.pData) + y * mapped.RowPitch,
+                        origin + y * width, target.Width * 4) == 0;
+                context->Unmap(slot.Get(), 0);
+                RequireIsolation(match, "owned and direct staging copies must match every CPU sample byte");
+            }
+        }
     }
 
     template<class Predicate> void WaitIsolation(Predicate ready, const char* failure)
@@ -359,6 +476,8 @@ void TestCardSurfaceIsolation(Cards::Graphics& graphics,
     winrt::Windows::UI::Composition::Compositor const& compositor,
     winrt::Windows::UI::Composition::CompositionGraphicsDevice const& device)
 {
+    TestBackdropWait();
+    TestBackdropCopies(graphics);
     CaptureIsolation capture;
     IsolationServices services;
     Cards::CardEnvironment environment;

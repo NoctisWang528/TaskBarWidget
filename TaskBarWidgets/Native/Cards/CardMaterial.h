@@ -43,6 +43,7 @@ namespace Cards
         HRESULT LastResult() const { return result; }
         const std::wstring& Diagnostic() const { return diagnostic; }
         static bool EffectsEnabled();
+        static int SamplingMargin(float scale);
 
     private:
         bool MakeMasks(Graphics& graphics,

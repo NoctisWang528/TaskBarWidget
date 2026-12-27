@@ -2,12 +2,14 @@
 
 #include <Windows.h>
 #include <d2d1_1.h>
+#include <d3d11.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
 
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace Cards
@@ -36,9 +38,44 @@ namespace Cards
         uint64_t serial{};
     };
 
+    namespace BackdropDetail
+    {
+        struct FrameWait
+        {
+            enum class Action { None, Restart, Timeout };
+            ULONGLONG since{};
+            bool expanded{};
+
+            // Submission is not publication. A stalled oldest slot must expire
+            // even after the first successful upload, unlike a static desktop.
+            constexpr Action Check(ULONGLONG now, bool published, std::optional<ULONGLONG> submitted) const
+            {
+                if ((!published && now - since >= 3000) || (submitted && now - *submitted >= 3000))
+                    return Action::Timeout;
+                if (!published && expanded && !submitted && now - since >= 250)
+                    return Action::Restart;
+                return Action::None;
+            }
+        };
+
+        // The box is texture-local. Only the screen rectangle is published to D2D.
+        struct CopyRegion
+        {
+            RECT screenBounds{};
+            D3D11_BOX box{};
+            bool cropped{};
+
+            UINT Width() const { return box.right - box.left; }
+            UINT Height() const { return box.bottom - box.top; }
+            void CopyTo(ID3D11DeviceContext* context, ID3D11Texture2D* destination, ID3D11Texture2D* source) const;
+        };
+        CopyRegion PlanCopy(RECT monitor, RECT requested, RECT previous,
+            DXGI_MODE_ROTATION rotation, UINT sourceWidth, UINT sourceHeight);
+    }
+
     // Caller-owned, single-threaded capture resource. Use on the render device's
     // owning thread, outside BeginDraw/EndDraw; renderContext must use renderDevice.
-    // The caller owns HWND affinity, scheduling, cropping and rotation. This
+    // The caller owns HWND affinity, scheduling, sample margins and rotation. This
     // helper owns WGC's session exclusion list and never changes windows.
     class DesktopBackdrop
     {
@@ -59,6 +96,10 @@ namespace Cards
         // During settling no new bitmap content is published to the renderer.
         bool Settling() const;
         bool SetExcludedWindows(const std::vector<HWND>& windows);
+        // Physical desktop pixels including motion and optical margins. Set before
+        // Start and on layout changes. Empty defaults to full screen. The request
+        // survives Stop; only the live session accumulates a union of samples.
+        void SetSampleBounds(RECT screenPixels);
         // WGC uses about 90% of this interval; updates a live session without
         // restarting it. Retained across Stop/Start; older systems may ignore it.
         void SetTargetFrameInterval(std::chrono::nanoseconds interval);

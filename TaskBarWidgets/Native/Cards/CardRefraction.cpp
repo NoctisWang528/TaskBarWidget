@@ -414,8 +414,7 @@ float4 main(
 
             LONG SampleMargin() const
             {
-                const float dispersion = std::max(0.f, params.chromaticAberration) * 0.7f;
-                const float spread = std::abs(params.refractionAmount) * (1.f + dispersion);
+                const float spread = RefractionSurface::Spread(params.refractionAmount, params.chromaticAberration);
                 return static_cast<LONG>(std::ceil(std::max(spread, std::abs(params.refractionHeight)) + 4.f));
             }
 
@@ -556,6 +555,11 @@ float4 main(
         winrt::check_hresult(surface.LastResult());
     }
 
+    float RefractionSurface::Spread(float amount, float dispersion)
+    {
+        return std::abs(amount) * (1.f + std::max(0.f, dispersion) * .7f);
+    }
+
     bool RefractionSurface::RenderCells(Graphics& graphics,
         const winrt::Windows::UI::Composition::CompositionGraphicsDevice& device,
         ID2D1Bitmap1* source, const CellLensGrid& grid)
@@ -585,7 +589,7 @@ float4 main(
             // inwards. A tap can only leave the tile across the *opposite*
             // edge, at least half a cell away. Keep the entire overshoot,
             // Gaussian support and filter guard, even on fractional DPI.
-            const float spread = params.refractionAmount * (1.f + .7f * params.chromaticAberration);
+            const float spread = Spread(params.refractionAmount, params.chromaticAberration);
             const int padding = static_cast<int>(std::ceil(3.f * blur + std::max(0.f, spread - half) + 4.f));
             params.tilePadding = static_cast<float>(padding);
             const int strideX = grid.width + 2 * padding, strideY = grid.height + 2 * padding;
@@ -699,8 +703,7 @@ float4 main(
             if (control)
             {
                 stage = L"control-input";
-                const float dispersionMargin = 1.f + std::max(0.f, chromaticAberration) * 0.7f;
-                const int padding = static_cast<int>(std::ceil(3 * blur + std::abs(lensAmount) * dispersionMargin + 4));
+                const int padding = static_cast<int>(std::ceil(3 * blur + Spread(lensAmount, chromaticAberration) + 4));
                 EnsureBitmap(context, input, width + 2 * padding, height + 2 * padding);
                 {
                     TargetDraw draw(context, input.Get());
