@@ -22,6 +22,7 @@
 #include <map>
 #include <string>
 #include <tuple>
+#include <variant>
 #include <vector>
 
 namespace Cards
@@ -107,6 +108,10 @@ namespace Cards
         // cannot change curve tessellation. Device loss clears the bounded cache.
         void WeatherIcon(ID2D1DeviceContext* target, Symbol symbol, bool night, bool dark,
             float left, float top, float size);
+        // The address of built-in SVG data is its cache identity. Never pass temporary strings.
+        bool StaticSvg(ID2D1DeviceContext* target, const char* svg, Color color, float left, float top, float size);
+        void CircularArc(ID2D1DeviceContext* target, float x, float y, float radius,
+            float start, float sweep, Color color);
 
         // A tinted mask rendered offscreen and blurred once, so a glow is one
         // composite pass instead of one shadow object per element. Only the
@@ -143,8 +148,12 @@ namespace Cards
             bool, bool, bool, bool, float, DWRITE_TEXT_ALIGNMENT, DWRITE_PARAGRAPH_ALIGNMENT>;
         std::vector<std::pair<LayoutKey, Microsoft::WRL::ComPtr<IDWriteTextLayout>>> layouts;
         uint64_t textLayoutCreateCount{};
-        using WeatherIconKey = std::tuple<Symbol, bool, bool, float, float, int, int>;
-        std::vector<std::pair<WeatherIconKey, Microsoft::WRL::ComPtr<ID2D1Bitmap1>>> weatherIcons;
+        using IconArt = std::variant<std::tuple<Symbol, bool, bool>, const char*, std::pair<float, float>>;
+        using IconKey = std::tuple<IconArt, float, float, float, float, float, float, int, int>;
+        template<class Paint>
+        bool RasterIcon(ID2D1DeviceContext* target, const IconArt& art, Color color,
+            float left, float top, float size, Paint paint);
+        std::vector<std::pair<IconKey, Microsoft::WRL::ComPtr<ID2D1Bitmap1>>> icons;
         Microsoft::WRL::ComPtr<ID2D1DeviceContext> iconContext;
         Microsoft::WRL::ComPtr<ID2D1Bitmap1> mask;
         Microsoft::WRL::ComPtr<ID2D1DeviceContext> maskContext;

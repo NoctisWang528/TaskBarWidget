@@ -16,6 +16,7 @@
 
 namespace Cards
 {
+    class Graphics;
     enum class Symbol
     {
         Clear,
@@ -77,7 +78,7 @@ namespace Cards
     // Draws a control glyph into `size` DIP at (left, top). Audio/settings prefer
     // installed Segoe Fluent Icons, then Segoe MDL2 Assets, then vector artwork.
     void DrawGlyph(ID2D1DeviceContext* context, Glyph glyph, Color color, float left, float top, float size);
-    void DrawPeripheralIcon(ID2D1DeviceContext* context, const std::wstring& kind,
+    void DrawPeripheralIcon(Graphics& graphics, ID2D1DeviceContext* context, const std::wstring& kind,
         Color color, float left, float top, float size);
 
     enum class PeripheralBrand { Unknown, Rog, Razer, Logitech, Xiaomi, Apple };
@@ -86,10 +87,10 @@ namespace Cards
     PeripheralBrand PeripheralBrandFrom(const std::wstring& name, const std::wstring& source,
         const std::wstring& brand = {});
     // Source-backed Simple Icons artwork; false leaves the full name width available.
-    bool DrawPeripheralBrand(ID2D1DeviceContext* context, PeripheralBrand brand,
+    bool DrawPeripheralBrand(Graphics& graphics, ID2D1DeviceContext* context, PeripheralBrand brand,
         Color color, float left, float top, float size);
     // Called on the rendering thread by the shared graphics teardown, before
-    // releasing its device. Also clears the thread-local system glyph/font cache.
+    // releasing its device. Clears the thread-local system glyph/font cache.
     // Safe when unused or already cleared.
-    void ClearPeripheralIconCache();
+    void ClearControlGlyphCache();
 }

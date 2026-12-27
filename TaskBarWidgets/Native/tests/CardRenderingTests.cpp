@@ -257,7 +257,7 @@ namespace
     // Exact comparison intentionally catches single-pixel shifts. Hover feedback
     // is allowed only in its control (plus stroke/blur support), never in labels.
     size_t Compare(const Frame& before, const Frame& after, float scale, const std::string& label,
-        const D2D1_RECT_F& allowed = {}, int channelTolerance = 0)
+        const D2D1_RECT_F& allowed = {}, int channelTolerance = 0, const D2D1_RECT_F& secondAllowed = {})
     {
         Require(before.width == after.width && before.height == after.height, label + ": frame size changed");
         Require(before.regions.All().size() == after.regions.All().size(), label + ": region count changed");
@@ -277,7 +277,8 @@ namespace
             if (std::memcmp(before.Pixel(x, y), after.Pixel(x, y), 4) == 0) continue;
             ++changed;
             allDiff.Add(before, after, x, y);
-            if (Inside((x + 0.5f) / scale, (y + 0.5f) / scale, allowed)) continue;
+            if (Inside((x + 0.5f) / scale, (y + 0.5f) / scale, allowed) ||
+                Inside((x + 0.5f) / scale, (y + 0.5f) / scale, secondAllowed)) continue;
             const int previousMax = staticDiff.maxChannelDelta;
             staticDiff.Add(before, after, x, y);
             if (staticDiff.maxChannelDelta > previousMax) { firstX = x; firstY = y; }
@@ -783,8 +784,34 @@ namespace
             independent.peripheralBattery.devices[2].batteries[0].charging = true;
             const auto details = snapshot.peripheralBattery.mode == L"detailed" ?
                 D2D1::RectF(262, 146, 370, 197) : D2D1::RectF(254, 116, 370, 143);
-            Require(Compare(baseline, render(independent), scale, label + " independent roles/vector charging", details) > 4,
-                label + ": role change must not invent an overall ring/bar percentage");
+            const auto updated = render(independent);
+            const bool compact = snapshot.peripheralBattery.mode == L"compact";
+            // Only the left ear changed. Protect the right, case, icon and label
+            // pixels separately, even when the status text and left arc update together.
+            const auto leftArc = compact ? D2D1::RectF(287, 51, 312.5f, 90) : D2D1_RECT_F{};
+            Require(Compare(baseline, updated, scale, label + " left ear", details, 0, leftArc) > 4,
+                label + ": independent role change missing");
+            if (compact && !contrast)
+            {
+                const auto changedIn = [&](const Frame& oldFrame, const Frame& newFrame, D2D1_RECT_F area)
+                {
+                    size_t count = 0;
+                    for (UINT y = 0; y < oldFrame.height; ++y)
+                        for (UINT x = 0; x < oldFrame.width; ++x)
+                            if (Inside((x + 0.5f) / scale, (y + 0.5f) / scale, area) &&
+                                std::memcmp(oldFrame.Pixel(x, y), newFrame.Pixel(x, y), 4)) ++count;
+                    return count;
+                };
+                Require(changedIn(baseline, updated, leftArc) > 4, label + ": missing left ear progress");
+                auto withCase = independent;
+                auto& battery = withCase.peripheralBattery.devices[2].batteries[2];
+                battery = {L"case", 100, L"", false, true};
+                const auto charged = render(withCase);
+                const auto caseArc = D2D1::RectF(290, 85, 334, 101);
+                Compare(updated, charged, scale, label + " case only", details, 0, caseArc);
+                Require(changedIn(updated, charged, caseArc) > 4, label + ": missing charging case progress");
+                Compare(charged, render(withCase, 0, {111, 7}), scale, label + " three segments, atlas", {}, 1);
+            }
             auto refreshing = snapshot; refreshing.peripheralBattery.refreshing = true;
             const auto busy = render(refreshing);
             Require(!busy.regions.Find(601)->enabled, label + ": refresh busy feedback");
@@ -1168,6 +1195,25 @@ void ExportCardGallery(Cards::Graphics& graphics, const wchar_t* outputDirectory
         const auto name = L"gallery-" + std::wstring(IdOf(kind)) + (dark ? L"-dark-" : L"-light-") +
             std::to_wstring(percent) + L".png";
         WritePng(graphics, frame, folder / name, scale);
+        if (kind == Kind::PeripheralBattery)
+        {
+            auto list = snapshot;
+            list.peripheralBattery.mode = L"detailed";
+            auto& devices = list.peripheralBattery.devices;
+            devices.resize(4);
+            devices[0].name = L"G502 X"; devices[0].brand = L"logitech";
+            devices[1].name = L"ROG 夜魔"; devices[1].brand = L"asusrog"; devices[1].connection = L"usb";
+            devices[1].batteries.front().charging = true;
+            devices[2].name = L"AirPods Pro 2"; devices[2].brand = L"apple";
+            devices[2].batteries = {{L"left", 70, L"", true, false},
+                {L"right", 80, L"", true, false}, {L"case", 50, L"", true, true}};
+            devices[3].name = L"无线耳机"; devices[3].connection = L"wireless";
+            devices[3].stale = true; devices[3].state = L"sleeping";
+            const auto detail = Render(graphics, kind, list, dark, scale, {}, {}, {}, FrameBackground::Gallery);
+            CheckGalleryFrame(detail, scale, Label(kind, scale, dark, {}) + " detailed list");
+            WritePng(graphics, detail, folder / (L"gallery-peripheralList-" +
+                std::wstring(dark ? L"dark-" : L"light-") + std::to_wstring(percent) + L".png"), scale);
+        }
     }
 }
 

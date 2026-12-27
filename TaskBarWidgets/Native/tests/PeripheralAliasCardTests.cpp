@@ -12,7 +12,7 @@ namespace
     void RequireAliasCard(bool value, const char* message)
     { if (!value) throw std::runtime_error(message); }
 
-    void CheckPeripheralIcons(ID2D1DeviceContext* context, ID2D1Bitmap1* target, ID2D1Bitmap1* readback)
+    void CheckPeripheralIcons(Cards::Graphics& graphics, ID2D1DeviceContext* context, ID2D1Bitmap1* target, ID2D1Bitmap1* readback)
     {
         // Reuse the 1x fixture surface. Check silhouettes without depending on
         // the exact antialiasing of a particular Direct2D rasterizer.
@@ -22,7 +22,7 @@ namespace
         Cards::DrawScope::Configure(context, 1, {});
         context->Clear(D2D1::ColorF(0, 0.f));
         for (UINT i = 0; i < std::size(kinds); ++i)
-            Cards::DrawPeripheralIcon(context, kinds[i], {1, 1, 1, 1}, 2 + i * 28.f, 2, 24);
+            Cards::DrawPeripheralIcon(graphics, context, kinds[i], {1, 1, 1, 1}, 2 + i * 28.f, 2, 24);
         winrt::check_hresult(context->EndDraw()); context->SetTarget(nullptr);
         winrt::check_hresult(readback->CopyFromBitmap(nullptr, target, nullptr));
         D2D1_MAPPED_RECT pixels{};
@@ -182,7 +182,7 @@ void TestPeripheralAliasesAndLayout(Cards::Graphics& graphics)
             RequireAliasCard(painted > 10, "paging paints at the natural height in light/dark/high contrast at every DPI");
             if (!page && !dark && !highContrast && scale == 1.f)
             {
-                if (compact) CheckPeripheralIcons(context.Get(), target.Get(), readback.Get());
+                if (compact) CheckPeripheralIcons(graphics, context.Get(), target.Get(), readback.Get());
                 auto parts = snapshot;
                 auto& devices = parts.peripheralBattery.devices;
                 devices[0].kind = L"earbuds";

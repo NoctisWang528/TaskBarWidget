@@ -1,16 +1,14 @@
 ﻿#include "CardPch.h"
 #include "CardIcons.h"
+#include "CardGraphics.h"
 #include "BrandLogos.h"
 #include "PeripheralIcons.h"
-#include <iterator>
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <cwctype>
-#include <d2d1svg.h>
+#include <iterator>
 #include <string_view>
-#include <tuple>
 
 using Microsoft::WRL::ComPtr;
 
@@ -19,21 +17,6 @@ namespace Cards
     namespace
     {
         constexpr float Pi = 3.14159265358979323846f;
-
-        using PeripheralIconKey = std::tuple<float, float, float, float, float, float, int, int>;
-        constexpr size_t BrandCount = static_cast<size_t>(PeripheralBrand::Apple);
-        struct IconBitmapCache
-        {
-            ComPtr<ID2D1Device> device;
-            ComPtr<ID2D1DeviceContext> context;
-            std::pair<PeripheralIconKey, ComPtr<ID2D1Bitmap1>> icons[BrandCount + std::size(PeripheralIcons)];
-        };
-
-        IconBitmapCache& PeripheralIconCache()
-        {
-            static thread_local IconBitmapCache cache;
-            return cache;
-        }
 
         struct SystemGlyph
         {
@@ -732,84 +715,12 @@ namespace Cards
         return PeripheralBrand::Unknown;
     }
 
-    void ClearPeripheralIconCache()
+    void ClearControlGlyphCache()
     {
-        PeripheralIconCache() = {};
         ControlGlyphCache() = {};
     }
 
-    static bool DrawPeripheralSvg(ID2D1DeviceContext* context, size_t index, const char* svg,
-        Color color, float left, float top, float size)
-    {
-        D2D1_MATRIX_3X2_F transform{};
-        context->GetTransform(&transform);
-        const float scale = transform._11;
-        if (scale <= 0 || transform._22 != scale || transform._12 || transform._21) return false;
-        // Like weather symbols, render near (0,0) and retain the small raster at
-        // the current DPI. This keeps repeated curve tessellation pixel-stable.
-        const double x = static_cast<double>(left) * scale, y = static_cast<double>(top) * scale;
-        const int phaseX = static_cast<int>(std::lround((x - std::floor(x)) * 256));
-        const int phaseY = static_cast<int>(std::lround((y - std::floor(y)) * 256));
-        const PeripheralIconKey key{size, scale, color.r, color.g, color.b, color.a, phaseX, phaseY};
-        // One small bitmap per used symbol on the card thread. DPI, tint or
-        // subpixel changes replace it. Graphics::Release clears the entire cache.
-        auto& cache = PeripheralIconCache();
-        ComPtr<ID2D1Device> device;
-        context->GetDevice(device.GetAddressOf());
-        if (cache.device.Get() != device.Get()) { cache = {}; cache.device = device; }
-        auto& entry = cache.icons[index];
-        constexpr float padding = 2;
-        if (!entry.second || entry.first != key)
-        {
-            if (!cache.context && FAILED(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-                cache.context.GetAddressOf()))) return false;
-            ComPtr<ID2D1DeviceContext5> svgContext;
-            ComPtr<IStream> stream;
-            if (FAILED(cache.context.As(&svgContext)) ||
-                FAILED(CreateStreamOnHGlobal(nullptr, TRUE, stream.GetAddressOf()))) return false;
-            const auto length = static_cast<ULONG>(std::strlen(svg));
-            ULONG written = 0;
-            if (FAILED(stream->Write(svg, length, &written)) || written != length ||
-                FAILED(stream->Seek({}, STREAM_SEEK_SET, nullptr))) return false;
-            ComPtr<ID2D1SvgDocument> document;
-            if (FAILED(svgContext->CreateSvgDocument(stream.Get(), D2D1::SizeF(size, size),
-                document.GetAddressOf()))) return false;
-            ComPtr<ID2D1SvgElement> root;
-            ComPtr<ID2D1SvgPaint> fill;
-            document->GetRoot(root.GetAddressOf());
-            const auto ink = D2D1::ColorF(color.r, color.g, color.b, color.a);
-            if (!root || FAILED(document->CreatePaint(D2D1_SVG_PAINT_TYPE_COLOR, &ink, nullptr,
-                fill.GetAddressOf())) || FAILED(root->SetAttributeValue(L"fill", fill.Get()))) return false;
-            ComPtr<ID2D1Bitmap1> bitmap;
-            const UINT pixels = static_cast<UINT>(std::ceil(size * scale)) + 5;
-            if (FAILED(cache.context->CreateBitmap(D2D1::SizeU(pixels, pixels), nullptr, 0,
-                D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
-                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96),
-                bitmap.GetAddressOf()))) return false;
-            cache.context->SetTarget(bitmap.Get());
-            cache.context->SetDpi(96, 96);
-            cache.context->SetUnitMode(D2D1_UNIT_MODE_DIPS);
-            cache.context->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale) *
-                D2D1::Matrix3x2F::Translation(padding + phaseX / 256.f, padding + phaseY / 256.f));
-            cache.context->BeginDraw();
-            cache.context->Clear(D2D1::ColorF(0, 0.f));
-            svgContext->DrawSvgDocument(document.Get());
-            const auto result = cache.context->EndDraw();
-            cache.context->SetTarget(nullptr);
-            if (FAILED(result)) return false;
-            entry = {key, bitmap};
-        }
-        const auto pixels = entry.second->GetPixelSize();
-        const float drawX = static_cast<float>(std::floor(x)) + transform.dx - padding;
-        const float drawY = static_cast<float>(std::floor(y)) + transform.dy - padding;
-        context->SetTransform(D2D1::Matrix3x2F::Identity());
-        context->DrawBitmap(entry.second.Get(), D2D1::RectF(drawX, drawY, drawX + pixels.width, drawY + pixels.height),
-            1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
-        context->SetTransform(transform);
-        return true;
-    }
-
-    bool DrawPeripheralBrand(ID2D1DeviceContext* context, PeripheralBrand brand,
+    bool DrawPeripheralBrand(Graphics& graphics, ID2D1DeviceContext* context, PeripheralBrand brand,
         Color color, float left, float top, float size)
     {
         if (!context || size <= 0) return false;
@@ -823,17 +734,17 @@ namespace Cards
         case PeripheralBrand::Apple: svg = BrandLogos::Apple; break;
         default: return false;
         }
-        return DrawPeripheralSvg(context, static_cast<size_t>(brand) - 1, svg, color, left, top, size);
+        return graphics.StaticSvg(context, svg, color, left, top, size);
     }
 
-    void DrawPeripheralIcon(ID2D1DeviceContext* context, const std::wstring& kind,
+    void DrawPeripheralIcon(Graphics& graphics, ID2D1DeviceContext* context, const std::wstring& kind,
         Color color, float left, float top, float size)
     {
         if (!context || size <= 0) return;
         size_t i = 0;
         while (i + 1 < std::size(PeripheralIcons) && PeripheralIcons[i].kind != kind) ++i;
         static_assert(PeripheralIcons[std::size(PeripheralIcons) - 1].kind == L"unknown");
-        if (DrawPeripheralSvg(context, BrandCount + i, PeripheralIcons[i].svg, color, left, top, size)) return;
+        if (graphics.StaticSvg(context, PeripheralIcons[i].svg, color, left, top, size)) return;
 
         // Keep a readable device outline on contexts without SVG support.
         if (const auto brush = Solid(context, color))

@@ -1,7 +1,6 @@
 #include "CardPch.h"
 #include "CardDraw.h"
 #include <cwctype>
-#include <numbers>
 
 namespace Cards::Paint
 {
@@ -27,7 +26,7 @@ namespace Cards::Paint
             {
                 if (centered && metrics.width > 0)
                     left += std::max(0.f, (rect.right - rect.left - logoSize - gap - metrics.width) / 2);
-                if (DrawPeripheralBrand(context, brand, color, left,
+                if (DrawPeripheralBrand(graphics, context, brand, color, left,
                     rect.top + (rect.bottom - rect.top - logoSize) / 2, logoSize))
                 {
                     rect.left = left + logoSize + gap;
@@ -145,8 +144,14 @@ namespace Cards::Paint
             const std::wstring label = connection == L"bluetooth" || connection == L"ble" ? L"蓝牙" :
                 connection == L"usb" ? L"USB" : connection == L"usb-2.4g" || connection == L"wireless" ? L"2.4G" : L"未知连接";
             if (!accessible && device.stale && !device.batteries.empty())
-                return (format == StatusFormat::Detailed ? label + L" · " : L"") +
-                    L"上次 " + ReadingTime(device.updatedAt, false);
+            {
+                const std::wstring state = device.state == L"sleeping" ? L"休眠" :
+                    device.state == L"disconnected" ? L"已断开" : L"";
+                const auto time = ReadingTime(device.updatedAt, false);
+                if (format == StatusFormat::Compact)
+                    return state.empty() ? L"上次 " + time : state + L" · " + time;
+                return label + L" · " + (state.empty() ? L"" : state + L" · ") + L"上次 " + time;
+            }
             auto result = label + (accessible ? L"，数据读取时间 " : L" · ") + ReadingTime(device.updatedAt, accessible);
             if (accessible && device.state == L"disconnected") result += L"，已断开";
             if (accessible && device.state == L"sleeping") result += L"，休眠";
@@ -166,40 +171,33 @@ namespace Cards::Paint
         }
 
         void Ring(ID2D1DeviceContext* context, float x, float y, float radius,
-            const PeripheralBatteryReading* battery, Color color, const Draw::Palette& palette, const CardEnvironment& environment)
+            const PeripheralDevice& device, const PeripheralBatteryReading* primary,
+            const Draw::Palette& palette, const CardEnvironment& environment)
         {
             auto& graphics = *environment.graphics;
-            constexpr float stroke = 2.f;
-            const auto circle = D2D1::Ellipse({x, y}, radius, radius);
-            const int percent = battery ? battery->percentage.value_or(-1) : -1;
-            if (percent < 100)
+            if (!primary || primary->percentage != 100) graphics.CircularArc(context, x, y, radius, 0, 360, palette.track);
+            const auto segment = [&](const PeripheralBatteryReading* part, float start, float sweep)
             {
-                const auto track = graphics.Brush(context, palette.track);
-                if (track) context->DrawEllipse(circle, track.Get(), stroke);
-            }
-            if (!battery || percent <= 0) return;
+                if (!part || part->percentage.value_or(0) <= 0) return;
+                graphics.CircularArc(context, x, y, radius, start, sweep * (*part->percentage / 100.f),
+                    BatteryColor(*part, device.stale, palette, environment));
+            };
 
-            const auto ink = graphics.Brush(context, color);
-            if (!ink) return;
-            if (percent == 100)
-            {
-                context->DrawEllipse(circle, ink.Get(), stroke);
-                return;
-            }
-
-            // A single clockwise arc from noon. Flat caps preserve both the 1% mark and the 99% gap.
-            ID2D1Factory* factory = graphics.D2DFactory();
-            Microsoft::WRL::ComPtr<ID2D1PathGeometry> path;
-            Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
-            if (!factory || FAILED(factory->CreatePathGeometry(path.GetAddressOf())) ||
-                FAILED(path->Open(sink.GetAddressOf()))) return;
-            const float angle = percent * (std::numbers::pi_v<float> / 50.f);
-            const D2D1_POINT_2F end{x + radius * std::sin(angle), y - radius * std::cos(angle)};
-            sink->BeginFigure({x, y - radius}, D2D1_FIGURE_BEGIN_HOLLOW);
-            sink->AddArc(D2D1::ArcSegment(end, D2D1::SizeF(radius, radius), 0.f,
-                D2D1_SWEEP_DIRECTION_CLOCKWISE, percent > 50 ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
-            sink->EndFigure(D2D1_FIGURE_END_OPEN);
-            if (SUCCEEDED(sink->Close())) context->DrawGeometry(path.Get(), ink.Get(), stroke);
+            // Keep both ears on their own side and the case below them.
+            // A missing part has no fill. Never synthesize an overall percentage.
+            const PeripheralBatteryReading *left{}, *right{}, *caseBattery{};
+            if (!primary)
+                for (const auto& part : device.batteries)
+                {
+                    if (part.role == L"left") left = &part;
+                    else if (part.role == L"right") right = &part;
+                    else if (part.role == L"case") caseBattery = &part;
+                }
+            if (!left && !right) { segment(primary, 0, 360); return; }
+            const float span = caseBattery ? 112.f : 172.f;
+            segment(left, -4, -span);
+            segment(right, 4, span);
+            if (caseBattery) segment(caseBattery, 124, 112);
         }
     }
 
@@ -279,7 +277,7 @@ namespace Cards::Paint
             if (detailed)
             {
                 Draw::FillRound(context, Draw::Rect(x, y + 4, x + 36, y + 40), 18, palette.fill);
-                DrawPeripheralIcon(context, device.kind, iconColor, x + 6, y + 10, 24);
+                DrawPeripheralIcon(graphics, context, device.kind, iconColor, x + 6, y + 10, 24);
                 DeviceName(context, graphics, device, environment, palette.primary,
                     Draw::Rect(60, y + 1, nameRight, y + 20), 13, false, names);
                 fittedText(Status(device, StatusFormat::Detailed), 11, 400, palette.secondary,
@@ -290,8 +288,8 @@ namespace Cards::Paint
             }
             else
             {
-                Ring(context, x + tileWidth / 2, y + 24, 22, primary, primaryColor, palette, environment);
-                DrawPeripheralIcon(context, device.kind, iconColor, x + tileWidth / 2 - 12, y + 12, 24);
+                Ring(context, x + tileWidth / 2, y + 24, 22, device, primary, palette, environment);
+                DrawPeripheralIcon(graphics, context, device.kind, iconColor, x + tileWidth / 2 - 12, y + 12, 24);
                 DeviceName(context, graphics, device, environment, palette.primary, Draw::Rect(x + 2, Layout::PeripheralCompactNameTop,
                     right - 2, Layout::PeripheralCompactNameTop + Layout::PeripheralCompactNameHeight),
                     12, true, names);

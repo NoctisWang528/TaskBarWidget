@@ -1,5 +1,8 @@
 ﻿#include "CardPch.h"
 #include <d2d1effects.h>
+#include <d2d1svg.h>
+#include <numbers>
+#include <cstring>
 
 namespace
 {
@@ -82,13 +85,13 @@ namespace Cards
 
     void Graphics::Release()
     {
-        ClearPeripheralIconCache();
+        ClearControlGlyphCache();
         ReleaseMask();
         bitmaps.clear();
         bitmapBytes = 0;
         formats.clear();
         layouts.clear();
-        weatherIcons.clear();
+        icons.clear();
         iconContext.Reset();
         context.Reset();
         d2dDevice.Reset();
@@ -367,36 +370,33 @@ namespace Cards
         return layout;
     }
 
-    void Graphics::WeatherIcon(ID2D1DeviceContext* target, Symbol symbol, bool night, bool dark,
-        float left, float top, float size)
+    template<class Paint>
+    bool Graphics::RasterIcon(ID2D1DeviceContext* target, const IconArt& art, Color color,
+        float left, float top, float size, Paint paint)
     {
-        if (!target || !d2dDevice) return;
+        if (!target || !d2dDevice || size <= 0) return false;
         D2D1_MATRIX_3X2_F transform{};
         target->GetTransform(&transform);
         const float scale = transform._11;
-        if (scale <= 0 || transform._22 != scale || transform._12 || transform._21)
-        {
-            DrawWeatherSymbol(target, symbol, night, WeatherColors(dark), left, top, size);
-            return;
-        }
+        if (scale <= 0 || transform._22 != scale || transform._12 || transform._21) return false;
         // Determine subpixel phase before adding the integer atlas translation.
         // All curve drawing happens near (0,0), independent of atlas allocation.
         const double x = static_cast<double>(left) * scale, y = static_cast<double>(top) * scale;
         const int phaseX = static_cast<int>(std::lround((x - std::floor(x)) * 256));
         const int phaseY = static_cast<int>(std::lround((y - std::floor(y)) * 256));
-        const WeatherIconKey key{symbol, night, dark, size, scale, phaseX, phaseY};
+        const IconKey key{art, color.r, color.g, color.b, color.a, size, scale, phaseX, phaseY};
         ComPtr<ID2D1Bitmap1> bitmap;
-        for (const auto& item : weatherIcons) if (item.first == key) { bitmap = item.second; break; }
+        for (const auto& item : icons) if (item.first == key) { bitmap = item.second; break; }
         constexpr float padding = 2;
         if (!bitmap)
         {
             if (!iconContext && FAILED(d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-                iconContext.GetAddressOf()))) return;
+                iconContext.GetAddressOf()))) return false;
             const UINT pixels = static_cast<UINT>(std::ceil(size * scale)) + 5;
             if (FAILED(iconContext->CreateBitmap(D2D1::SizeU(pixels, pixels), nullptr, 0,
                 D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
                     D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96),
-                bitmap.GetAddressOf()))) return;
+                bitmap.GetAddressOf()))) return false;
             iconContext->SetTarget(bitmap.Get());
             iconContext->SetDpi(96, 96);
             iconContext->SetUnitMode(D2D1_UNIT_MODE_DIPS);
@@ -404,12 +404,12 @@ namespace Cards
                 D2D1::Matrix3x2F::Translation(padding + phaseX / 256.0f, padding + phaseY / 256.0f));
             iconContext->BeginDraw();
             iconContext->Clear(D2D1::ColorF(0, 0.0f));
-            DrawWeatherSymbol(iconContext.Get(), symbol, night, WeatherColors(dark), 0, 0, size);
+            const bool painted = paint(iconContext.Get());
             const auto result = iconContext->EndDraw();
             iconContext->SetTarget(nullptr);
-            if (FAILED(result)) return;
-            if (weatherIcons.size() == 64) weatherIcons.erase(weatherIcons.begin());
-            weatherIcons.emplace_back(key, bitmap);
+            if (!painted || FAILED(result)) return false;
+            if (icons.size() == 64) icons.erase(icons.begin());
+            icons.emplace_back(key, bitmap);
         }
         const float drawX = static_cast<float>(std::floor(x)) + transform.dx - padding;
         const float drawY = static_cast<float>(std::floor(y)) + transform.dy - padding;
@@ -418,6 +418,84 @@ namespace Cards
         target->DrawBitmap(bitmap.Get(), D2D1::RectF(drawX, drawY, drawX + pixels.width, drawY + pixels.height),
             1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
         target->SetTransform(transform);
+        return true;
+    }
+
+    void Graphics::WeatherIcon(ID2D1DeviceContext* target, Symbol symbol, bool night, bool dark,
+        float left, float top, float size)
+    {
+        if (!target || !d2dDevice) return;
+        if (!RasterIcon(target, std::tuple{symbol, night, dark}, {}, left, top, size, [&](auto* local)
+        {
+            DrawWeatherSymbol(local, symbol, night, WeatherColors(dark), 0, 0, size);
+            return true;
+        }))
+            DrawWeatherSymbol(target, symbol, night, WeatherColors(dark), left, top, size);
+    }
+
+    bool Graphics::StaticSvg(ID2D1DeviceContext* target, const char* svg, Color color,
+        float left, float top, float size)
+    {
+        return RasterIcon(target, svg, color, left, top, size, [&](ID2D1DeviceContext* local)
+        {
+            ComPtr<ID2D1DeviceContext5> svgContext;
+            ComPtr<IStream> stream;
+            if (FAILED(local->QueryInterface(IID_PPV_ARGS(svgContext.GetAddressOf()))) ||
+                FAILED(CreateStreamOnHGlobal(nullptr, TRUE, stream.GetAddressOf()))) return false;
+            const auto length = static_cast<ULONG>(std::strlen(svg));
+            ULONG written = 0;
+            if (FAILED(stream->Write(svg, length, &written)) || written != length ||
+                FAILED(stream->Seek({}, STREAM_SEEK_SET, nullptr))) return false;
+            ComPtr<ID2D1SvgDocument> document;
+            if (FAILED(svgContext->CreateSvgDocument(stream.Get(), D2D1::SizeF(size, size),
+                document.GetAddressOf()))) return false;
+            ComPtr<ID2D1SvgElement> root;
+            ComPtr<ID2D1SvgPaint> fill;
+            document->GetRoot(root.GetAddressOf());
+            const auto ink = D2D1::ColorF(color.r, color.g, color.b, color.a);
+            if (!root || FAILED(document->CreatePaint(D2D1_SVG_PAINT_TYPE_COLOR, &ink, nullptr,
+                fill.GetAddressOf())) || FAILED(root->SetAttributeValue(L"fill", fill.Get()))) return false;
+            svgContext->DrawSvgDocument(document.Get());
+            return true;
+        });
+    }
+
+    void Graphics::CircularArc(ID2D1DeviceContext* target, float x, float y, float radius,
+        float start, float sweep, Color color)
+    {
+        constexpr float stroke = 2.f;
+        if (!target || radius <= 0 || sweep == 0) return;
+        if (std::abs(sweep) >= 360.f)
+        {
+            if (const auto brush = Brush(target, color))
+                target->DrawEllipse(D2D1::Ellipse({x, y}, radius, radius), brush.Get(), stroke);
+            return;
+        }
+        const float half = radius + stroke;
+        const auto paint = [&](ID2D1DeviceContext* dc, float cx, float cy)
+        {
+            const auto point = [&](float degrees)
+            {
+                const auto radians = degrees * (std::numbers::pi_v<float> / 180.f);
+                return D2D1::Point2F(cx + radius * std::sin(radians), cy - radius * std::cos(radians));
+            };
+            const auto ink = Brush(dc, color);
+            ComPtr<ID2D1PathGeometry> path;
+            ComPtr<ID2D1GeometrySink> sink;
+            if (!ink || !factory || FAILED(factory->CreatePathGeometry(path.GetAddressOf())) ||
+                FAILED(path->Open(sink.GetAddressOf()))) return false;
+            sink->BeginFigure(point(start), D2D1_FIGURE_BEGIN_HOLLOW);
+            sink->AddArc(D2D1::ArcSegment(point(start + sweep), D2D1::SizeF(radius, radius), 0.f,
+                sweep < 0 ? D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE : D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                std::abs(sweep) > 180 ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            if (FAILED(sink->Close())) return false;
+            dc->DrawGeometry(path.Get(), ink.Get(), stroke);
+            return true;
+        };
+        if (!RasterIcon(target, std::pair{start, sweep}, color, x - half, y - half, 2 * half,
+            [&](auto* local) { return paint(local, half, half); }))
+            paint(target, x, y);
     }
 
     ID2D1Bitmap1* Graphics::DecodeImage(const std::wstring& source, int decodeWidthPixels,
