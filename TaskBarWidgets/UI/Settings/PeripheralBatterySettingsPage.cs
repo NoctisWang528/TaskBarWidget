@@ -364,17 +364,25 @@ public sealed partial class SettingsWindow
         finally { _peripheralSchemaReading = false; }
     }
 
-    private IEnumerable<JsonObject> PeripheralDevices(JsonObject snapshot) =>
-        (snapshot["devices"] as JsonArray ?? []).OfType<JsonObject>()
-            .Where(device => Text(device["id"]).Length > 0)
-            .OrderBy(device => Text(device["id"]) == _media.PeripheralId(Text(device["id"])) ? 0 : 1)
-            .ThenBy(device => Text(device["id"]), StringComparer.Ordinal)
-            .DistinctBy(device => _media.PeripheralId(Text(device["id"])))
-            .Select(device => {
-                var normalized = (JsonObject)device.DeepClone();
-                normalized["id"] = _media.PeripheralId(Text(device["id"]));
-                return normalized;
-            });
+    private IEnumerable<JsonObject> PeripheralDevices(JsonObject snapshot)
+    {
+        // GroupBy preserves the first slot in Media's ordering. Prefer current data
+        // when both a migrated ID and its old alias appear in the same snapshot.
+        var rows = (snapshot["devices"] as JsonArray ?? []).OfType<JsonObject>()
+            .Where(row => Text(row["id"]).Length > 0)
+            .GroupBy(row => _media.PeripheralId(Text(row["id"])), StringComparer.Ordinal);
+        foreach (var group in rows)
+        {
+            if (group.FirstOrDefault(row => Text(row["id"]) == group.Key) is { } current)
+                yield return current;
+            else
+            {
+                var migrated = (JsonObject)group.First().DeepClone();
+                migrated["id"] = group.Key;
+                yield return migrated;
+            }
+        }
+    }
 
     private void UpdatePeripheralStatus(PeripheralBatteryPage page)
     {
@@ -407,8 +415,9 @@ public sealed partial class SettingsWindow
         // Keep realized rows and focus stable; inventory changes wait until a drag ends.
         page.RowsPending = _pointerReorder?.IsActive == true;
         if (page.RowsPending) return;
-        var devices = PeripheralDevices(page.Snapshot).ToDictionary(device => Text(device["id"]), StringComparer.Ordinal);
-        var order = PeripheralDraft.Order(devices.Keys).Where(devices.ContainsKey).ToArray();
+        var inventory = PeripheralDevices(page.Snapshot).ToArray();
+        var devices = inventory.ToDictionary(row => Text(row["id"]), StringComparer.Ordinal);
+        var order = PeripheralDraft.Order(inventory.Select(row => Text(row["id"]))).Where(devices.ContainsKey).ToArray();
         page.ConnectedCount = devices.Values.Count(device => Text(device["state"]) == "online");
         foreach (var id in page.Rows.Keys.Where(id => !devices.ContainsKey(id)).ToArray())
         {
@@ -576,19 +585,25 @@ public sealed partial class SettingsWindow
         if (!CanReorderPeripheral(page)) return;
         var order = page.Order;
         var source = Array.IndexOf(order, id);
-        if (source < 0 || gap < 0 || gap > order.Length) return;
+        if (source < 0 || gap < 0 || gap > order.Length || gap == source || gap == source + 1)
+        {
+            if (page.RowsPending) UpdatePeripheralRows(page);
+            return;
+        }
         if (page.RowsPending)
         {
             // Refresh only after capture ends. Keep the gap relative to the row crossed.
             UpdatePeripheralRows(page);
-            if (!CanReorderPeripheral(page) || gap == source || gap == source + 1) return;
+            if (!CanReorderPeripheral(page)) return;
             id = _media.PeripheralId(id);
             var after = gap > source;
             var anchor = _media.PeripheralId(order[after ? gap - 1 : gap]);
             order = page.Order;
             var target = Array.IndexOf(order, anchor);
-            if (target < 0 || anchor == id || !page.Rows.ContainsKey(id)) return;
+            source = Array.IndexOf(order, id);
+            if (target < 0 || source < 0) return;
             gap = after ? target + 1 : target;
+            if (gap == source || gap == source + 1) return;
         }
         PeripheralDraft.Reorder(order, id, gap);
         Changed();

@@ -22,31 +22,32 @@ public sealed partial class SettingsWindow
             if (args.WindowActivationState == WindowActivationState.PointerActivated) activated = true;
         };
         const string mouse = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        const string earbuds = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        const string keyboard = "cccccccccccccccccccccccccccccccc";
+        const string keyboard = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const string earbuds = "cccccccccccccccccccccccccccccccc";
         const string canonicalMouse = "dddddddddddddddddddddddddddddddd";
+        const string missing = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
         const string diagnosticReport = "{\"version\":1,\"devices\":[],\"redacted\":true}";
         var native = (JsonObject)nativeFixture.DeepClone();
         var media = (JsonObject)mediaFixture.DeepClone();
-        media["peripheralBattery"] = JsonNode.Parse($$$"""{"mode":"compact","hideDisconnected":false,"headsetControlEnabled":false,"vendorExtensionsEnabled":false,"order":["{{{mouse}}}","{{{earbuds}}}"],"cardVisibility":{"{{{mouse}}}":true,"{{{earbuds}}}":false}}""");
+        media["peripheralBattery"] = JsonNode.Parse($$$"""{"mode":"compact","hideDisconnected":false,"headsetControlEnabled":false,"vendorExtensionsEnabled":false,"order":[],"cardVisibility":{"{{{mouse}}}":true,"{{{earbuds}}}":false,"{{{missing}}}":false}}""");
         var enabled = media["quickCardEnabled"] as JsonObject ?? new JsonObject();
         enabled["peripheralBattery"] = false;
         if (enabled.Parent is null) media["quickCardEnabled"] = enabled;
         const string longName = "Studio K98 无线机械键盘 · 多设备连接版（全尺寸，带独立数字键区）";
         var snapshot = JsonNode.Parse($$"""
             {"version":1,"revision":1,"mode":"compact","hideDisconnected":false,"refreshing":false,"error":"","devices":[
-                {"id":"{{mouse}}","name":"无线鼠标","kind":"mouse","connection":"receiver","state":"online",
-                 "batteries":[{"role":"main","percentage":null,"charging":null}],
-                 "stale":false,"showInCard":true,"canRead":true,"source":"fixture","compatibility":"implemented"},
                 {"id":"{{earbuds}}","name":"Studio Buds","kind":"earbuds","connection":"bluetooth","state":"online",
                  "batteries":[{"role":"left","percentage":0,"charging":null},
                               {"role":"right","percentage":80,"estimated":true,"charging":true},
                               {"role":"case","percentage":null,"charging":null}],
-                 "stale":false,"showInCard":false,"canRead":true,"source":"fixture","compatibility":"implemented"}
+                 "stale":false,"showInCard":false,"canRead":true,"source":"fixture","compatibility":"implemented"},
+                {"id":"{{mouse}}","name":"无线鼠标","kind":"mouse","connection":"receiver","state":"online",
+                 "batteries":[{"role":"main","percentage":null,"charging":null}],
+                 "stale":false,"showInCard":true,"canRead":true,"source":"fixture","compatibility":"implemented"}
             ]}
             """)!.AsObject();
         var sample = DateTimeOffset.Now;
-        snapshot["devices"]![1]!["updatedAt"] = sample.ToString("O");
+        snapshot["devices"]![0]!["updatedAt"] = sample.ToString("O");
         var subscriptions = 0; var releases = 0; var reads = 0; var schemaReads = 0; var refreshes = 0;
         var applyCount = 0; var diagnosticReads = 0; var active = false;
         TaskCompletionSource<bool>? saveStarted = null, saveRelease = null, readStarted = null;
@@ -148,7 +149,7 @@ public sealed partial class SettingsWindow
             label.Text = "未应用的标签";
             await Task.Delay(20);
             var layoutDraft = window._native.Capture().Values;
-            snapshot["devices"]!.AsArray().Add(JsonNode.Parse($$"""
+            snapshot["devices"]!.AsArray().Insert(1, JsonNode.Parse($$"""
                 {"id":"{{keyboard}}","name":"{{longName}}","kind":"keyboard","connection":"usb","state":"disconnected",
                  "batteries":[{"role":"main","percentage":50,"charging":false}],"updatedAt":"{{sample.AddDays(-1).ToString("O")}}",
                  "stale":true,"showInCard":true,"canRead":true,"source":"fixture","compatibility":"implemented"}
@@ -174,6 +175,51 @@ public sealed partial class SettingsWindow
                 !page.Rows[keyboard].Details.Text.Contains(sample.AddDays(-1).ToLocalTime().ToString("yyyy-MM-dd")) ||
                 !AutomationProperties.GetName(page.Rows[keyboard].Visible).Contains(longName))
                 throw new InvalidOperationException("Battery rows confused unknown, zero, estimated or disconnected states.");
+
+            void AssertOrder(params string[] expected)
+            {
+                if (page.RowsPending || !page.Order.SequenceEqual(expected) ||
+                    !page.Devices.Children.SequenceEqual(expected.Select(id => page.Rows[id].Surface)))
+                    throw new InvalidOperationException("Peripheral rows did not follow the draft and Media snapshot order.");
+            }
+            void DropWithoutEdit(string id, int gap)
+            {
+                var revision = window._media.Capture().Revision;
+                window._settingsSyncEnabled = true;
+                try
+                {
+                    window.ReorderPeripheral(page, id, gap);
+                    if (window._media.Capture().Revision != revision || window._settingsSyncTimer is not { IsRunning: false })
+                        throw new InvalidOperationException("An unchanged peripheral drop wrote a draft or queued autosave.");
+                }
+                finally { window._settingsSyncEnabled = false; }
+            }
+
+            AssertOrder(earbuds, keyboard, mouse); // Media kind order is the reverse of ID order.
+            DropWithoutEdit(keyboard, 1);
+            DropWithoutEdit(keyboard, 2);
+            // The pending snapshot already placed the mouse before the drop anchor.
+            var shifted = (JsonObject)session.Snapshot.DeepClone();
+            var devices = shifted["devices"]!.AsArray();
+            var mouseDevice = devices[2];
+            devices.RemoveAt(2);
+            devices.Insert(0, mouseDevice);
+            page.Snapshot = shifted;
+            page.RowsPending = true;
+            DropWithoutEdit(mouse, 0);
+            AssertOrder(mouse, earbuds, keyboard);
+            page.Snapshot = session.Snapshot;
+            page.RowsPending = true;
+            DropWithoutEdit(mouse, 1);
+            AssertOrder(earbuds, keyboard, mouse);
+            if (window.PeripheralDraft.Order([]).Length != 0 || window._media.Pending.ContainsKey("peripheralBattery"))
+                throw new InvalidOperationException("An unchanged drop pinned the default peripheral order.");
+
+            window.PeripheralDraft.Set("order", new[] { mouse, missing });
+            page.RowsPending = true;
+            // The new rank moves the anchor (earbuds) from first to second during the drag.
+            window.ReorderPeripheral(page, keyboard, 0);
+            AssertOrder(mouse, keyboard, earbuds);
             page.Mode.SelectedIndex = 1;
             page.Options["hideDisconnected"].IsOn = true;
             page.Options["headsetControlEnabled"].IsOn = true;
@@ -181,7 +227,10 @@ public sealed partial class SettingsWindow
             page.Rows[mouse].Visible.IsOn = false;
             page.Rows[earbuds].Visible.IsOn = true;
             window.ReorderPeripheral(page, earbuds, 0);
-            if (page.Order[0] != earbuds || !page.Devices.Children.SequenceEqual(page.Order.Select(id => page.Rows[id].Surface)) ||
+            AssertOrder(earbuds, mouse, keyboard);
+            DropWithoutEdit(mouse, 1);
+            if (!window.PeripheralDraft.Order([]).SequenceEqual([earbuds, missing, mouse, keyboard]) ||
+                window.PeripheralDraft.Visible(missing, true) ||
                 window.PeripheralDraft.Visible(mouse, true) ||
                 !window.PeripheralDraft.Visible(earbuds, false) || window.PeripheralDraft.Mode != "detailed" || applyCount != 0)
                 throw new InvalidOperationException("Peripheral mode, visibility or reorder bypassed the ordinary settings draft.");
@@ -189,7 +238,7 @@ public sealed partial class SettingsWindow
             var row = page.Rows[earbuds].Surface;
             renders = window.PageRenderCount;
             snapshot["revision"] = 3;
-            snapshot["devices"]![1]!["batteries"]![0]!["percentage"] = 1;
+            snapshot["devices"]![0]!["batteries"]![0]!["percentage"] = 1;
             await window.ReadPeripheralBatteriesAsync(session, refresh: true);
             window.RenderPage();
             if (schemaReads != 2 || refreshes != 1 || window.PageRenderCount != renders ||
@@ -205,12 +254,14 @@ public sealed partial class SettingsWindow
             snapshot["version"] = 2;
             snapshot["revision"] = 4;
             snapshot["aliases"] = new JsonObject { [mouse] = canonicalMouse };
-            var canonicalDevice = (JsonObject)snapshot["devices"]![0]!.DeepClone();
+            var canonicalDevice = (JsonObject)snapshot["devices"]![2]!.DeepClone();
             canonicalDevice["id"] = canonicalMouse;
+            snapshot["devices"]![2]!["name"] = "旧鼠标";
             snapshot["devices"]!.AsArray().Add(canonicalDevice); // Old row may still be present during migration.
             await window.ReadPeripheralBatteriesAsync(session);
-            if (page.Rows.Count != 3 || page.Rows.ContainsKey(mouse) || !page.Rows.ContainsKey(canonicalMouse) ||
-                page.Rows[canonicalMouse].Visible.IsOn || window.PeripheralDraft.Order([]).Contains(mouse))
+            AssertOrder(earbuds, canonicalMouse, keyboard);
+            if (page.Rows.Count != 3 || page.Rows.ContainsKey(mouse) || page.Rows[canonicalMouse].Name.Text != "无线鼠标" ||
+                page.Rows[canonicalMouse].Visible.IsOn || !window.PeripheralDraft.Order([]).SequenceEqual([earbuds, missing, canonicalMouse, keyboard]))
                 throw new InvalidOperationException("Alias migration duplicated a row or lost its pending visibility/order.");
             saveRelease.TrySetResult(true);
             await save;
@@ -329,20 +380,31 @@ public sealed partial class SettingsWindow
                 throw new InvalidOperationException("Empty inventory did not offer refresh.");
             var emptyPng = await CaptureStateAsync("empty", 480);
 
+            snapshot["devices"] = oldSnapshot["devices"]!.DeepClone();
+            snapshot["revision"] = 6;
+            await window.ReadPeripheralBatteriesAsync(session);
+            AssertOrder(earbuds, canonicalMouse, keyboard);
             heldRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var leaveReply = heldRead;
             readStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
             pending = window.ReadPeripheralBatteriesAsync(session);
             await WaitPeripheralProbeAsync(() => readStarted.Task.IsCompleted);
+            var orderBeforeLeave = page.Order;
+            page.RowsPending = true;
+            window.CancelPointerProbe(); // Queue the deferred row refresh, then leave before it runs.
             window.ShowPage("sources");
+            DropWithoutEdit(keyboard, 0);
             await WaitPeripheralProbeAsync(() => releases == 1 && !active);
             var schemaBeforeLateReply = schemaReads;
             leaveReply.TrySetResult(new JsonObject { ["version"] = 1, ["revision"] = 1000, ["devices"] = new JsonArray() });
             await pending;
+            if (!ReferenceEquals(orderBeforeLeave, page.Order))
+                throw new InvalidOperationException("A deferred refresh or drop touched the departed peripheral page.");
             if (window._peripheralSession is not null || window._peripheralPage is not null || schemaReads != schemaBeforeLateReply || activated)
                 throw new InvalidOperationException("A late peripheral reply resumed sampling, changed schema, or activated the probe.");
             return new { taskbarDemandScoped = true, sharedPageDemand = true, snapshotPolling = true, schemaChangesOnly = true,
                 modes = true, perDeviceVisibility = true, reorder = true, draftPreservation = true, globalApply = true,
+                snapshotOrderPreserved = true, unchangedDropSkipped = true, deferredDropRebased = true, lateDropIgnored = true,
                 newerEditPreserved = true, noPollingRebuild = true, unknownBatteryPreserved = true,
                 aliasMigrationPreserved = true, aliasRowsDeduplicated = true, diagnosticReportRead = true, savePickerNotOpened = true,
                 disconnectCallbacksIgnored = true, leaveCallbacksIgnored = true, unsubscribedOnLeave = true,
