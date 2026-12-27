@@ -105,7 +105,7 @@ internal sealed class PeripheralReadings
     {
         // Preserve history when the whole device is unavailable. Otherwise
         // never let a connected sibling make offline readings appear current.
-        var fresh = owners.Any(owner => Current(owner) && endpoints[owner].HasReading);
+        var fresh = owners.Any(CurrentValue);
         var selected = this;
         if (fresh && _roles.Values.Any(r => Inactive(r.ValueOwner) || Inactive(r.ChargingOwner)))
         {
@@ -113,12 +113,15 @@ internal sealed class PeripheralReadings
             foreach (var sample in _roles.Values)
             {
                 if (Inactive(sample.ValueOwner)) continue;
-                selected.Merge(Inactive(sample.ChargingOwner)
+                var dropCharging = Inactive(sample.ChargingOwner);
+                if (dropCharging && !sample.Reading.HasValue && sample.UpdatedAt is null) continue;
+                selected.Merge(dropCharging
                     ? sample with { Reading = sample.Reading with { Charging = null },
                         ChargingUpdatedAt = null, ChargingSource = "", ChargingOwner = null }
                     : sample);
             }
             // A less recent live source can take over a lost endpoint's role.
+            // A charging-only endpoint contributes just the flags it reported.
             foreach (var owner in owners)
                 if (Current(owner)) selected.Observe(owner, endpoints[owner]);
         }
@@ -130,6 +133,7 @@ internal sealed class PeripheralReadings
                 r.Reading.Charging.HasValue && r.ChargingOwner is null));
 
         bool Current(Endpoint owner) => endpoints[owner] is { State: "online", Stale: false };
-        bool Inactive(Endpoint? owner) => owner is { } endpoint && (!owners.Contains(endpoint) || !Current(endpoint));
+        bool CurrentValue(Endpoint owner) => Current(owner) && endpoints[owner].HasReading;
+        bool Inactive(Endpoint? owner) => owner is { } endpoint && (!owners.Contains(endpoint) || !CurrentValue(endpoint));
     }
 }

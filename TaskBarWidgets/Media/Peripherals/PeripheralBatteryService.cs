@@ -497,12 +497,12 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         if (modelChanged && (preserveMetadata || older)) return existing;
         if (existing.Identity is { } oldIdentity && incoming.Identity is { } newIdentity &&
             PeripheralIdentityResolver.Conflicts(oldIdentity, newIdentity)) return preserveMetadata ? existing : incoming;
-        if ((!incoming.HasReading || older) && !modelChanged)
+        // Replay charging-only reports as received. Attaching an old percentage
+        // would give it the charging timestamp when another endpoint drops out.
+        if ((older || !incoming.Batteries.Any(b => b.HasValue || b.Charging.HasValue)) && !modelChanged)
         {
-            var batteries = existing.Batteries.Select(old =>
-                !older && incoming.Batteries.FirstOrDefault(value => value.Role == old.Role && value.Charging.HasValue) is { } status
-                    ? old with { Charging = status.Charging } : old).ToArray();
-            incoming = incoming with { Batteries = batteries, UpdatedAt = older ? existing.UpdatedAt : incoming.UpdatedAt ?? existing.UpdatedAt,
+            incoming = incoming with { Batteries = existing.Batteries,
+                UpdatedAt = older ? existing.UpdatedAt : incoming.UpdatedAt ?? existing.UpdatedAt,
                 Stale = older ? existing.Stale : !discovery || incoming.State != "online" || existing.Stale };
         }
         if (preserveMetadata)

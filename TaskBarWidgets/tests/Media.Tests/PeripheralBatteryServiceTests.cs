@@ -873,6 +873,76 @@ public sealed class PeripheralBatteryServiceTests
     }
 
     [Fact]
+    public async Task ChargingOnlyEndpointCannotRefreshItsPreviousPercentageThroughASibling()
+    {
+        var at = DateTimeOffset.UnixEpoch;
+        var level = Device(60) with { Identity = new() { BluetoothAddress = "112233445566" },
+            Source = "bluetooth-bas", UpdatedAt = at };
+        var other = level with { Id = PeripheralIdentity.FromKey("charging-endpoint"), Source = "sony_b0",
+            UpdatedAt = at.AddSeconds(1), Batteries = [new() { Percentage = 85, Charging = false }] };
+        var a = new FakeProvider { DiscoveryResult = level, Result = level };
+        var b = new FakeProvider { DiscoveryResult = other, Result = other };
+        await using var service = new PeripheralBatteryService([a, b], null);
+        service.SetTaskbarDemand([Id]); service.Start();
+        await Until(() => a.ReadCalls == 1 && b.ReadCalls == 1 && !service.Snapshot.Refreshing);
+        Assert.Equal(85, Assert.Single(Assert.Single(service.Snapshot.Devices).Batteries).Percentage);
+
+        var lost = other with { State = "unavailable", Stale = true, UpdatedAt = null, Batteries = [] };
+        b.Notify(lost);
+        Assert.Equal(level.Batteries, service.Snapshot.Devices[0].Batteries);
+        var status = other with { UpdatedAt = at.AddSeconds(3), Batteries = [new() { Charging = true }] };
+        b.Notify(status);
+        b.Notify(status with { UpdatedAt = at.AddSeconds(2), Batteries = [new() { Charging = false }] });
+        var merged = Assert.Single(service.Snapshot.Devices);
+        Assert.False(merged.Stale);
+        Assert.Equal(level.Source, merged.Source);
+        Assert.Equal(at, merged.UpdatedAt);
+        Assert.Equal(60, Assert.Single(merged.Batteries).Percentage);
+        Assert.True(merged.Batteries[0].Charging);
+
+        a.Notify(level with { UpdatedAt = at.AddSeconds(4), Batteries = [new() { Percentage = 0 }] });
+        Assert.Equal(0, service.Snapshot.Devices[0].Batteries[0].Percentage);
+        Assert.True(service.Snapshot.Devices[0].Batteries[0].Charging);
+        b.Notify(lost);
+        Assert.Null(service.Snapshot.Devices[0].Batteries[0].Charging);
+        Assert.Equal(at.AddSeconds(4), service.Snapshot.Devices[0].UpdatedAt);
+
+        b.Notify(status with { UpdatedAt = at.AddSeconds(5), Batteries = [new() { Role = "case", Charging = false }] });
+        var parts = Assert.Single(service.Snapshot.Devices);
+        Assert.Null(Assert.Single(parts.Batteries, x => x.Role == "main").Charging);
+        var onlyStatus = Assert.Single(parts.Batteries, x => x.Role == "case");
+        Assert.Null(onlyStatus.Percentage);
+        Assert.False(onlyStatus.Charging);
+        Assert.Equal(at.AddSeconds(4), parts.UpdatedAt);
+        b.Notify(lost);
+        Assert.Equal(0, Assert.Single(service.Snapshot.Devices[0].Batteries).Percentage);
+    }
+
+    [Fact]
+    public async Task ChargingOnlyReportCannotSupplyAValueOrRefreshItsTimestamp()
+    {
+        var at = DateTimeOffset.UnixEpoch;
+        var status = Device() with { Source = "sony_b0", UpdatedAt = at, Batteries = [new() { Charging = true }] };
+        var provider = new FakeProvider { DiscoveryResult = Device(), Result = status };
+        await using var service = new PeripheralBatteryService([provider], null);
+        service.SetTaskbarDemand([Id]); service.Start();
+        await Until(() => provider.ReadCalls == 1 && !service.Snapshot.Refreshing);
+        var pending = Assert.Single(service.Snapshot.Devices);
+        Assert.True(pending.Stale);
+        Assert.Null(pending.UpdatedAt);
+        Assert.Null(Assert.Single(pending.Batteries).Percentage);
+        Assert.True(pending.Batteries[0].Charging);
+
+        provider.Notify(status with { UpdatedAt = at.AddSeconds(1), Batteries = [new() { Percentage = 0 }] });
+        provider.Notify(status with { UpdatedAt = at.AddSeconds(2), Batteries = [new() { Charging = false }] });
+        var retained = Assert.Single(service.Snapshot.Devices);
+        Assert.True(retained.Stale);
+        Assert.Equal(at.AddSeconds(1), retained.UpdatedAt);
+        Assert.Equal(0, Assert.Single(retained.Batteries).Percentage);
+        Assert.False(retained.Batteries[0].Charging);
+    }
+
+    [Fact]
     public async Task ExplicitlyMissingEarbudIsNotAnOldValueOrAZero()
     {
         var origin = Device() with { Source = "apple-ble-proximity", UpdatedAt = DateTimeOffset.UtcNow,
