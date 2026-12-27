@@ -126,7 +126,7 @@ namespace Cards
         void UpdateSlider(const Layout::Region& region, float ratio);
         void FinishSlider();
         void CancelPointer();
-        void AcknowledgeSlider(const std::wstring& action);
+        void AcknowledgeSlider(const std::wstring& action, bool accepted);
 
         // Window-procedure hook for the native UI Automation provider.
         LRESULT OnGetObject(WPARAM keys, LPARAM position);

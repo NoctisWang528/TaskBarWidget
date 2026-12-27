@@ -689,7 +689,7 @@ static void CheckSliderPainting()
             state.media.position = 25;
             endpoints.front().volume = .25;
             state.statusText = L"Updated";
-            card.AcknowledgeSlider(action);
+            card.AcknowledgeSlider(action, true);
             card.SetSnapshot(state);
             Require(card.ContentPaintCount() == pressed + 3 && displayed() == 1 && confirmedRatio() == .25,
                 "external update stays authoritative without displacing the captured thumb");
@@ -699,7 +699,7 @@ static void CheckSliderPainting()
                 services.payload == std::to_wstring(1.f) && card.CurrentInteraction().pressed == 0 &&
                 GetCapture() != card.Handle(), "release commits the last ratio exactly once");
             const auto released = card.ContentPaintCount();
-            card.AcknowledgeSlider(action);
+            card.AcknowledgeSlider(action, true);
             // The reply can carry a revision already seen while dragging. In
             // that case the host correctly sends no duplicate SetSnapshot.
             UpdateWindow(card.Handle());
@@ -708,11 +708,29 @@ static void CheckSliderPainting()
             press(center);
             card.OnPointer(WM_LBUTTONUP, center, false);
             const auto confirmed = card.ContentPaintCount();
-            card.AcknowledgeSlider(action);
+            card.AcknowledgeSlider(action, false);
             card.SetSnapshot(state);
             UpdateWindow(card.Handle());
             Require(displayed() == .25 && card.ContentPaintCount() == confirmed + 1,
-                "fresh readback and acknowledgement coalesce into one paint");
+                "failed command and readback coalesce into one paint");
+
+            if (seek)
+            {
+                press(center);
+                card.OnPointer(WM_LBUTTONUP, center, false);
+                const auto pendingPosition = displayed();
+                card.AcknowledgeSlider(action, true);
+                card.SetSnapshot(state);
+                UpdateWindow(card.Handle());
+                Require(pendingPosition != .25 && displayed() == pendingPosition,
+                    "accepted seek retains the preview until the player publishes a new position");
+                state.media.position = 48;
+                card.SetSnapshot(state);
+                Require(card.CurrentInteraction().sliderId == 0 && displayed() == .48,
+                    "player's measured position wins even when quantized");
+                state.media.position = 25;
+                card.SetSnapshot(state);
+            }
 
             press(center);
             card.OnPointer(WM_MOUSEMOVE, end, true);
@@ -789,7 +807,7 @@ static void CheckSliderPainting()
             Require(card.CurrentInteraction().sliderId == 0 && displayed() == .25,
                 "a new target discards the previous keyboard projection");
             arrow(WM_KEYDOWN, VK_RIGHT, .30f);
-            card.AcknowledgeSlider(action);
+            card.AcknowledgeSlider(action, false);
             arrow(WM_KEYDOWN, VK_LEFT, .20f);
 
             if (seek)

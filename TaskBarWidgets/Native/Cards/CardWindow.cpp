@@ -271,6 +271,8 @@ namespace Cards
         float sliderRatio{};
         float sliderPointerOffset{};
         bool sliderSeeking{};
+        double seekStartPosition{};
+        bool waitingForSeekSample{};
         ULONGLONG lastSliderSent{};
         ULONGLONG sliderPendingUntil{};
 
@@ -279,6 +281,7 @@ namespace Cards
             sliderId = 0;
             sliderAction.clear();
             sliderPendingUntil = lastSliderSent = 0;
+            waitingForSeekSample = false;
             if (!dragging) return; // A pending preview can coexist with a different button press.
             dragging = false;
             capturedRegion = 0;
@@ -689,7 +692,10 @@ namespace Cards
     {
         // Region IDs survive a default-device or playback-source switch. Drop
         // the old projection before painting even if the new slider is enabled.
-        if (impl->sliderId && !SameSliderTarget(snapshot, value, impl->sliderAction))
+        const bool seekSample = impl->waitingForSeekSample &&
+            (value.media.position != impl->seekStartPosition || value.media.title != snapshot.media.title ||
+                value.media.duration != snapshot.media.duration);
+        if (seekSample || (impl->sliderId && !SameSliderTarget(snapshot, value, impl->sliderAction)))
         {
             impl->DiscardSlider(window);
             impl->dirty = true;
@@ -1385,7 +1391,8 @@ namespace Cards
         bool repaint = false;
         if (impl->sliderPendingUntil && now >= impl->sliderPendingUntil)
         {
-            impl->sliderPendingUntil = 0; impl->sliderId = 0; impl->sliderAction.clear(); repaint = true;
+            impl->DiscardSlider(window);
+            repaint = true;
         }
         if (visible)
         {
@@ -1838,6 +1845,7 @@ namespace Cards
             {
                 impl->dragging = true;
                 impl->sliderPendingUntil = 0;
+                impl->seekStartPosition = impl->mediaPosition;
                 impl->sliderPointerOffset = thumbHit ? dip.x - (thumbHit->bounds.left + thumbHit->bounds.right) / 2 : 0;
                 const float ratio = std::clamp((dip.x - impl->sliderPointerOffset - region.bounds.left) /
                     std::max(1.0f, static_cast<float>(region.bounds.right - region.bounds.left)), 0.0f, 1.0f);
@@ -1890,10 +1898,19 @@ namespace Cards
         if (visible) Paint();
     }
 
-    void CardWindow::AcknowledgeSlider(const std::wstring& action)
+    void CardWindow::AcknowledgeSlider(const std::wstring& action, bool accepted)
     {
         if (impl->dragging || action != impl->sliderAction) return;
-        impl->sliderPendingUntil = 0; impl->sliderId = 0; impl->sliderAction.clear();
+        // SMTC accepts the command before publishing its new timeline. A
+        // same-position reply is not a reason to snap back to the old thumb.
+        // Keep the original deadline, including for a paused or silent player.
+        if (accepted && impl->sliderSeeking && impl->mediaPosition == impl->seekStartPosition &&
+            std::abs(impl->sliderRatio * snapshot.media.duration - impl->mediaPosition) > .25)
+        {
+            impl->waitingForSeekSample = true;
+            return;
+        }
+        impl->DiscardSlider(window);
         // A newer host value may already have arrived while dragging. The
         // final reply may be stale and cause no further snapshot notification.
         // A fresh reply paints synchronously and consumes this invalidation.
@@ -1911,6 +1928,8 @@ namespace Cards
         impl->sliderAction = region.action;
         impl->sliderRatio = ratio;
         impl->sliderSeeking = region.action == L"seek";
+        impl->waitingForSeekSample = false;
+        if (!impl->dragging) impl->seekStartPosition = impl->mediaPosition;
         if (visible) Paint();
         if (impl->sliderSeeking) return; // progress commits on release only
         const ULONGLONG now = GetTickCount64();

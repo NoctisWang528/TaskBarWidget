@@ -1655,7 +1655,7 @@ namespace Cards
                 {
                     if (iter->second != reply.requestId) { ++iter; continue; }
                     if (auto* card = Card(iter->first == L"seek" ? Kind::Media : Kind::Device))
-                        card->AcknowledgeSlider(iter->first);
+                        card->AcknowledgeSlider(iter->first, reply.success);
                     iter = pendingSliders.erase(iter);
                 }
                 if (!reply.success)
