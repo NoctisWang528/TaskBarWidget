@@ -205,7 +205,7 @@ namespace Cards
         std::wstring lastError;
         ULONGLONG errorUntil{};
         std::chrono::steady_clock::time_point lastInteraction{};
-        bool idleArmed{};
+        ULONGLONG idleDeadline{};
         ULONGLONG backdropIdleDeadline{};
         bool warmupPending{};
         bool startupWarmup{ true };
@@ -237,7 +237,10 @@ namespace Cards
             {
                 std::lock_guard lock(queueGate);
                 if (command->kind != COMMAND_TOGGLE)
-                    std::erase_if(queue, [&](const auto& pending) { return pending->kind == command->kind; });
+                    std::erase_if(queue, [&](const auto& pending) {
+                        return pending->kind == command->kind ||
+                            (command->kind == COMMAND_STOP && pending->kind == COMMAND_PREPARE);
+                    });
                 if (queue.size() >= 32 && command->kind == COMMAND_TOGGLE) return;
                 queue.push_back(std::move(command));
             }
@@ -409,7 +412,7 @@ namespace Cards
         void RefreshSnapshot(const Protocol::Changes& changes);
         void OnTask();
         void OnPipeMessages();
-        void OnIdle();
+        void OnIdle(ULONGLONG now);
         CardWindow* Card(Kind kind) const;
         void HideAll(const std::wstring& reason, bool animate);
         void ShowCards();
@@ -1367,12 +1370,15 @@ namespace Cards
         // during startup, or a popup left behind by its last enabled card.
         const bool shouldRelease = !visible && config.OnDemand() && !startupWarmup &&
             (device || popup || !cards.empty());
-        if (shouldRelease && !idleArmed)
-            idleArmed = SetTimer(window, IdleTimer, timeout, nullptr) != 0;
-        else if (!shouldRelease && idleArmed)
+        if (shouldRelease && !idleDeadline)
+        {
+            const auto deadline = GetTickCount64() + timeout;
+            if (SetTimer(window, IdleTimer, timeout, nullptr)) idleDeadline = deadline;
+        }
+        else if (!shouldRelease && idleDeadline)
         {
             KillTimer(window, IdleTimer);
-            idleArmed = false;
+            idleDeadline = 0;
         }
         if (visible && snapshot.CanDisplay(Kind::AiUsage)) SetTimer(window, AiUsageTimer, 60000, nullptr);
         else KillTimer(window, AiUsageTimer);
@@ -1451,6 +1457,7 @@ namespace Cards
 
     void CardHost::Impl::ReleaseCardGraphics()
     {
+        if (idleDeadline) { KillTimer(window, IdleTimer); idleDeadline = 0; }
         StopBackdrop(true, false, true);
         groupRestBounds.clear();
         popup.reset();
@@ -1726,7 +1733,7 @@ namespace Cards
                 {
                     CreateCards();
                     UpdateIdleTimer(2000);
-                    if (!idleArmed) DestroyIdleCards();
+                    if (!idleDeadline) DestroyIdleCards();
                 }
                 break;
             case COMMAND_TOGGLE:
@@ -1804,11 +1811,15 @@ namespace Cards
         }
     }
 
-    void CardHost::Impl::OnIdle()
+    void CardHost::Impl::OnIdle(ULONGLONG now)
     {
-        if (!idleArmed) return;
-        if (window) KillTimer(window, IdleTimer);
-        idleArmed = false;
+        if (!idleDeadline) return;
+        // KillTimer cannot retract a queued WM_TIMER from a cancelled press.
+        // Honor the current deadline, including after device recovery.
+        if (now < idleDeadline &&
+            SetTimer(window, IdleTimer, static_cast<UINT>(idleDeadline - now), nullptr)) return;
+        KillTimer(window, IdleTimer);
+        idleDeadline = 0;
         if (!visible) DestroyIdleCards();
     }
 
@@ -2378,7 +2389,11 @@ namespace Cards
             case WM_TIMER:
                 if (keys == IdleTimer)
                 {
-                    self->OnIdle();
+                    self->OnIdle(GetTickCount64());
+                }
+                else if (keys == ProbeIdleTimer && self->Offscreen())
+                {
+                    self->OnIdle(self->idleDeadline);
                 }
                 else if (keys == BackdropIdleTimer)
                 {

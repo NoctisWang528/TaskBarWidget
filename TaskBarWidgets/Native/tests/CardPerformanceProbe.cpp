@@ -394,7 +394,7 @@ void MeasureCardHost(const wchar_t* outputPath, bool resident, bool naturalExpir
     }
     else
     {
-        Require(PostMessageW(hosts.front(), WM_TIMER, 0xCD03, 0), "Dispatch idle timer");
+        Require(PostMessageW(hosts.front(), WM_TIMER, Cards::CardHost::ProbeIdleTimer, 0), "Dispatch idle timer");
     }
     Pump(1500);
     const auto afterIdle = ReadSample();
@@ -412,7 +412,7 @@ void MeasureCardHost(const wchar_t* outputPath, bool resident, bool naturalExpir
         output << ",\"presses\":[";
         for (const int delay : {80, 250})
         {
-            Require(PostMessageW(hosts.front(), WM_TIMER, 0xCD03, 0), "Dispatch press test expiry");
+            Require(PostMessageW(hosts.front(), WM_TIMER, Cards::CardHost::ProbeIdleTimer, 0), "Dispatch press test expiry");
             const auto retiring = Clock::now();
             do
             {

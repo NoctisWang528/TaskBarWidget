@@ -53,6 +53,10 @@ namespace Cards
         // This never opens the panel, acquires input or subscribes to live data.
         void PrepareOpen();
 
+        // Only offscreen fixtures accept this synthetic WM_TIMER. Real timer
+        // messages always check the current monotonic deadline, even in tests.
+        static constexpr UINT_PTR ProbeIdleTimer = 0xCD08;
+
         // Opens or closes the card group at the taskbar click point. Thread-safe:
         // the request is marshalled to the card thread.
         void Toggle(POINT anchor);

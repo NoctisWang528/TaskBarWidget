@@ -1701,7 +1701,7 @@ struct NativeMediaHost::Impl
 
     NativeMedia::HitAction ClickTarget(POINT point)
     {
-        NativeMedia::HitAction action{};
+        NativeMedia::HitAction action{ NativeMedia::HitAction::Panel };
         if (mediaPresented && pointerMediaPresented && pointerSource == state.source &&
             renderer.HitTest(static_cast<float>(point.x), static_cast<float>(point.y), action))
             return action;

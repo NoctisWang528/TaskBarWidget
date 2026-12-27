@@ -232,7 +232,7 @@ static void CheckStartupPreloadData(bool trafficOnly = false)
     const auto hosts = ProbeWindows(L"TaskBarWidgetsCardHost");
     Require(hosts.size() == 1, "single hidden IPC host");
     host.ApplyConfig(config); // Delayed older control message must not restore Resident.
-    PostMessageW(hosts.front(), WM_TIMER, 0xCD03, 0);
+    PostMessageW(hosts.front(), WM_TIMER, Cards::CardHost::ProbeIdleTimer, 0);
     WaitForHiddenCards(0);
     send(JsonObject::Parse(LR"({"version":1,"type":"command","action":"cardSnapshot","payload":{"statusText":"late update"}})"));
     PumpFor(400);
@@ -242,7 +242,7 @@ static void CheckStartupPreloadData(bool trafficOnly = false)
     config.revision = 3;
     host.ApplyConfig(config);
     WaitForHiddenCards(4);
-    PostMessageW(hosts.front(), WM_TIMER, 0xCD03, 0);
+    PostMessageW(hosts.front(), WM_TIMER, Cards::CardHost::ProbeIdleTimer, 0);
     PumpFor(100);
     WaitForHiddenCards(4);
     // Start with no readings, no other enabled cards and no taskbar selection.
@@ -2017,7 +2017,7 @@ int wmain(int argc, wchar_t** argv)
             const auto hostWindows = ProbeWindows(L"TaskBarWidgetsCardHost");
             Require(hostWindows.size() == 1, "isolated probe owns exactly one host");
             // Deliver the existing idle timer directly instead of waiting ten minutes.
-            Require(PostMessageW(hostWindows.front(), WM_TIMER, 0xCD03, 0) != FALSE,
+            Require(PostMessageW(hostWindows.front(), WM_TIMER, Cards::CardHost::ProbeIdleTimer, 0) != FALSE,
                 "queue idle expiry after the resource-mode command");
             WaitForHiddenCards(0);
             host.ApplyConfig(config);
@@ -2042,6 +2042,8 @@ int wmain(int argc, wchar_t** argv)
             Require(pressed == confirmed, "a confirmed click reuses prepared windows");
             host.Hide(L"confirmed-press");
             WaitForCards(host, 0);
+            // Deliver a real stale message after the press timer was cancelled.
+            Require(PostMessageW(hostWindows.front(), WM_TIMER, 0xCD03, 0), "stale press timer");
             PumpFor(2150);
             WaitForHiddenCards(4); // A real open switched back to the normal retention period.
             config.resourceMode = L"Resident";
