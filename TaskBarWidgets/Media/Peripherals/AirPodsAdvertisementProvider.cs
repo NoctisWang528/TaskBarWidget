@@ -111,12 +111,14 @@ internal sealed class AirPodsAdvertisementProvider : IPeripheralBatteryProvider
                 ? endpoint.Name[..^10] : endpoint.Name;
             var state = !endpoint.Present || endpoint.Connected == false ? "disconnected"
                 : endpoint.Connected == true ? "online" : "unavailable";
-            var device = previous with { Identity = WindowsPeripheralIdentity.Evidence(group), NameQuality = 40, KindQuality = 50, Name = name, Kind = models[0] is 0x200a or 0x201f or 0x202d ? "headset" : "earbuds",
-                Brand = "apple", Connection = "bluetooth", State = state, CanRead = true,
+            var model = models[0];
+            var device = previous with { Identity = WindowsPeripheralIdentity.Evidence(group), NameQuality = 40, KindQuality = 50, Name = name,
+                Kind = AirPodsAdvertisement.IsSingleBatteryModel(model) ? "headset" : "earbuds",
+                Brand = AirPodsAdvertisement.IsBeatsModel(model) ? "beats" : "apple", Connection = "bluetooth", State = state, CanRead = true,
                 Source = "apple-ble-proximity", Compatibility = "implemented",
                 Stale = previous.UpdatedAt.HasValue && (previous.Stale || state != "online") };
             _known[id] = device;
-            targets[id] = new(device, models[0]);
+            targets[id] = new(device, model);
         }
         foreach (var id in _known.Keys.Where(id => !targets.ContainsKey(id)).ToArray())
             _known[id] = _known[id] with { State = "disconnected", Stale = _known[id].UpdatedAt.HasValue };

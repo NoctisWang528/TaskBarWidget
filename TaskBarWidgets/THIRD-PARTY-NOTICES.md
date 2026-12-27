@@ -10,6 +10,11 @@ Binary distributions include the product `LICENSE` and `NOTICE`, this file, and 
 
 Quick-card liquid glass adapts the circular lens and rounded-edge highlight profiles from [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass/tree/eb4a0ea2e17542ea28c2e71088f7dd9acf77aad5), Copyright 2025 Kyant, under Apache-2.0. The license text, source and modification notices are in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt). The native Windows renderer does not bundle Compose or Android binaries.
 
+The single-battery Beats product ID list is adapted from
+[taskbar-battery, AppleEarbuds.cs](https://github.com/DaniChimi/taskbar-battery/blob/f2adfaf0c5358c5980ee3503655964a94693c6cc/src/AppleEarbuds.cs),
+Copyright (c) 2026 Daniele Chiminelli, under [MIT](licenses/MIT.txt).
+TaskBarWidgets retains its own paired-device filter, packet validation and observation window.
+
 Peripheral battery acquisition uses [HIDAPI 0.15.0](https://github.com/libusb/hidapi/tree/hidapi-0.15.0), under its permitted BSD license option; see [licenses/BSD.txt](licenses/BSD.txt). The native acquisition helper links this pinned source and does not load arbitrary external plugins.
 
 [HeadsetControl 4.1.0](https://github.com/Sapd/HeadsetControl/tree/4.1.0) is distributed as a separate, optional, unmodified command-line program under GPL-3.0, disabled by default. The package contains its license, upstream provenance and corresponding source archive together under `Dependencies/HeadsetControl/`. The application invokes only its audited battery query with standard text output; it does not link HeadsetControl into the product. AirVolt was consulted for feature ideas only; no AirVolt source or assets are included.

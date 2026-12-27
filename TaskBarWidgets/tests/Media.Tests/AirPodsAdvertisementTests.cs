@@ -54,10 +54,10 @@ public sealed class AirPodsAdvertisementTests
     [InlineData(0x0000)]
     [InlineData(0xFFFF)]
     [InlineData(0x2420)] // Wire-order bytes are not the numeric PID.
-    [InlineData(0x2005)] // BeatsX
+    [InlineData(0x2004)]
     [InlineData(0x200B)] // Powerbeats Pro
     [InlineData(0x2012)] // Beats Fit Pro
-    public void RejectsUnknownModelsAndBeats(ushort model)
+    public void RejectsUnknownAndUnlistedModels(ushort model)
     {
         Assert.False(AirPodsAdvertisement.IsSupportedModel(model));
         Assert.False(AirPodsAdvertisement.TryParse(Packet(model), out var result));
@@ -83,6 +83,29 @@ public sealed class AirPodsAdvertisementTests
         Assert.Equal(model, result!.Model);
         Assert.Equal(new[] { "left", "right", "case" }, result.Batteries.Select(b => b.Role));
         Assert.All(result.Batteries, b => Assert.True(b.Estimated));
+        Assert.False(AirPodsAdvertisement.IsBeatsModel(model));
+        Assert.False(AirPodsAdvertisement.IsSingleBatteryModel(model));
+    }
+
+    [Theory]
+    [InlineData(0x2003)]
+    [InlineData(0x2005)]
+    [InlineData(0x2006)]
+    [InlineData(0x2009)]
+    [InlineData(0x2010)]
+    [InlineData(0x2017)]
+    [InlineData(0x2025)]
+    public void RecognizesCitedBeatsModelsAsSingleBattery(ushort model)
+    {
+        Assert.True(AirPodsAdvertisement.IsSupportedModel(model));
+        Assert.True(AirPodsAdvertisement.IsBeatsModel(model));
+        Assert.True(AirPodsAdvertisement.IsSingleBatteryModel(model));
+        Assert.True(AirPodsAdvertisement.TryParse(Packet(model, pods: 0x8F, chargeAndCase: 0x20), out var result));
+        var battery = Assert.Single(result!.Batteries);
+        Assert.Equal("main", battery.Role);
+        Assert.Equal(80, battery.Percentage);
+        Assert.True(battery.Charging);
+        Assert.True(battery.Estimated);
     }
 
     [Theory]
@@ -189,6 +212,8 @@ public sealed class AirPodsAdvertisementTests
         int percentage, bool charging)
     {
         Assert.True(AirPodsAdvertisement.IsSupportedModel(model));
+        Assert.False(AirPodsAdvertisement.IsBeatsModel(model));
+        Assert.True(AirPodsAdvertisement.IsSingleBatteryModel(model));
         Assert.True(AirPodsAdvertisement.TryParse(Packet(model, pods: pods, chargeAndCase: flags), out var result));
         var battery = Assert.Single(result!.Batteries);
         Assert.Equal("main", battery.Role);
@@ -201,6 +226,34 @@ public sealed class AirPodsAdvertisementTests
     public void MaxDoesNotUseCaseAsHeadphoneBattery()
     {
         Assert.True(AirPodsAdvertisement.TryParse(Packet(0x200A, pods: 0xFF, chargeAndCase: 0x4A), out var result));
+        var battery = Assert.Single(result!.Batteries);
+        Assert.Equal("main", battery.Role);
+        Assert.Null(battery.Percentage);
+        Assert.Null(battery.Charging);
+        Assert.False(battery.Estimated);
+    }
+
+    [Theory]
+    [InlineData(0x2003, 0x8F, 0x20, 80, true)]
+    [InlineData(0x2005, 0x8F, 0x10, 80, false)]
+    [InlineData(0x2006, 0x07, 0x10, 70, true)]
+    [InlineData(0x2010, 0x07, 0x20, 70, false)]
+    [InlineData(0x2017, 0x80, 0x10, 0, true)]
+    public void BeatsMainUsesChargingFromTheSelectedSlot(ushort model, byte pods, byte flags,
+        int percentage, bool charging)
+    {
+        Assert.True(AirPodsAdvertisement.TryParse(Packet(model, pods: pods, chargeAndCase: flags), out var result));
+        var battery = Assert.Single(result!.Batteries);
+        Assert.Equal("main", battery.Role);
+        Assert.Equal(percentage, battery.Percentage);
+        Assert.Equal(charging, battery.Charging);
+        Assert.True(battery.Estimated);
+    }
+
+    [Fact]
+    public void BeatsDoesNotUseCaseAsMainBattery()
+    {
+        Assert.True(AirPodsAdvertisement.TryParse(Packet(0x2025, pods: 0xFF, chargeAndCase: 0x4A), out var result));
         var battery = Assert.Single(result!.Batteries);
         Assert.Equal("main", battery.Role);
         Assert.Null(battery.Percentage);
