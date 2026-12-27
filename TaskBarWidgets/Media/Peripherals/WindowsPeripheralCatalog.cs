@@ -142,6 +142,7 @@ internal sealed class WindowsPeripheralCatalog : IWindowsPeripheralCatalog
         a.Path == b.Path && a.Name == b.Name && a.Container == b.Container && a.Address == b.Address &&
         a.InstanceId == b.InstanceId && a.Kind == b.Kind && a.Present == b.Present && a.Connected == b.Connected &&
         a.BluetoothLE == b.BluetoothLE && a.Bluetooth == b.Bluetooth && Equals(a.Battery, b.Battery) &&
+        a.BatteryService == b.BatteryService && a.BatteryProfile == b.BatteryProfile && a.Pnp == b.Pnp &&
         a.HardwareIds.SequenceEqual(b.HardwareIds, StringComparer.OrdinalIgnoreCase);
 
     private void Notify()
@@ -169,26 +170,9 @@ internal sealed class WindowsPeripheralCatalog : IWindowsPeripheralCatalog
         var category = Category("System.Devices.Category") + " " + Category("System.Devices.Aep.Category");
         // WinRT returns a Guid here; its default text has no braces.
         var deviceClass = Text("System.Devices.ClassGuid").Trim('{', '}');
-        var kind = category.Contains("Mouse", StringComparison.OrdinalIgnoreCase) || deviceClass.Equals("4d36e96f-e325-11ce-bfc1-08002be10318", StringComparison.OrdinalIgnoreCase) ? "mouse"
-            : category.Contains("Keyboard", StringComparison.OrdinalIgnoreCase) || deviceClass.Equals("4d36e96b-e325-11ce-bfc1-08002be10318", StringComparison.OrdinalIgnoreCase) ? "keyboard"
-            : category.Contains("Audio", StringComparison.OrdinalIgnoreCase) || deviceClass.Equals("4d36e96c-e325-11ce-bfc1-08002be10318", StringComparison.OrdinalIgnoreCase) ? "headset"
-            : category.Contains("Game", StringComparison.OrdinalIgnoreCase) ? "gamepad"
-            : category.Contains("Pen", StringComparison.OrdinalIgnoreCase) ? "pen" : "unknown";
         _ = uint.TryParse(Text("System.Devices.Aep.Bluetooth.Cod.Major"), out var major);
         _ = uint.TryParse(Text("System.Devices.Aep.Bluetooth.Cod.Minor"), out var minor);
-        if (major == 2 || category.Contains("Phone", StringComparison.OrdinalIgnoreCase) && !category.Contains("Headphone", StringComparison.OrdinalIgnoreCase)) kind = "phone";
-        else if (kind == "unknown" && major == 4) kind = "headset";
-        else if (kind == "unknown" && major == 5)
-            kind = (minor & 0x30) == 0x10 ? "keyboard" : (minor & 0x30) == 0x20 ? "mouse"
-                : (minor & 0xf) is 1 or 2 ? "gamepad" : "unknown";
-        // Names only choose an icon. They never identify or merge devices.
-        var name = info.Name.ToLowerInvariant();
-        if (kind is "unknown" or "headset")
-        {
-            if (name.Contains("earbud") || name.Contains("airpods") || name.Contains("buds") || name.Contains("耳夹") || name.Contains("入耳")) kind = "earbuds";
-            else if (name.Contains("headset") || name.Contains("headphone") || name.Contains("耳机")) kind = "headset";
-            else if (name.Contains("controller") || name.Contains("gamepad") || name.Contains("xbox") || name.Contains("手柄")) kind = "gamepad";
-        }
+        var (kind, batteryProfile) = WindowsPeripheralKind.Classify(info.Name, category, deviceClass, major, minor);
         var instance = Text("System.Devices.DeviceInstanceId");
         if (instance.Length == 0 && info.Kind == DeviceInformationKind.Device) instance = info.Id;
         var address = WindowsPeripheralIdentity.Address(Text("System.Devices.Aep.DeviceAddress"))
@@ -198,7 +182,7 @@ internal sealed class WindowsPeripheralCatalog : IWindowsPeripheralCatalog
             Get("System.Devices.Present") is not false, Get("System.Devices.Aep.IsConnected") as bool?,
             le, bluetooth, Get(BatteryProperty) ?? Get("System.Devices.BatteryLife"), info.Kind == DeviceInformationKind.Device,
             instance.StartsWith("BTHLEDEVICE\\", StringComparison.OrdinalIgnoreCase) &&
-                instance.Contains("{0000180f-0000-1000-8000-00805f9b34fb}", StringComparison.OrdinalIgnoreCase));
+                instance.Contains("{0000180f-0000-1000-8000-00805f9b34fb}", StringComparison.OrdinalIgnoreCase), batteryProfile);
     }
 
     public async Task StopAsync()

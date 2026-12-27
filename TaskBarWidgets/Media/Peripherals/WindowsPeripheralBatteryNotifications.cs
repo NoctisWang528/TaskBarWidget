@@ -60,13 +60,13 @@ internal sealed partial class WindowsPeripheralBatteryProvider
         Task<bool> ReconcileAsync() => _lifetime.Run(async token =>
         {
             var nodes = await _catalog.GetAsync(token).ConfigureAwait(false);
-            ReconcileLeases(nodes);
             var groups = Groups(nodes);
+            ReconcileLeases(groups);
             foreach (var id in wanted)
             {
                 token.ThrowIfCancellationRequested();
-                if (!groups.TryGetValue(id, out var group)) continue;
-                var node = group.FirstOrDefault(n => n.BluetoothLE && n.Connected == true && n.Present);
+                if (!groups.TryGetValue(id, out var group) || !group.Any(IsBatteryCandidate)) continue;
+                var node = group.FirstOrDefault(IsConnectedBle);
                 if (node is null || !_known.TryGetValue(id, out var known)) continue;
                 BasState state;
                 lock (_notificationSync)
@@ -125,13 +125,17 @@ internal sealed partial class WindowsPeripheralBatteryProvider
         _ = _lifetime.Retire(state.Release);
     }
 
-    private void ReconcileLeases(IReadOnlyList<WindowsPeripheralNode> nodes)
+    private static bool IsConnectedBle(WindowsPeripheralNode node) =>
+        node.BluetoothLE && node.Connected == true && node.Present;
+
+    private void ReconcileLeases(IReadOnlyDictionary<string, WindowsPeripheralNode[]> groups)
     {
-        var paths = nodes.Where(n => n.BluetoothLE && n.Connected == true && n.Present).Select(n => n.Path).ToHashSet(StringComparer.Ordinal);
+        // A path can change owners when a sibling supplies the address or Windows reuses the path.
         BasState[] removed;
         lock (_notificationSync)
         {
-            removed = _leases.Values.Where(s => !paths.Contains(s.Path)).ToArray();
+            removed = _leases.Values.Where(s => !groups.TryGetValue(s.Id, out var group) ||
+                !group.Any(IsBatteryCandidate) || !group.Any(n => n.Path == s.Path && IsConnectedBle(n))).ToArray();
             foreach (var state in removed) { state.Active = false; _leases.Remove(state.Id); }
         }
         foreach (var state in removed)

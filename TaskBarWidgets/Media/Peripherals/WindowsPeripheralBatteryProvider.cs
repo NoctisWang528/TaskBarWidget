@@ -39,7 +39,7 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
         if (_disposed) return;
         bool hasLeases;
         lock (_notificationSync) hasLeases = _leases.Count != 0;
-        if (hasLeases) ReconcileLeases(_catalog.Snapshot);
+        if (hasLeases) ReconcileLeases(Groups(_catalog.Snapshot));
         try { DevicesChanged?.Invoke(); } catch { }
     }
     private void ControllerChanged(object? sender, RawGameController controller) => Changed();
@@ -49,7 +49,7 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
         {
             var nodes = (await _catalog.GetAsync(token).ConfigureAwait(false)).ToList();
             var controllers = await Controllers(nodes, token).ConfigureAwait(false);
-            return WindowsPeripheralHistory.CurrentFirst(Discover(nodes, controllers).Values, _present);
+            return WindowsPeripheralHistory.CurrentFirst(Discover(Groups(nodes), controllers).Values, _present);
         }, cancellationToken);
 
     public Task<IReadOnlyList<PeripheralDeviceSnapshot>> ReadAsync(IReadOnlySet<string> deviceIds,
@@ -58,8 +58,8 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
         {
             var nodes = (await _catalog.GetAsync(token).ConfigureAwait(false)).ToList();
             var controllers = await Controllers(nodes, token).ConfigureAwait(false);
-            var devices = Discover(nodes, controllers);
             var groups = Groups(nodes);
+            var devices = Discover(groups, controllers);
             foreach (var id in deviceIds)
             {
                 token.ThrowIfCancellationRequested();
@@ -129,18 +129,20 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
     private static bool HasValue(IEnumerable<(string Key, PeripheralBatteryReading Reading)> readings) =>
         readings.Any(v => v.Reading.Percentage.HasValue || v.Reading.LevelText is not null || v.Reading.Charging.HasValue);
 
-    internal static Dictionary<string, WindowsPeripheralNode[]> Groups(IReadOnlyList<WindowsPeripheralNode> nodes) =>
-        nodes.Select(n => (Node: n, Key: WindowsPeripheralIdentity.Key(n, nodes))).Where(n => n.Key is not null)
+    internal static Dictionary<string, WindowsPeripheralNode[]> Groups(IReadOnlyList<WindowsPeripheralNode> nodes)
+    {
+        var phones = nodes.Where(n => n.Kind == "phone" && n.Container != Guid.Empty).Select(n => n.Container).ToHashSet();
+        return nodes.Select(n => (Node: n, Key: WindowsPeripheralIdentity.Key(n, nodes))).Where(n => n.Key is not null)
             .GroupBy(n => PeripheralIdentity.FromKey(n.Key!), StringComparer.Ordinal)
+            .Where(g => !g.Any(n => n.Node.Kind == "phone" || phones.Contains(n.Node.Container)))
             .ToDictionary(g => g.Key, g => g.Select(n => n.Node).ToArray(), StringComparer.Ordinal);
+    }
 
-    private Dictionary<string, PeripheralDeviceSnapshot> Discover(IReadOnlyList<WindowsPeripheralNode> nodes,
+    private Dictionary<string, PeripheralDeviceSnapshot> Discover(Dictionary<string, WindowsPeripheralNode[]> candidates,
         Dictionary<string, RawGameController> controllers)
     {
-        ReconcileLeases(nodes);
-        var phones = nodes.Where(n => n.Kind == "phone" && n.Container != Guid.Empty).Select(n => n.Container).ToHashSet();
-        var groups = Groups(nodes).Where(p => !p.Value.Any(n => phones.Contains(n.Container)) &&
-            (p.Value.Any(IsBatteryCandidate) || controllers.ContainsKey(p.Key))).ToArray();
+        ReconcileLeases(candidates);
+        var groups = candidates.Where(p => p.Value.Any(IsBatteryCandidate) || controllers.ContainsKey(p.Key)).ToArray();
         _present = groups.Where(p => p.Value.Any(n => n.Present)).Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
         foreach (var id in _known.Keys.Where(id => !_present.Contains(id)).ToArray())
             _known[id] = _known[id] with { State = "disconnected", Stale = _known[id].UpdatedAt.HasValue };
@@ -162,7 +164,7 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
             {
                 Identity = WindowsPeripheralIdentity.Evidence(group), NameQuality = 20, KindQuality = bt ? 20 : 10,
                 Name = name, Brand = PeripheralIdentity.Brand(name, string.Join(" ", group.Select(n => n.InstanceId))),
-                Kind = controllers.ContainsKey(id) ? "gamepad" : group.OrderByDescending(n => n.Bluetooth && !n.Pnp).ThenBy(n => n.Kind == "mouse" ? 0 : n.Kind == "keyboard" ? 1 : 2).Select(n => n.Kind).FirstOrDefault(k => k != "unknown") ?? "unknown",
+                Kind = controllers.ContainsKey(id) ? "gamepad" : WindowsPeripheralKind.ForGroup(group),
                 Connection = bt ? "bluetooth" : "usb", CanRead = readable,
                 State = disconnected || !group.Any(n => n.Present) ? "disconnected" : connected ? "online" : "unavailable",
                 Source = old.Source.Length > 0 ? old.Source : "windows", Compatibility = readable ? "implemented" : "identityOnly",
@@ -174,7 +176,7 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
 
     private static bool IsBatteryCandidate(WindowsPeripheralNode node) =>
         WindowsPeripheralIdentity.Percentage(node.Battery).HasValue || node.BatteryService ||
-        (node.BluetoothLE && node.Kind is "mouse" or "keyboard" or "headset" or "earbuds" or "gamepad" or "pen");
+        node.BluetoothLE && node.BatteryProfile;
 
     private async Task<int?> ReadPnp(WindowsPeripheralNode node, CancellationToken token)
     {

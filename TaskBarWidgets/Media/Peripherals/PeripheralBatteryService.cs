@@ -608,7 +608,8 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         {
             Id = id, ModelIdentity = model?.ModelIdentity, ModelIdentityConfirmed = model?.ModelIdentityConfirmed ?? false,
             Name = name.Name, NameQuality = NameQuality(name), Kind = kind.Kind, KindQuality = KindQuality(kind),
-            Brand = metadata.FirstOrDefault(d => d.Brand.Length > 0)?.Brand ?? "",
+            Brand = endpoints.FirstOrDefault(d => d.Source == "apple-ble-proximity" && d.Brand is "beats" or "apple")?.Brand
+                ?? metadata.FirstOrDefault(d => d.Brand.Length > 0)?.Brand ?? "",
             CanRead = endpoints.Any(d => d.CanRead),
             State = online ? "online" : endpoints.Any(d => d.State == "unavailable") ? "unavailable" : "disconnected",
             Stale = readings?.Stale ?? true,

@@ -6,7 +6,8 @@ namespace TaskBarWidgets.Media.Peripherals;
 internal sealed record WindowsPeripheralNode(
     string Path, string Name, Guid Container, string? Address, string InstanceId,
     string[] HardwareIds, string Kind, bool Present, bool? Connected, bool BluetoothLE,
-    bool Bluetooth, object? Battery, bool Pnp = true, bool BatteryService = false);
+    bool Bluetooth, object? Battery, bool Pnp = true, bool BatteryService = false,
+    bool BatteryProfile = false);
 
 internal static class WindowsPeripheralIdentity
 {

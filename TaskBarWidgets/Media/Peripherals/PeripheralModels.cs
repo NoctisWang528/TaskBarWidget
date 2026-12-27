@@ -122,14 +122,39 @@ public static class PeripheralIdentity
 {
     internal static string Brand(string name, string identity = "", string source = "")
     {
-        bool Name(string value) => name.Contains(value, StringComparison.OrdinalIgnoreCase);
+        // Match a complete product token. Underscores separate model names,
+        // while "Frog", "Rogue" and a longer VID are not vendor evidence.
+        static bool Token(string text, string word)
+        {
+            for (var start = 0; start < text.Length;)
+            {
+                var at = text.IndexOf(word, start, StringComparison.OrdinalIgnoreCase);
+                if (at < 0) return false;
+                var end = at + word.Length;
+                if ((at == 0 || !char.IsLetterOrDigit(text[at - 1])) &&
+                    (end == text.Length || !char.IsLetterOrDigit(text[end]))) return true;
+                start = end;
+            }
+            return false;
+        }
+
         bool Vendor(string vid) => identity.Contains("|vid=" + vid + "|", StringComparison.OrdinalIgnoreCase) ||
-            identity.Contains("VID_" + vid, StringComparison.OrdinalIgnoreCase);
-        if (Vendor("046d") || source == "hidpp20" || Name("Logitech") || Name("罗技")) return "logitech";
-        if (Vendor("1532") || Name("Razer") || Name("雷蛇")) return "razer";
-        if (source.StartsWith("rog", StringComparison.OrdinalIgnoreCase) || Name("ROG") || Name("夜魔")) return "asusrog";
-        if (Name("Xiaomi") || Name("小米") || Name("Redmi")) return "xiaomi";
-        if (source == "apple-ble-proximity" || Name("AirPods")) return "apple";
+            Token(identity, "VID_" + vid);
+        bool Name(string word) => Token(name, word);
+
+        if (source is "hidpp20" or "hidpp10" || Vendor("046d")) return "logitech";
+        if (Vendor("1532")) return "razer";
+        if (source.StartsWith("rog_", StringComparison.OrdinalIgnoreCase)) return "asusrog";
+
+        // Apple's proximity frame format also carries Beats. Only the actual
+        // model decoder can assign a brand based on an advertisement alone.
+        if (Name("Beats") || Name("BeatsX") || name.StartsWith("Powerbeats", StringComparison.OrdinalIgnoreCase)) return "beats";
+        if (Name("AirPods")) return "apple";
+        if (Name("Logitech") || Name("Logi") || Name("Logicool") || name.StartsWith("罗技", StringComparison.Ordinal)) return "logitech";
+        if (Name("Razer") || name.StartsWith("雷蛇", StringComparison.Ordinal)) return "razer";
+        if (Name("ROG") || Name("Republic of Gamers") || name.StartsWith("玩家国度", StringComparison.Ordinal) ||
+            name.StartsWith("夜魔", StringComparison.Ordinal)) return "asusrog";
+        if (Name("Xiaomi") || Name("Redmi") || name.StartsWith("小米", StringComparison.Ordinal)) return "xiaomi";
         return "";
     }
 

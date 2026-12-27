@@ -222,7 +222,7 @@ public sealed class PeripheralWindowsTests
     }
 
     private static WindowsPeripheralNode BasNode(bool connected = true) => Node("ble", address: "11:22:33:44:55:66") with
-    { Pnp = false, Bluetooth = true, BluetoothLE = true, Connected = connected };
+    { Pnp = false, Bluetooth = true, BluetoothLE = true, Connected = connected, BatteryProfile = true };
 
     [Fact]
     public async Task ReadableSubscribedBasSeedsOnceThenUsesNotificationsWithoutPolling()
