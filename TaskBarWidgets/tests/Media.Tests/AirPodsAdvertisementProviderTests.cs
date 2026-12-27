@@ -48,21 +48,32 @@ public sealed class AirPodsAdvertisementProviderTests
     }
 
     [Theory]
-    [InlineData("2003")]
-    [InlineData("2005")]
-    [InlineData("2006")]
-    [InlineData("2009")]
-    [InlineData("2010")]
-    [InlineData("2017")]
-    [InlineData("2025")]
-    public async Task DiscoversCitedBeatsModelsAsBeatsHeadsets(string model)
+    [InlineData("2003", "earbuds")]
+    [InlineData("2005", "earbuds")]
+    [InlineData("2006", "headset")]
+    [InlineData("2009", "headset")]
+    [InlineData("200C", "headset")]
+    [InlineData("200D", "earbuds")]
+    [InlineData("2010", "earbuds")]
+    [InlineData("2017", "headset")]
+    [InlineData("2025", "headset")]
+    public async Task PairedBeatsModelIdentifiesTheProductDespiteAnUnrelatedDisplayName(string model, string kind)
     {
         await using var provider = new AirPodsAdvertisementProvider(new Catalog { Snapshot = Nodes(model: model) });
         var device = Assert.Single(await provider.DiscoverAsync(default));
         Assert.Equal("AirPods Pro", device.Name);
         Assert.Equal("beats", device.Brand);
-        Assert.Equal("headset", device.Kind);
+        Assert.Equal(kind, device.Kind);
         Assert.Equal("apple-ble-proximity", device.Source);
+    }
+
+    [Fact]
+    public async Task BlankNameFallsBackToTheModelWithoutChangingIdentity()
+    {
+        await using var provider = new AirPodsAdvertisementProvider(new Catalog { Snapshot = Nodes(model: "200C", name: "") });
+        var device = Assert.Single(await provider.DiscoverAsync(default));
+        Assert.Equal("Beats Solo Pro", device.Name);
+        Assert.Equal(PeripheralIdentity.FromKey("bluetooth:102030405060"), device.Id);
     }
 
     [Fact]

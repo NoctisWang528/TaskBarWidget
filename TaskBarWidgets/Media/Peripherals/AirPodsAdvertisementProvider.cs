@@ -112,9 +112,10 @@ internal sealed class AirPodsAdvertisementProvider : IPeripheralBatteryProvider
             var state = !endpoint.Present || endpoint.Connected == false ? "disconnected"
                 : endpoint.Connected == true ? "online" : "unavailable";
             var model = models[0];
-            var device = previous with { Identity = WindowsPeripheralIdentity.Evidence(group), NameQuality = 40, KindQuality = 50, Name = name,
-                Kind = AirPodsAdvertisement.IsSingleBatteryModel(model) ? "headset" : "earbuds",
-                Brand = AirPodsAdvertisement.IsBeatsModel(model) ? "beats" : "apple", Connection = "bluetooth", State = state, CanRead = true,
+            var profile = AirPodsAdvertisement.ProfileFor(model)!.Value;
+            var device = previous with { Identity = WindowsPeripheralIdentity.Evidence(group), NameQuality = 40, KindQuality = 50,
+                Name = string.IsNullOrWhiteSpace(name) ? profile.Name : name,
+                Kind = profile.Kind, Brand = profile.Brand, Connection = "bluetooth", State = state, CanRead = true,
                 Source = "apple-ble-proximity", Compatibility = "implemented",
                 Stale = previous.UpdatedAt.HasValue && (previous.Stale || state != "online") };
             _known[id] = device;
@@ -132,7 +133,7 @@ internal sealed class AirPodsAdvertisementProvider : IPeripheralBatteryProvider
         var match = Regex.Match(identity, @"(?:^|[\\_])VID&0001004C_PID&([0-9A-F]{4})(?:[\\_&]|$)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         return match.Success && ushort.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.HexNumber,
-            System.Globalization.CultureInfo.InvariantCulture, out var model) && AirPodsAdvertisement.IsSupportedModel(model)
+            System.Globalization.CultureInfo.InvariantCulture, out var model) && AirPodsAdvertisement.ProfileFor(model).HasValue
             ? model : null;
     }
 

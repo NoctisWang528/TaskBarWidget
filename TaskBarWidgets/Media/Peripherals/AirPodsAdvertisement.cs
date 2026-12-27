@@ -12,17 +12,36 @@ namespace TaskBarWidgets.Media.Peripherals;
 // Decoding a model/battery is not proof that the advertiser is a paired device.
 internal sealed record AirPodsAdvertisement(ushort Model, PeripheralBatteryReading[] Batteries)
 {
-    // Powerbeats3, BeatsX, Solo3, Studio3, Flex, Studio Pro, Solo 4.
-    internal static bool IsBeatsModel(ushort model) => model is
-        0x2003 or 0x2005 or 0x2006 or 0x2009 or 0x2010 or 0x2017 or 0x2025;
-
-    internal static bool IsSingleBatteryModel(ushort model) =>
-        IsBeatsModel(model) || (model is 0x200A or 0x201F or 0x202D);
-
-    internal static bool IsSupportedModel(ushort model) => IsSingleBatteryModel(model) || (model is
-        0x2002 or 0x200F or 0x2013 or // AirPods 1, 2, 3
-        0x2019 or 0x201B or 0x2030 or 0x2036 or // AirPods 4 / ANC, 5 variants
-        0x200E or 0x2014 or 0x2024 or 0x2027); // Pro 1, Pro 2 / USB-C, Pro 3
+    // Product labels also checked against the MIT-licensed BatteryMonitor
+    // 25c2213 AirPodsProvider.cpp. Never infer the battery layout from the icon.
+    internal readonly record struct Profile(string Name, string Brand, string Kind, bool SingleBattery);
+    internal static Profile? ProfileFor(ushort model) => model switch
+    {
+        0x2002 => new("AirPods 1", "apple", "earbuds", false),
+        0x200F => new("AirPods 2", "apple", "earbuds", false),
+        0x2013 => new("AirPods 3", "apple", "earbuds", false),
+        0x2019 => new("AirPods 4", "apple", "earbuds", false),
+        0x201B => new("AirPods 4 ANC", "apple", "earbuds", false),
+        0x2030 => new("AirPods (2030)", "apple", "earbuds", false),
+        0x2036 => new("AirPods (2036)", "apple", "earbuds", false),
+        0x200E => new("AirPods Pro", "apple", "earbuds", false),
+        0x2014 => new("AirPods Pro 2", "apple", "earbuds", false),
+        0x2024 => new("AirPods Pro 2 USB-C", "apple", "earbuds", false),
+        0x2027 => new("AirPods Pro 3", "apple", "earbuds", false),
+        0x200A => new("AirPods Max", "apple", "headset", true),
+        0x201F => new("AirPods Max USB-C", "apple", "headset", true),
+        0x202D => new("AirPods Max 2", "apple", "headset", true),
+        0x2003 => new("Powerbeats3", "beats", "earbuds", true),
+        0x2005 => new("BeatsX", "beats", "earbuds", true),
+        0x2006 => new("Beats Solo3", "beats", "headset", true),
+        0x2009 => new("Beats Studio3", "beats", "headset", true),
+        0x200C => new("Beats Solo Pro", "beats", "headset", true),
+        0x200D => new("Powerbeats 4", "beats", "earbuds", true),
+        0x2010 => new("Beats Flex", "beats", "earbuds", true),
+        0x2017 => new("Beats Studio Pro", "beats", "headset", true),
+        0x2025 => new("Beats Solo 4", "beats", "headset", true),
+        _ => null
+    };
 
     // Input excludes company ID 0x004C. Only the 27-byte paired-mode layout
     // is supported; pairing-mode packets have different offsets. A valid frame
@@ -36,12 +55,12 @@ internal sealed record AirPodsAdvertisement(ushort Model, PeripheralBatteryReadi
             return false;
 
         var model = (ushort)(data[3] | (data[4] << 8));
-        if (!IsSupportedModel(model)) return false;
+        if (ProfileFor(model) is not { } profile) return false;
 
         int low = data[6] & 0x0F, high = data[6] >> 4;
         bool lowCharging = (data[7] & 0x10) != 0, highCharging = (data[7] & 0x20) != 0;
         PeripheralBatteryReading[] batteries;
-        if (IsSingleBatteryModel(model))
+        if (profile.SingleBattery)
         {
             // A single-unit headset can report in either earbud slot. Prefer
             // the low slot when present, retaining that slot's charging bit.
