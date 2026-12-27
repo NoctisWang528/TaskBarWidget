@@ -230,6 +230,266 @@ namespace
         RequireMaterial(!glass.Visual(), "release detaches the entire graph");
     }
 
+    std::vector<uint8_t> ReadCellPixels(ID2D1DeviceContext* context, ID2D1Bitmap1* image)
+    {
+        const auto size = image->GetPixelSize();
+        Microsoft::WRL::ComPtr<ID2D1Bitmap1> readback;
+        winrt::check_hresult(context->CreateBitmap(size, nullptr, 0,
+            D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                image->GetPixelFormat(), 96, 96), &readback));
+        winrt::check_hresult(readback->CopyFromBitmap(nullptr, image, nullptr));
+        const size_t stride = size.width * 4;
+        std::vector<uint8_t> pixels(stride * size.height);
+        D2D1_MAPPED_RECT mapped{};
+        winrt::check_hresult(readback->Map(D2D1_MAP_OPTIONS_READ, &mapped));
+        for (size_t y = 0; y < size.height; ++y)
+            std::copy_n(mapped.bits + y * mapped.pitch, stride, pixels.data() + y * stride);
+        winrt::check_hresult(readback->Unmap());
+        return pixels;
+    }
+
+    void CheckCellAtlasPixels(Graphics& graphics, const CompositionGraphicsDevice& device,
+        ID2D1Bitmap1* source, const std::vector<GlassControl>& cells, float scale, bool dark)
+    {
+        const auto& first = cells.front();
+        CellLensGrid grid;
+        grid.scale = scale; grid.dark = dark;
+        grid.width = static_cast<int>(std::ceil((first.bounds.right - first.bounds.left) * scale));
+        grid.height = static_cast<int>(std::ceil((first.bounds.bottom - first.bounds.top) * scale));
+        grid.radius = first.radius * scale;
+        for (const auto& cell : cells)
+            grid.origins.push_back({cell.bounds.left * scale, cell.bounds.top * scale});
+        RefractionSurface atlas;
+        const bool ready = atlas.RenderCells(graphics, device, source, grid);
+        RequireMaterialResult(ready, atlas.LastResult(), "render calendar atlas from synthetic pixels");
+        const auto pixels = ReadCellPixels(graphics.ResourceContext(), atlas.Scene());
+        const auto stride = atlas.Scene()->GetPixelSize().width * 4;
+        // Compare opposite edges, both sides of a column boundary and a
+        // central date against the original single-control optical path.
+        RefractionSurface reference;
+        for (const int index : {0, 6, 7, 38, static_cast<int>(cells.size()) - 1})
+        {
+            const auto p = grid.origins[index];
+            const bool rendered = reference.Render(graphics, device, source,
+                D2D1::Matrix3x2F::Translation(-p.x, -p.y), grid.width, grid.height,
+                grid.radius, 4.f * scale, 8.f * scale, .75f * scale, scale, dark, &cells[index], .5f, .65f);
+            RequireMaterialResult(rendered, reference.LastResult(), "render reference cell");
+            const auto original = ReadCellPixels(graphics.ResourceContext(), reference.Scene());
+            RequireMaterial(original[(grid.height / 2 * grid.width + grid.width / 2) * 4 + 3] >= 250,
+                "reference cell must contain the opaque synthetic scene");
+            const auto tile = grid.Tile(index);
+            int maxDelta = 0, totalDelta = 0;
+            for (int y = -1; y <= grid.height; ++y)
+                for (int x = -1; x <= grid.width; ++x)
+                {
+                    const auto offset = (static_cast<int>(tile.y) + y) * stride +
+                        (static_cast<int>(tile.x) + x) * 4;
+                    if (x < 0 || y < 0 || x == grid.width || y == grid.height)
+                    {
+                        RequireMaterial(pixels[offset + 3] == 0, "adjacent atlas tiles require transparent gutters");
+                        continue;
+                    }
+                    for (int channel = 0; channel < 4; ++channel)
+                    {
+                        const int delta = std::abs(pixels[offset + channel] -
+                            original[(y * grid.width + x) * 4 + channel]);
+                        maxDelta = std::max(maxDelta, delta);
+                        totalDelta += delta;
+                    }
+                }
+            // Allow small UNORM/filtering differences from changing texture size.
+            RequireMaterial(maxDelta <= 6 && totalDelta <= grid.width * grid.height * 4,
+                "batched cell must preserve the individual lens, blur, tint and seven-tap dispersion");
+        }
+        const auto handle = atlas.Handle();
+        std::swap(grid.origins[0], grid.origins[38]);
+        RequireMaterial(atlas.RenderCells(graphics, device, source, grid) && atlas.Handle() == handle,
+            "refresh must reuse the drawing surface");
+        const auto moved = ReadCellPixels(graphics.ResourceContext(), atlas.Scene());
+        const auto center = [&](int index)
+        {
+            const auto p = grid.Tile(index);
+            return (static_cast<int>(p.y) + grid.height / 2) * stride +
+                (static_cast<int>(p.x) + grid.width / 2) * 4;
+        };
+        for (int channel = 0; channel < 4; ++channel)
+            RequireMaterial(std::abs(moved[center(0) + channel] - pixels[center(38) + channel]) <= 3 &&
+                std::abs(moved[center(7) + channel] - pixels[center(7) + channel]) <= 3,
+                "reused input must update a moved cell without contaminating another tile");
+        RequireMaterial(!atlas.RenderCells(graphics, device, nullptr, grid) &&
+            !atlas.Scene() && !atlas.Handle(), "failed atlas must discard retained images");
+    }
+
+    void CheckCellAtlas(Graphics& graphics, const Compositor& compositor, const CompositionGraphicsDevice& device)
+    {
+        constexpr int width = 720, height = 368;
+        std::vector<uint8_t> pixels(width * height * 4);
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+            {
+                const auto offset = (y * width + x) * 4;
+                pixels[offset] = static_cast<uint8_t>((x * 17 + y * 5) & 255);
+                pixels[offset + 1] = (x / 3 + y / 5) % 2 ? 10 : 245;
+                pixels[offset + 2] = static_cast<uint8_t>((x * 7 + y * 19) & 255);
+                pixels[offset + 3] = 255;
+            }
+        const auto makeSource = [&]()
+        {
+            Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
+            winrt::check_hresult(graphics.ResourceContext()->CreateBitmap(D2D1::SizeU(width, height),
+                pixels.data(), width * 4, D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96), &bitmap));
+            return bitmap;
+        };
+        auto source = makeSource();
+        for (const int weeks : {Layout::TrafficWeeks, 12})
+        {
+            const float size = weeks == 12 ? 21.f : 19.f;
+            std::vector<GlassControl> cells(weeks * 7);
+            for (int i = 0; i < static_cast<int>(cells.size()); ++i)
+            {
+                auto& cell = cells[i];
+                cell.kind = GlassControl::Kind::Cell;
+                cell.id = 1000 + i;
+                const float x = i / 7 * (size + 4.f) + .25f, y = i % 7 * (size + 4.f) + .5f;
+                cell.bounds = {x, y, x + size, y + size};
+                cell.radius = weeks == 12 ? 4.f : 4.5f;
+                cell.fillColor = {0, 0, 0, 0};
+            }
+            for (float scale : {1.f, 1.25f, 2.f})
+                CheckCellAtlasPixels(graphics, device, source.Get(), cells, scale, scale != 1.f);
+
+            GlassControls glass;
+            uint64_t revision = 1;
+            const auto render = [&](float scale = 1.f, bool dark = false, bool reduced = false)
+            {
+                glass.Update(graphics, compositor, device, cells, scale, dark, reduced);
+                RequireMaterial(glass.RenderBackdrop(graphics, compositor, device, source.Get(), revision),
+                    "render live calendar controls");
+                return GlassRenderStats().lastControlRefresh;
+            };
+            RequireMaterial(render() == 1, "one optical pass and upload for the full resting calendar");
+            std::vector<ContainerVisual> panels;
+            std::vector<SpriteVisual> lenses;
+            std::vector<CompositionSpriteShape> rims;
+            for (const auto& child : glass.Visual().Children())
+            {
+                auto panel = child.as<ContainerVisual>().Children().First().Current().as<ContainerVisual>();
+                panels.push_back(panel);
+                auto children = panel.Children().First();
+                lenses.push_back(children.Current().as<SpriteVisual>());
+                children.MoveNext();
+                rims.push_back(children.Current().as<ShapeVisual>().Shapes().GetAt(0).as<CompositionSpriteShape>());
+            }
+            RequireMaterial(lenses.size() == cells.size(), "retain an independent visual for every cell");
+            const auto brush = [&](size_t i) { return lenses[i].Brush().as<CompositionSurfaceBrush>(); };
+            const auto shared = brush(0).Surface();
+            const auto rim = rims[0].StrokeBrush().as<CompositionLinearGradientBrush>();
+            RequireMaterial(shared && rim.ColorStops().GetAt(1).Color().R == 0 &&
+                panels[0].ImplicitAnimations(), "light rim and motion must be active");
+            for (size_t i = 0; i < cells.size(); ++i)
+            {
+                const auto view = brush(i);
+                const auto offset = view.Offset();
+                RequireMaterial(view.Surface() == shared && view.Stretch() == CompositionStretch::None &&
+                    offset.x == -(1.f + (i / 7) * (size + 2)) && offset.y == -(1.f + (i % 7) * (size + 2)),
+                    "each date must address its own native-resolution atlas region");
+                RequireMaterial(rims[i].StrokeBrush() == rim && panels[i].ImplicitAnimations() ==
+                    panels[0].ImplicitAnimations(), "share relative highlights and animation templates");
+            }
+            cells[3].focused = true;
+            cells[3].fillColor = {.2f, .4f, .7f, .5f};
+            cells[4].enabled = false;
+            RequireMaterial(render() == 0 && rims[3].StrokeBrush().try_as<CompositionColorBrush>() &&
+                rims[4].StrokeBrush() == rim, "selection, data and disabled state need no new optics");
+            const auto resting = brush(3);
+            cells[3].hover = .75f;
+            RequireMaterial(render() == 1 && brush(3).Surface() != shared && brush(4).Surface() == shared,
+                "only the hovered lens needs a variable-strength surface");
+            const auto interactive = brush(3);
+            cells[3].pressed = true;
+            RequireMaterial(render() == 1 && render() == 0, "apply press immediately and reuse the result");
+            cells[3].hover = 0.f; cells[3].pressed = false;
+            RequireMaterial(render() == 0 && brush(3) == resting && brush(3).Surface() == shared,
+                "release restores the warm tile and its existing view");
+            // Simulate a new frame in the same bitmap, with no wall-clock sleeps.
+            for (size_t i = 1; i < pixels.size(); i += 4) pixels[i] = static_cast<uint8_t>(255 - pixels[i]);
+            winrt::check_hresult(source->CopyFromMemory(nullptr, pixels.data(), width * 4));
+            ++revision;
+            RequireMaterial(render() == 1 && render() == 0, "one atlas refresh per new scene revision");
+            cells[18].hover = .6f;
+            RequireMaterial(render() == 1 && brush(18) == interactive,
+                "hover immediately samples the new frame using the single spare lens");
+            ++revision;
+            RequireMaterial(render() == 2, "an active lens and the atlas must follow the same revision");
+            cells[18].hover = 0;
+            RequireMaterial(render() == 0 && brush(18).Surface() == shared,
+                "leaving immediately must return to the already-current tile");
+            ++revision;
+            RequireMaterial(render() == 1 && render() == 0, "a resting grid needs only one new pass");
+
+            cells[18].hover = 1;
+            RequireMaterial(render() == 1 && brush(18) == interactive, "reuse across separate hover gestures");
+            cells[18].hover = 0; cells[2].hover = .5f;
+            RequireMaterial(render() == 1 && brush(2) == interactive && brush(18).Surface() == shared,
+                "reverse pointer traversal reuses the departing lens before rendering the next");
+            cells[8].hover = .3f;
+            RequireMaterial(render() == 1 && brush(8).Surface() != brush(2).Surface(),
+                "overlapping hover fades need independent live lenses");
+            const auto second = brush(8);
+            cells[2].hover = cells[8].hover = 0;
+            RequireMaterial(render() == 0 && brush(2).Surface() == shared && brush(8).Surface() == shared,
+                "completed fades must restore both atlas tiles");
+            cells[2].hover = cells[8].hover = .3f;
+            RequireMaterial(render() == 2 && brush(2) == interactive && brush(8) != second,
+                "retain at most one idle lens after overlapping fades");
+            cells[2].hover = cells[8].hover = 0;
+            RequireMaterial(render() == 0, "a current atlas needs no return draw");
+
+            const auto bindings = GlassRenderStats().tileViewChanges;
+            for (auto& cell : cells)
+            {
+                cell.bounds.left += 4; cell.bounds.right += 4;
+                cell.bounds.top += 2; cell.bounds.bottom += 2;
+            }
+            RequireMaterial(render() == 1 && GlassRenderStats().tileViewChanges == bindings &&
+                brush(3) == resting, "moving sample origins must not rewrite any atlas view");
+            source = makeSource();
+            RequireMaterial(render() == 1 && GlassRenderStats().tileViewChanges == bindings,
+                "bitmap replacement invalidates pixels but keeps atlas views at the same revision");
+            RequireMaterial(render(1.25f, true, true) == 1 && !panels[0].ImplicitAnimations() &&
+                rims[0].StrokeBrush().as<CompositionLinearGradientBrush>().ColorStops().GetAt(1).Color().R == 255,
+                "DPI, dark theme and reduced motion update together");
+            const auto beforeSwap = GlassRenderStats().tileViewChanges;
+            std::swap(cells[0], cells[7]);
+            cells.pop_back();
+            RequireMaterial(render(1.25f, true, true) == 1 && GlassRenderStats().tileViewChanges == beforeSwap + 2 &&
+                brush(0).Offset().x == -(3.f + std::ceil(size * 1.25f)),
+                "a sparse calendar swap only rebinds the two moved dates");
+            cells[3].pressed = true;
+            RequireMaterial(render(1.25f, true, true) == 1 && brush(3).Surface() != brush(0).Surface(),
+                "reduced motion retains the pressed optics");
+            glass.ClearBackdrop();
+            RequireMaterial(!lenses[0].Brush() && !lenses[3].Brush(), "detach both resting and active lenses");
+            cells[3].pressed = false;
+            RequireMaterial(render(1.25f, true, true) == 1 && brush(0).Surface() != shared,
+                "recovery must render into a new surface");
+            cells[3].hover = .8f;
+            RequireMaterial(render(1.25f, true, true) == 1, "prepare a cached lens for the hide path");
+            const auto beforeHide = brush(3);
+            cells[3].hover = 0;
+            RequireMaterial(render(1.25f, true, true) == 0, "return the interaction lens to the cache");
+            glass.ClearBackdrop();
+            cells[3].hover = .8f;
+            RequireMaterial(render(1.25f, true, true) == 2 && brush(3) != beforeHide,
+                "hiding the group must release the idle lens alongside the atlas");
+            cells[3].hover = 0;
+            RequireMaterial(render() == 1 && panels[0].ImplicitAnimations() &&
+                brush(0).Surface().as<CompositionDrawingSurface>().Size().Width == weeks * (size + 2),
+                "downscale must shed the larger surface and restore motion");
+        }
+    }
+
     void CheckGlassRefraction(Graphics& graphics, const Compositor& compositor, const CompositionGraphicsDevice& device)
     {
         constexpr int width = 384;
@@ -453,6 +713,7 @@ void TestCardMaterials(Cards::CardEnvironment environment, const Cards::Snapshot
         CheckGlassGraph(*environment.graphics, environment.compositor, environment.device);
         CheckGlassControlGraph(*environment.graphics, environment.compositor, environment.device);
         CheckGlassRefraction(*environment.graphics, environment.compositor, environment.device);
+        CheckCellAtlas(*environment.graphics, environment.compositor, environment.device);
         CheckMaterialCards(environment, snapshot);
         std::cout << "Material wire defaults/revisions, real glass graph reuse, card transitions and idle timer checks passed.\n";
     }

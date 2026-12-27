@@ -1,9 +1,29 @@
 #pragma once
 #include "CardGraphics.h"
 
+#include <algorithm>
+
 namespace Cards
 {
     struct GlassControl;
+
+    // Equal, resting cells share a padded optical input and one compact
+    // output. Origins stay in physical pixels, including fractional DPI phase.
+    struct CellLensGrid
+    {
+        int width{}, height{};
+        float radius{}, scale{};
+        bool dark{};
+        std::vector<D2D1_POINT_2F> origins;
+
+        int Columns() const { return static_cast<int>((origins.size() + 6) / 7); }
+        int Rows() const { return (std::min)(7, static_cast<int>(origins.size())); }
+        D2D1_POINT_2F Tile(int index, int padding = 1) const
+        {
+            return D2D1::Point2F(static_cast<float>(index / 7 * (width + 2 * padding) + padding),
+                static_cast<float>(index % 7 * (height + 2 * padding) + padding));
+        }
+    };
 
     // Private Direct2D rendering. Composition receives only a completed surface,
     // never a displacement effect or a transformed backdrop brush.
@@ -16,8 +36,12 @@ namespace Cards
             int width, int height, float radius, float lensHeight, float lensAmount,
             float blur, float scale, bool dark, const GlassControl* control = nullptr,
             float depthEffect = 0.f, float chromaticAberration = 0.f);
+        bool RenderCells(Graphics& graphics,
+            const winrt::Windows::UI::Composition::CompositionGraphicsDevice& device,
+            ID2D1Bitmap1* source, const CellLensGrid& grid);
         winrt::Windows::UI::Composition::CompositionBrush Brush(
             const winrt::Windows::UI::Composition::Compositor& compositor);
+        SurfaceHandle Handle() const { return surface.Handle(); }
         ID2D1Bitmap1* Scene() const { return scene.Get(); }
         bool LiveActive() const { return scene != nullptr; }
         void Release();
@@ -26,6 +50,9 @@ namespace Cards
         const wchar_t* LastStage() const { return stage; }
 
     private:
+        void EnsureEffects(ID2D1DeviceContext* context);
+        void Upload(const winrt::Windows::UI::Composition::CompositionGraphicsDevice& device,
+            int width, int height);
         DrawingSurface surface;
         SurfaceHandle bound{nullptr};
         winrt::Windows::UI::Composition::CompositionSurfaceBrush brush{nullptr};

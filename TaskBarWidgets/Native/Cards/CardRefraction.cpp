@@ -39,7 +39,8 @@ namespace Cards
             float refractionAmount{};
             float depthEffect{};
             float chromaticAberration{};
-            float pad[3]{};
+            float tilePadding{};
+            int columns{}, rows{};
 
             bool operator==(const LensParams&) const = default;
         };
@@ -72,7 +73,8 @@ cbuffer constants : register(b0)
     float refractionAmount;
     float depthEffect;
     float chromaticAberration;
-    float3 _pad;
+    float tilePadding;
+    int2 tileCount;
 };
 
 float2 safeNormalize(float2 v, float2 fallback)
@@ -122,7 +124,20 @@ float4 main(
 {
     float2 coord = scenePos.xy;
     float2 halfSize = max(size * 0.5, float2(1.0, 1.0));
-    float2 centeredCoord = coord - offset - halfSize;
+    float2 origin = offset;
+    [branch] if (tilePadding > 0.0)
+    {
+        // The compact surface has one transparent texel around every lens.
+        // Only the sampling origin moves to the larger, padded source tile.
+        float2 pitch = size + 2.0;
+        float2 tile = floor(coord / pitch);
+        origin = tile * pitch + 1.0;
+        float2 local = coord - origin;
+        if (any(local < 0.0) || any(local >= size)) return float4(0, 0, 0, 0);
+        float2 inputOrigin = tile * (size + 2.0 * tilePadding) + tilePadding;
+        uv0.xy += uv0.zw * (inputOrigin - origin);
+    }
+    float2 centeredCoord = coord - origin - halfSize;
     float clampedRadius = clamp(cornerRadius, 0.0, min(halfSize.x, halfSize.y));
 
     float sd = sdRoundedRect(centeredCoord, halfSize, clampedRadius);
@@ -339,7 +354,10 @@ float4 main(
                 UINT32 inputRectsCount) const override
             {
                 if (inputRectsCount != 1 || !outputRect || !inputRects) return E_INVALIDARG;
-                inputRects[0] = ExpandRectSafe(*outputRect, SampleMargin());
+                // A tiled draw reads a larger input than its output. Always request
+                // the complete finite input, including per-cell Gaussian margins.
+                inputRects[0] = params.tilePadding > 0 ? GridRect(static_cast<LONG>(params.tilePadding)) :
+                    ExpandRectSafe(*outputRect, SampleMargin());
                 return S_OK;
             }
 
@@ -352,7 +370,7 @@ float4 main(
             {
                 UNREFERENCED_PARAMETER(inputOpaqueSubRects);
                 if (inputRectCount != 1 || !inputRects || !outputRect || !outputOpaqueSubRect) return E_INVALIDARG;
-                *outputRect = inputRects[0];
+                *outputRect = params.tilePadding > 0 ? GridRect(1) : inputRects[0];
                 *outputOpaqueSubRect = {};
                 return S_OK;
             }
@@ -363,7 +381,8 @@ float4 main(
                 _Out_ D2D1_RECT_L* invalidOutputRect) const override
             {
                 if (inputIndex != 0 || !invalidOutputRect) return E_INVALIDARG;
-                *invalidOutputRect = ExpandRectSafe(invalidInputRect, SampleMargin());
+                *invalidOutputRect = params.tilePadding > 0 ? GridRect(1) :
+                    ExpandRectSafe(invalidInputRect, SampleMargin());
                 return S_OK;
             }
 
@@ -386,6 +405,12 @@ float4 main(
         private:
             LensEffect() = default;
             ~LensEffect() = default;
+
+            D2D1_RECT_L GridRect(LONG padding) const
+            {
+                return {0, 0, (static_cast<LONG>(params.width) + 2 * padding) * params.columns,
+                    (static_cast<LONG>(params.height) + 2 * padding) * params.rows};
+            }
 
             LONG SampleMargin() const
             {
@@ -484,6 +509,148 @@ float4 main(
             D2D1_MATRIX_3X2_F transform{};
             bool active{ true };
         };
+
+        void DrawLens(ID2D1DeviceContext* context, ID2D1Effect* lens, const LensParams& params,
+            ComPtr<ID2D1Bitmap1>& scene, int width, int height, const wchar_t*& stage)
+        {
+            stage = L"lens-parameters";
+            winrt::check_hresult(lens->SetValue(0u, reinterpret_cast<const BYTE*>(&params),
+                static_cast<UINT32>(sizeof(params))));
+            stage = L"draw-lens";
+            EnsureBitmap(context, scene, width, height);
+            TargetDraw draw(context, scene.Get());
+            context->Clear(D2D1::ColorF(0, 0.f));
+            context->DrawImage(lens, D2D1::Point2F(0, 0),
+                D2D1::RectF(0, 0, static_cast<float>(width), static_cast<float>(height)));
+            winrt::check_hresult(draw.End());
+        }
+    }
+
+    void RefractionSurface::EnsureEffects(ID2D1DeviceContext* context)
+    {
+        if (!transform)
+        {
+            stage = L"create-effects";
+            winrt::check_hresult(context->CreateEffect(CLSID_D2D12DAffineTransform, &transform));
+            winrt::check_hresult(context->CreateEffect(CLSID_D2D1GaussianBlur, &gaussian));
+            stage = L"create-lens";
+            CreateLensEffect(context, lens, stage);
+            stage = L"connect-effects";
+            winrt::check_hresult(gaussian->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD));
+            lens->SetInputEffect(0, gaussian.Get());
+        }
+    }
+
+    void RefractionSurface::Upload(const winrt::Windows::UI::Composition::CompositionGraphicsDevice& device,
+        int width, int height)
+    {
+        const auto area = D2D1::RectF(0, 0, static_cast<float>(width), static_cast<float>(height));
+        stage = L"surface-upload";
+        surface.Ensure(device, (std::max)(width, surface.Width()), (std::max)(height, surface.Height()));
+        {
+            DrawScope draw(surface);
+            if (!draw) winrt::throw_hresult(FAILED(surface.LastResult()) ? surface.LastResult() : E_FAIL);
+            draw->Clear(D2D1::ColorF(0, 0.f));
+            draw->DrawBitmap(scene.Get(), area, 1, D2D1_INTERPOLATION_MODE_LINEAR, area);
+        }
+        winrt::check_hresult(surface.LastResult());
+    }
+
+    bool RefractionSurface::RenderCells(Graphics& graphics,
+        const winrt::Windows::UI::Composition::CompositionGraphicsDevice& device,
+        ID2D1Bitmap1* source, const CellLensGrid& grid)
+    {
+        try
+        {
+            stage = L"cell-grid";
+            if (!source || grid.origins.empty() || grid.origins.size() > 8192 ||
+                grid.width < 2 || grid.height < 2 || grid.width > 8192 || grid.height > 8192 ||
+                !(grid.scale > 0 && grid.scale <= 8192))
+                winrt::throw_hresult(E_INVALIDARG);
+
+            const float half = .5f * (std::min)(grid.width, grid.height);
+            const float blur = .75f * grid.scale;
+            LensParams params{};
+            params.width = static_cast<float>(grid.width);
+            params.height = static_cast<float>(grid.height);
+            params.cornerRadius = std::clamp(grid.radius, 0.f, half);
+            params.refractionHeight = std::clamp(4.f * grid.scale, .01f, half);
+            params.refractionAmount = 8.f * grid.scale;
+            params.depthEffect = .5f;
+            params.chromaticAberration = .65f;
+            params.columns = grid.Columns();
+            params.rows = grid.Rows();
+
+            // Each normal component points outwards, and all seven taps move
+            // inwards. A tap can only leave the tile across the *opposite*
+            // edge, at least half a cell away. Keep the entire overshoot,
+            // Gaussian support and filter guard, even on fractional DPI.
+            const float spread = params.refractionAmount * (1.f + .7f * params.chromaticAberration);
+            const int padding = static_cast<int>(std::ceil(3.f * blur + std::max(0.f, spread - half) + 4.f));
+            params.tilePadding = static_cast<float>(padding);
+            const int strideX = grid.width + 2 * padding, strideY = grid.height + 2 * padding;
+            if (strideX > 8192 / params.columns || strideY > 8192 / params.rows)
+                winrt::throw_hresult(E_INVALIDARG);
+            const int inputWidth = strideX * params.columns, inputHeight = strideY * params.rows;
+            const int width = (grid.width + 2) * params.columns, height = (grid.height + 2) * params.rows;
+            // A calendar's capacity only changes with layout/DPI, never with
+            // hover. Do not retain a high-DPI allocation after a downscale.
+            if (colorMatrix || surface.Width() > width || surface.Height() > height) Release();
+            auto* context = graphics.ResourceContext();
+            EnsureEffects(context);
+            stage = L"cell-input";
+            EnsureBitmap(context, input, inputWidth, inputHeight);
+            const auto sourceSize = source->GetSize();
+            transform->SetInput(0, source, TRUE);
+            {
+                TargetDraw draw(context, input.Get());
+                context->Clear(D2D1::ColorF(0, 0.f));
+                const auto area = D2D1::RectF(-params.tilePadding, -params.tilePadding,
+                    params.width + params.tilePadding, params.height + params.tilePadding);
+                for (int i = 0; i < static_cast<int>(grid.origins.size()); ++i)
+                {
+                    const auto origin = grid.origins[i];
+                    const auto tile = grid.Tile(i, padding);
+                    const auto from = D2D1::RectF(origin.x + area.left, origin.y + area.top,
+                        origin.x + area.right, origin.y + area.bottom);
+                    if (from.left >= 0 && from.top >= 0 &&
+                        from.right <= sourceSize.width && from.bottom <= sourceSize.height)
+                    {
+                        // Same-size linear copies batch without changing an effect
+                        // property per tile. Keep the fractional source origin.
+                        const auto to = D2D1::RectF(tile.x + area.left, tile.y + area.top,
+                            tile.x + area.right, tile.y + area.bottom);
+                        context->DrawBitmap(source, to, 1, D2D1_INTERPOLATION_MODE_LINEAR, from);
+                    }
+                    else
+                    {
+                        // At a parent edge preserve the individual lens's
+                        // transparent out-of-bounds samples before tinting.
+                        winrt::check_hresult(transform->SetValue(D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX,
+                            D2D1::Matrix3x2F::Translation(-origin.x, -origin.y)));
+                        context->DrawImage(transform.Get(), D2D1::Point2F(tile.x - padding, tile.y - padding), area);
+                    }
+                }
+                auto tint = graphics.Brush(context, GlassTint(grid.dark));
+                context->FillRectangle(D2D1::RectF(0, 0, static_cast<float>(inputWidth),
+                    static_cast<float>(inputHeight)), tint.Get());
+                winrt::check_hresult(draw.End());
+            }
+            transform->SetInput(0, nullptr);
+            stage = L"cell-lenses";
+            // Controls have unit vibrancy. Skip their identity colour matrix.
+            gaussian->SetInput(0, input.Get(), TRUE);
+            winrt::check_hresult(gaussian->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, blur));
+            DrawLens(context, lens.Get(), params, scene, width, height, stage);
+            Upload(device, width, height);
+            result = S_OK;
+            stage = L"ready";
+            return true;
+        }
+        catch (const winrt::hresult_error& error) { result = error.code(); }
+        catch (...) { result = E_FAIL; }
+        Release();
+        return false;
     }
 
     bool RefractionSurface::Render(Graphics& graphics,
@@ -503,20 +670,14 @@ float4 main(
             lensHeight = std::clamp(lensHeight, .01f, minDim / 2.f);
             if (!control) lensAmount = std::clamp(lensAmount, 0.f, minDim * 0.45f);
             auto* context = graphics.ResourceContext();
-            if (!transform)
+            EnsureEffects(context);
+            if (!colorMatrix)
             {
-                stage = L"create-effects";
-                winrt::check_hresult(context->CreateEffect(CLSID_D2D12DAffineTransform, &transform));
+                stage = L"create-color-matrix";
                 winrt::check_hresult(context->CreateEffect(CLSID_D2D1ColorMatrix, &colorMatrix));
-                winrt::check_hresult(context->CreateEffect(CLSID_D2D1GaussianBlur, &gaussian));
-                stage = L"create-lens";
-                CreateLensEffect(context, lens, stage);
-                stage = L"connect-effects";
                 winrt::check_hresult(colorMatrix->SetValue(D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT, TRUE));
-                winrt::check_hresult(gaussian->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD));
                 colorMatrix->SetInputEffect(0, transform.Get());
                 gaussian->SetInputEffect(0, colorMatrix.Get());
-                lens->SetInputEffect(0, gaussian.Get());
             }
             stage = L"source-transform";
             if (control) transform->SetInput(0, source, TRUE);
@@ -590,7 +751,6 @@ float4 main(
             stage = L"blur";
             winrt::check_hresult(gaussian->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, blur));
 
-            stage = L"lens-parameters";
             LensParams params{};
             params.width = static_cast<float>(width);
             params.height = static_cast<float>(height);
@@ -601,27 +761,8 @@ float4 main(
             params.refractionAmount = lensAmount;
             params.depthEffect = depthEffect;
             params.chromaticAberration = chromaticAberration;
-            winrt::check_hresult(lens->SetValue(
-                0u, reinterpret_cast<const BYTE*>(&params), static_cast<UINT32>(sizeof(params))));
-
-            stage = L"draw-lens";
-            EnsureBitmap(context, scene, width, height);
-            const auto area = D2D1::RectF(0, 0, static_cast<float>(width), static_cast<float>(height));
-            {
-                TargetDraw draw(context, scene.Get());
-                context->Clear(D2D1::ColorF(0, 0.f));
-                context->DrawImage(lens.Get(), D2D1::Point2F(0, 0), area);
-                winrt::check_hresult(draw.End());
-            }
-            stage = L"surface-upload";
-            surface.Ensure(device, (std::max)(width, surface.Width()), (std::max)(height, surface.Height()));
-            {
-                DrawScope draw(surface);
-                if (!draw) winrt::throw_hresult(FAILED(surface.LastResult()) ? surface.LastResult() : E_FAIL);
-                draw->Clear(D2D1::ColorF(0, 0.f));
-                draw->DrawBitmap(scene.Get(), area, 1, D2D1_INTERPOLATION_MODE_LINEAR, area);
-            }
-            winrt::check_hresult(surface.LastResult());
+            DrawLens(context, lens.Get(), params, scene, width, height, stage);
+            Upload(device, width, height);
             result = S_OK;
             stage = L"ready";
             return true;

@@ -1,4 +1,5 @@
 #include "CardPch.h"
+#include "CardMaterial.h"
 #include "TrafficCalendarFixture.h"
 #include "CardRuntime.h"
 #include "CardWindow.h"
@@ -409,5 +410,84 @@ void MeasureCardHost(const wchar_t* outputPath, bool resident, bool naturalExpir
     output << ",\"stopped\":";
     WriteSample(output, ReadSample());
     output << "}\n";
+    output.close();
+}
+
+// Synthetic scene on the card STA. No HWND, screen capture, or application settings.
+// Measure CPU submission and driver allocations, not presentation time or display FPS.
+void MeasureCalendarLenses(const wchar_t* outputPath)
+{
+    using namespace Cards;
+    Runtime runtime;
+    winrt::check_hresult(runtime.Initialize());
+    Graphics graphics;
+    auto compositor = winrt::Windows::UI::Composition::Compositor();
+    std::wstring error;
+    auto device = graphics.CreateGraphicsDevice(compositor, error);
+    Require(device != nullptr, "Glass probe device");
+    std::ofstream output(std::filesystem::path(outputPath), std::ios::binary | std::ios::trunc);
+    output.exceptions(std::ios::failbit | std::ios::badbit);
+    output.imbue(std::locale::classic());
+    output << std::fixed << std::setprecision(4)
+        << "{\"schemaVersion\":1,\"sequence\":\"calendar-lens-v1\",\"offscreen\":true,\"samples\":[";
+    bool first = true;
+    for (const float scale : {1.f, 1.5f, 2.f})
+    for (const int weeks : {Layout::TrafficWeeks, 12})
+    {
+        const UINT width = static_cast<UINT>(384 * scale), height = static_cast<UINT>(400 * scale);
+        std::vector<uint32_t> pixels(width * height);
+        for (UINT i = 0; i < pixels.size(); ++i)
+            pixels[i] = 0xff000000u | ((i * 16777619u) & 0xffffffu);
+        Microsoft::WRL::ComPtr<ID2D1Bitmap1> source;
+        winrt::check_hresult(graphics.ResourceContext()->CreateBitmap(D2D1::SizeU(width, height),
+            pixels.data(), width * 4, D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &source));
+        std::vector<GlassControl> cells(weeks * 7);
+        const float size = weeks == 12 ? 21.f : 19.f;
+        for (int i = 0; i < static_cast<int>(cells.size()); ++i)
+        {
+            auto& cell = cells[i];
+            cell.kind = GlassControl::Kind::Cell;
+            cell.id = 800 + i;
+            const float x = 40 + i / 7 * (size + 4), y = 76 + i % 7 * (size + 4);
+            cell.bounds = {x, y, x + size, y + size};
+            cell.radius = 4.f;
+        }
+        GlassControls lenses;
+        const auto start = Clock::now();
+        lenses.Update(graphics, compositor, device, cells, scale, true, false);
+        const auto render = [&](uint64_t revision) {
+            const auto begin = Clock::now();
+            Require(lenses.RenderBackdrop(graphics, compositor, device, source.Get(), revision), "Render calendar lenses");
+            return Milliseconds(begin);
+        };
+        render(1);
+        if (!first) output << ',';
+        first = false;
+        output << "{\"scale\":" << scale << ",\"cells\":" << cells.size()
+            << ",\"prepareMs\":" << Milliseconds(start);
+        Pump(64);
+        const Sample before = ReadSample();
+        output << ",\"localVideoBytes\":" << graphics.LocalVideoMemoryUsage() << ",\"before\":";
+        WriteSample(output, before);
+        output << ",\"submitMs\":[";
+        const auto prior = GlassRenderStats().controlCount;
+        constexpr int frames = 32;
+        for (int i = 0; i < frames; ++i)
+        {
+            // Give both renderers enough time to submit the next full refresh.
+            if (i) { Pump(38); output << ','; }
+            output << render(2 + i);
+            Require(GlassRenderStats().lastControlRefresh > 0, "Missing calendar refresh");
+        }
+        const auto after = ReadSample();
+        output << "],\"draws\":" << GlassRenderStats().controlCount - prior
+            << ",\"cpuMs\":" << after.cpuMs - before.cpuMs << ",\"after\":";
+        WriteSample(output, after);
+        output << '}';
+        lenses.Release();
+        graphics.TrimResources();
+    }
+    output << "]}\n";
     output.close();
 }

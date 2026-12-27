@@ -361,7 +361,8 @@ namespace Cards
             visual.Brush().as<CompositionColorBrush>().Color(UiColor(color));
         }
 
-        void ImplicitMotion(const Compositor& compositor, const Visual& visual, bool slide, bool enabled)
+        void ImplicitMotion(const Compositor& compositor, const Visual& visual, bool slide, bool enabled,
+            ImplicitAnimationCollection& animations)
         {
             if (!enabled)
             {
@@ -369,7 +370,14 @@ namespace Cards
                 visual.StopAnimation(L"Offset"); visual.StopAnimation(L"Scale");
                 return;
             }
-            auto animations = compositor.CreateImplicitAnimationCollection();
+            // Composition instantiates this template per target. Scale and
+            // Offset still resolve this.FinalValue on the individual panel.
+            if (animations)
+            {
+                visual.ImplicitAnimations(animations);
+                return;
+            }
+            animations = compositor.CreateImplicitAnimationCollection();
             for (const auto* property : {L"Offset", L"Scale"})
             {
                 if (!slide && std::wcscmp(property, L"Offset") == 0) continue;
@@ -429,22 +437,33 @@ namespace Cards
             CompositionRoundedRectangleGeometry geometry{nullptr};
             CompositionSpriteShape shape{nullptr};
             CompositionColorBrush tint{nullptr}, focus{nullptr};
-            CompositionLinearGradientBrush highlight{nullptr};
             DrawingSurface iconSurface;
             RefractionSurface refraction;
             uint64_t sourceRevision{};
             ID2D1Bitmap1* sourceBitmap{}; // Identity only; source lifetime belongs to the parent.
             bool lensDirty{true};
-            std::chrono::steady_clock::time_point cellRefreshed{};
+            int tile{-1};
+            CompositionSurfaceBrush tileBrush{nullptr};
+            D2D1_POINT_2F boundOrigin{};
+            bool atlasBound{};
             GlassControl previous;
             bool hasPrevious{}, used{};
             float scale{};
             bool dark{}, motion{};
 
             const ContainerVisual& Content() const { return pulse ? pulse : panel; }
+            bool RestingCell() const { return tile >= 0 && previous.hover <= 0.f && !previous.pressed; }
         };
         ContainerVisual root{nullptr};
         std::map<int, std::unique_ptr<Control>> controls;
+        ImplicitAnimationCollection scaleMotion{nullptr}, slideMotion{nullptr};
+        CompositionLinearGradientBrush highlight{nullptr};
+        bool highlightDark{};
+        CellLensGrid grid;
+        RefractionSurface atlas, spareCell;
+        ID2D1Bitmap1* atlasSource{}; // Identity only, as for individual controls.
+        uint64_t atlasRevision{};
+        bool gridDirty{true}, syncTiles{true};
     };
 
     GlassControls::GlassControls() : impl(std::make_unique<Impl>()) {}
@@ -475,11 +494,32 @@ namespace Cards
             impl->root = compositor.CreateContainerVisual();
             impl->root.RelativeSizeAdjustment({1, 1});
         }
+        // Relative gradient coordinates resolve against each individual shape.
+        // The four theme stops are identical for every rim on this card.
+        if (!descriptions.empty() && (!impl->highlight || impl->highlightDark != dark))
+        {
+            auto highlight = compositor.CreateLinearGradientBrush();
+            highlight.StartPoint({0, 0}); highlight.EndPoint({1, 1});
+            const float offsets[]{0.f, .3f, .65f, 1.f};
+            const float alpha[]{.85f, dark ? .15f : .10f, dark ? .12f : .14f, .65f};
+            auto stops = highlight.ColorStops();
+            for (uint32_t i = 0; i < 4; ++i)
+            {
+                const float shade = !dark && (i == 1 || i == 2) ? 0.f : 1.f;
+                const auto value = UiColor({shade, shade, shade, alpha[i]});
+                stops.Append(compositor.CreateColorGradientStop(offsets[i], value));
+            }
+            impl->highlight = highlight;
+            impl->highlightDark = dark;
+        }
         const auto validBounds = [](const GlassControl& c)
         { return c.bounds.right - c.bounds.left > 1 && c.bounds.bottom - c.bounds.top > 1; };
         // One mark per live cell. Avoid searching the entire viewport for
         // each previously realized date on every pointer update.
         for (auto& [id, control] : impl->controls) control->used = false;
+        auto& grid = impl->grid;
+        const auto oldCount = grid.origins.size();
+        grid.origins.clear();
         for (const auto& description : descriptions)
         {
             if (!validBounds(description)) continue;
@@ -503,13 +543,7 @@ namespace Cards
                 control->rim = compositor.CreateShapeVisual();
                 control->shape = compositor.CreateSpriteShape(control->geometry);
                 control->tint = compositor.CreateColorBrush();
-                control->focus = compositor.CreateColorBrush();
                 control->shape.FillBrush(control->tint);
-                control->highlight = compositor.CreateLinearGradientBrush();
-                control->highlight.StartPoint({0, 0}); control->highlight.EndPoint({1, 1});
-                for (const auto& stop : {std::pair{0.f, .85f}, {.3f, .15f}, {.65f, .12f}, {1.f, .65f}})
-                    control->highlight.ColorStops().Append(compositor.CreateColorGradientStop(stop.first,
-                        UiColor({1, 1, 1, stop.second})));
                 control->rim.Shapes().Append(control->shape);
                 control->Content().Children().InsertAtTop(control->lens);
                 control->Content().Children().InsertAtTop(control->rim);
@@ -525,6 +559,39 @@ namespace Cards
             }
             auto& control = *slot->second;
             control.used = true;
+            // Reserve the resting tile even during hover/press. The interaction
+            // uses the existing variable-strength lens and can switch straight
+            // back to this tile without invalidating any neighbouring date.
+            int tile = -1;
+            if (description.kind == GlassControl::Kind::Cell && description.track.bottom <= description.track.top)
+            {
+                const auto& rect = description.bounds;
+                const int w = static_cast<int>(std::ceil((rect.right - rect.left) * scale));
+                const int h = static_cast<int>(std::ceil((rect.bottom - rect.top) * scale));
+                if (grid.origins.empty())
+                {
+                    if (grid.width != w || grid.height != h) impl->syncTiles = true;
+                    grid.width = w; grid.height = h; grid.radius = description.radius * scale;
+                    grid.scale = scale; grid.dark = dark;
+                }
+                if (grid.width == w && grid.height == h && grid.radius == description.radius * scale)
+                {
+                    tile = static_cast<int>(grid.origins.size());
+                    grid.origins.push_back(D2D1::Point2F(rect.left * scale, rect.top * scale));
+                    if (control.tile != tile) impl->syncTiles = true;
+                    if (control.tile != tile || control.scale != scale || control.dark != dark ||
+                        control.previous.radius != description.radius ||
+                        control.previous.bounds.left != rect.left || control.previous.bounds.top != rect.top ||
+                        control.previous.bounds.right != rect.right || control.previous.bounds.bottom != rect.bottom)
+                        impl->gridDirty = true;
+                }
+            }
+            if (tile < 0 && control.tile >= 0)
+            {
+                control.tileBrush = nullptr;
+                control.atlasBound = false;
+            }
+            control.tile = tile;
             if (control.hasPrevious && control.scale == scale && control.dark == dark &&
                 control.motion == !reducedMotion && appearance(control.previous) == appearance(description)) continue;
             const auto& bounds = description.bounds;
@@ -538,7 +605,8 @@ namespace Cards
             {
                 // Set initial geometry before enabling implicit animation.
                 if (fresh) control.panel.Offset({bounds.left * scale, bounds.top * scale, 0});
-                ImplicitMotion(compositor, control.panel, slide, !reducedMotion);
+                ImplicitMotion(compositor, control.panel, slide, !reducedMotion,
+                    slide ? impl->slideMotion : impl->scaleMotion);
                 control.motion = !reducedMotion;
             }
             control.panel.Offset({bounds.left * scale, bounds.top * scale, 0});
@@ -572,17 +640,13 @@ namespace Cards
             control.tint.Color(UiColor(description.kind == GlassControl::Kind::Cell
                 ? Mix(description.fillColor, description.ink, .10f * hover + .18f * press)
                 : Color{1, 1, 1, tint}));
-            if (fresh || control.dark != dark)
+            if (description.focused)
             {
-                const float alpha[]{.85f, dark ? .15f : .10f, dark ? .12f : .14f, .65f};
-                for (uint32_t i = 0; i < 4; ++i)
-                {
-                    const float shade = !dark && (i == 1 || i == 2) ? 0.f : 1.f;
-                    control.highlight.ColorStops().GetAt(i).Color(UiColor({shade, shade, shade, alpha[i]}));
-                }
+                if (!control.focus) control.focus = compositor.CreateColorBrush();
+                control.focus.Color(UiColor(description.ink));
+                control.shape.StrokeBrush(control.focus);
             }
-            control.focus.Color(UiColor(description.ink));
-            control.shape.StrokeBrush(description.focused ? control.focus.as<CompositionBrush>() : control.highlight.as<CompositionBrush>());
+            else control.shape.StrokeBrush(impl->highlight);
             control.shape.StrokeThickness((description.focused ? 1.5f : 1.f) * scale);
             const bool hasRail = description.track.bottom > description.track.top &&
                 description.track.right > description.track.left;
@@ -651,6 +715,14 @@ namespace Cards
             }
             control.previous = description; control.hasPrevious = true;
             control.scale = scale; control.dark = dark;
+            if (control.RestingCell() && !control.atlasBound) impl->syncTiles = true;
+        }
+        if (grid.origins.size() != oldCount) impl->gridDirty = true;
+        if (grid.origins.empty() && impl->atlas.Scene())
+        {
+            impl->atlas.Release();
+            impl->spareCell.Release();
+            impl->atlasSource = nullptr;
         }
         std::erase_if(impl->controls, [&](const auto& entry)
         {
@@ -666,17 +738,69 @@ namespace Cards
         if (!source) return false;
         auto& stats = GlassRenderStats();
         stats.lastControlRefresh = 0;
-        const auto now = std::chrono::steady_clock::now();
+        const bool rebuild = impl->gridDirty || !impl->atlas.Scene() || impl->atlasSource != source;
+        bool surfaceChanged = false;
+        // The host budgets background refreshes. Every lens in one submission
+        // must sample the same scene, including a cell returning from hover.
+        if (!impl->grid.origins.empty() && (rebuild || impl->atlasRevision != revision))
+        {
+            RenderMeasure measure(stats.controlUs, stats.controlCount);
+            ++stats.lastControlRefresh;
+            const auto oldSurface = impl->atlas.Handle();
+            if (!impl->atlas.RenderCells(graphics, device, source, impl->grid))
+            {
+                ClearBackdrop();
+                return false;
+            }
+            surfaceChanged = oldSurface != impl->atlas.Handle();
+            impl->atlasSource = source;
+            impl->atlasRevision = revision;
+        }
+        // Detach returning cells before lending their surface to another
+        // date, even when the pointer crosses the grid in reverse ID order.
+        if (!impl->grid.origins.empty() && (impl->syncTiles || surfaceChanged))
+        {
+            for (auto& [id, pointer] : impl->controls)
+            {
+                auto& control = *pointer;
+                if (control.tile < 0) continue;
+                const auto tile = impl->grid.Tile(control.tile);
+                const bool moved = tile.x != control.boundOrigin.x || tile.y != control.boundOrigin.y;
+                // Moving a sample on the parent scene does not move its slot.
+                if (!control.tileBrush || moved || surfaceChanged)
+                {
+                    const bool create = !control.tileBrush;
+                    if (create)
+                    {
+                        control.tileBrush = compositor.CreateSurfaceBrush(impl->atlas.Handle());
+                        control.tileBrush.Stretch(CompositionStretch::None);
+                        control.tileBrush.HorizontalAlignmentRatio(0);
+                        control.tileBrush.VerticalAlignmentRatio(0);
+                    }
+                    else if (surfaceChanged) control.tileBrush.Surface(impl->atlas.Handle());
+                    if (create || moved) control.tileBrush.Offset({-tile.x, -tile.y});
+                    control.boundOrigin = tile;
+                    ++stats.tileViewChanges;
+                }
+                if (!control.RestingCell() || control.atlasBound) continue;
+                control.lens.Brush(control.tileBrush);
+                control.atlasBound = true;
+                if (control.refraction.Scene())
+                {
+                    if (!impl->spareCell.Scene()) std::swap(control.refraction, impl->spareCell);
+                    else control.refraction.Release();
+                }
+                control.sourceBitmap = nullptr;
+                control.lensDirty = true;
+            }
+        }
         for (auto& [id, pointer] : impl->controls)
         {
             auto& control = *pointer;
-            if (!control.lensDirty && control.sourceBitmap == source &&
-                control.sourceRevision == revision && control.refraction.Scene()) continue;
             const auto& d = control.previous;
-            // Cells retain their individual optics and state. Bound their source
-            // refresh even when a foreground paint bypasses the host sampler.
-            if (d.kind == GlassControl::Kind::Cell && control.refraction.Scene() &&
-                now - control.cellRefreshed < std::chrono::nanoseconds(1'000'000'000 / 30)) continue;
+            if (control.RestingCell()) continue;
+            if (!control.lensDirty && control.sourceBitmap == source && control.sourceRevision == revision &&
+                control.refraction.Scene()) continue;
             RenderMeasure measure(stats.controlUs, stats.controlCount);
             ++stats.lastControlRefresh;
             const float scale = control.scale;
@@ -692,6 +816,8 @@ namespace Cards
                 thumb ? (4.f + 4.f * hover + 10.f * press) : (24.f + 10.f * press);
             const float depth = thumb ? (.4f + .6f * press) : (.5f + .5f * press);
             const float dispersion = thumb ? (.35f * hover + press) : (.65f + .35f * press);
+            if (control.tile >= 0 && !control.refraction.Scene() && impl->spareCell.Scene())
+                std::swap(control.refraction, impl->spareCell);
             if (!control.refraction.Render(graphics, device, source,
                 D2D1::Matrix3x2F::Translation(-d.bounds.left * scale, -d.bounds.top * scale),
                 static_cast<int>(std::ceil((d.bounds.right - d.bounds.left) * scale)),
@@ -699,12 +825,14 @@ namespace Cards
                 d.radius * scale, height * scale, amount * scale, blur * scale, scale, control.dark, &d,
                 depth, dispersion)) return false;
             control.lens.Brush(control.refraction.Brush(compositor));
+            control.atlasBound = false;
             if (control.sample) control.sample.IsVisible(false);
             control.sourceRevision = revision;
             control.sourceBitmap = source;
             control.lensDirty = false;
-            if (cell) control.cellRefreshed = now;
         }
+        impl->gridDirty = false;
+        impl->syncTiles = false;
         return true;
     }
 
@@ -719,8 +847,16 @@ namespace Cards
                 if (control.sample) control.sample.IsVisible(control.previous.pressed);
             }
             catch (...) {}
+            control.tileBrush = nullptr;
             control.refraction.Release(); control.sourceRevision = 0;
-            control.sourceBitmap = nullptr; control.lensDirty = true; control.cellRefreshed = {};
+            control.atlasBound = false;
+            control.sourceBitmap = nullptr; control.lensDirty = true;
         }
+        impl->atlas.Release();
+        impl->spareCell.Release();
+        impl->atlasSource = nullptr;
+        impl->atlasRevision = 0;
+        impl->gridDirty = true;
+        impl->syncTiles = true;
     }
 }

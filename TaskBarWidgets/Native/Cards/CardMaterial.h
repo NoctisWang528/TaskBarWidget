@@ -8,10 +8,12 @@
 namespace Cards
 {
     struct BackdropFrame;
-    // Owned by the card thread; counts actual effect renders, including paints.
+    // Owned by the card thread. Count optical passes, including paints.
+    // A shared calendar atlas counts once, plus any interactive lenses.
     struct GlassRenderStatistics
     {
         uint64_t cardUs{}, cardCount{}, controlUs{}, controlCount{}, lastControlRefresh{};
+        uint64_t tileViewChanges{}; // Surface/offset binding changes, independent of optical refreshes.
     };
     GlassRenderStatistics& GlassRenderStats();
     // A slight white lift in both themes; clear glass must not become a black panel.

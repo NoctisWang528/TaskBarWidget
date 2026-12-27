@@ -555,6 +555,7 @@ void TestLiquidGlassRendering(Cards::Graphics& graphics,
     winrt::Windows::UI::Composition::Compositor const& compositor,
     winrt::Windows::UI::Composition::CompositionGraphicsDevice const& device);
 void MeasureCardPerformance(const wchar_t* outputPath);
+void MeasureCalendarLenses(const wchar_t* outputPath);
 void MeasureCardHost(const wchar_t* outputPath, bool resident, bool naturalExpiry);
 void TestCardSurfaceIsolation(Cards::Graphics& graphics,
     winrt::Windows::UI::Composition::Compositor const& compositor,
@@ -1539,9 +1540,10 @@ int wmain(int argc, wchar_t** argv)
             winrt::uninit_apartment();
             return 0;
         }
-        if (argc == 3 && wcscmp(argv[1], L"--measure-cards") == 0)
+        if (argc == 3 && (wcscmp(argv[1], L"--measure-cards") == 0 || wcscmp(argv[1], L"--measure-lenses") == 0))
         {
-            MeasureCardPerformance(argv[2]);
+            if (wcscmp(argv[1], L"--measure-lenses") == 0) MeasureCalendarLenses(argv[2]);
+            else MeasureCardPerformance(argv[2]);
             std::cout << "Isolated card resource measurement written.\n";
             appRuntime.Reset();
             winrt::uninit_apartment();

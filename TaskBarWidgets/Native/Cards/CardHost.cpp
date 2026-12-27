@@ -190,7 +190,7 @@ namespace Cards
         std::wstring backdropStage{ L"inactive" };
         HRESULT backdropLastResult{ S_OK };
         bool groupMoving{};
-        std::chrono::steady_clock::time_point controlGlassRefreshed{};
+        std::chrono::steady_clock::time_point nextControlFrame{};
         float groupOffset{}, groupFrom{}, groupTo{}, groupDistance{};
         int groupDuration{240};
         // Animation time advances from the first rendered frame, at most a few
@@ -403,7 +403,7 @@ namespace Cards
         void ConfigureBackdrop(bool scheduleTick = true);
         void BackdropTick();
         void FinishBackdropTick();
-        bool RenderLiveGlass(bool refreshControls);
+        bool RenderLiveGlass(bool settle = false);
         void UpdateEnvironment(bool force);
         void RefreshSnapshot(const Protocol::Changes& changes);
         void OnTask();
@@ -609,6 +609,7 @@ namespace Cards
         FinishBackdropTick();
         if (backdropTimer) CancelWaitableTimer(backdropTimer);
         backdropTimerArmed = false;
+        nextControlFrame = {};
         backdropRetryAt = 0;
         // Stop acquiring before restoring any HWND to the captured desktop.
         const bool hadCapture = backdrop.Running() || backdrop.ResourcesRetained();
@@ -929,12 +930,7 @@ namespace Cards
             if (!backdrop.Running()) { FailBackdrop(backdrop.Diagnostic(), backdrop.LastResult()); return; }
             // Render the cached frame even without a new desktop present: bounds,
             // control hover and popup animation can change independently of pixels.
-            // Keep ticking after the last change so a throttled control lens
-            // catches up even when no new desktop frame arrives.
-            const bool refreshControls = backdropTickStarted - controlGlassRefreshed >=
-                std::chrono::nanoseconds(1'000'000'000 / 60);
-            if (refreshControls) controlGlassRefreshed = backdropTickStarted;
-            if (!RenderLiveGlass(refreshControls)) return;
+            if (!RenderLiveGlass()) return;
             FinishBackdropTick();
         }
         const auto interval = groupMoving ? groupFrameInterval :
@@ -971,7 +967,7 @@ namespace Cards
         }
     }
 
-    bool CardHost::Impl::RenderLiveGlass(bool refreshControls)
+    bool CardHost::Impl::RenderLiveGlass(bool settle)
     {
         if (backdrop.Settling())
         {
@@ -986,6 +982,13 @@ namespace Cards
             UpdateBackdropDiagnostics(L"waiting-first-frame", backdrop.LastResult());
             return true;
         }
+        // Keep one cadence for controls, in motion and at rest. Advance from the
+        // deadline so timer jitter at 60/120 Hz doesn't discard every other frame.
+        constexpr auto period = std::chrono::nanoseconds(1'000'000'000 / 60);
+        const auto now = std::chrono::steady_clock::now();
+        const bool refreshControls = settle || now + std::chrono::milliseconds(1) >= nextControlFrame;
+        if (refreshControls)
+            nextControlFrame = (settle || now >= nextControlFrame + period ? now : nextControlFrame) + period;
         for (auto& [kind, card] : cards)
             if (card->Visible() && card->HasLiquidGlass() && !card->RenderBackdrop(frame, refreshControls))
             {
@@ -1185,11 +1188,7 @@ namespace Cards
         auto now = std::chrono::steady_clock::now();
         if (backdrop.Running())
         {
-            // Card glass follows every frame; the many small control lenses
-            // refresh at a bounded rate and catch up when motion settles.
-            const bool refreshControls = t >= 1 || now - controlGlassRefreshed >= std::chrono::milliseconds(33);
-            if (refreshControls) controlGlassRefreshed = now;
-            RenderLiveGlass(refreshControls);
+            RenderLiveGlass(t >= 1);
             now = std::chrono::steady_clock::now();
         }
         if (t >= 1) { StopGroupMotion(true); return; }
