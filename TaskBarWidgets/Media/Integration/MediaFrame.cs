@@ -1,4 +1,4 @@
-using System.IO;
+using System.Buffers;
 using System.Text.Json;
 using TaskbarLyrics.App;
 
@@ -119,35 +119,19 @@ internal sealed record MediaFrame(
     internal MediaFrame WithConnectionDelta(MediaStyleFrame? style, MediaCoverFrame? cover) =>
         this with { style = style, cover = cover };
 
-    internal bool StateEquals(MediaFrame other) =>
-        version == other.version &&
-        type == other.type &&
-        renderVersion == other.renderVersion &&
-        string.Equals(sourceId, other.sourceId, StringComparison.Ordinal) &&
-        isPlaying == other.isPlaying &&
-        hasMedia == other.hasMedia &&
-        isBrowser == other.isBrowser &&
-        string.Equals(trackId, other.trackId, StringComparison.Ordinal) &&
-        lyrics == other.lyrics &&
-        style == other.style &&
-        cover == other.cover &&
-        browser == other.browser &&
-        spectrumTuning == other.spectrumTuning &&
-        spectrum.SequenceEqual(other.spectrum);
-
-    internal bool SemanticEquals(MediaFrame other) =>
-        version == other.version &&
-        type == other.type &&
-        renderVersion == other.renderVersion &&
-        string.Equals(sourceId, other.sourceId, StringComparison.Ordinal) &&
-        isPlaying == other.isPlaying &&
-        hasMedia == other.hasMedia &&
-        isBrowser == other.isBrowser &&
-        string.Equals(trackId, other.trackId, StringComparison.Ordinal) &&
-        style == other.style &&
-        cover == other.cover &&
-        browser == other.browser &&
-        spectrumTuning == other.spectrumTuning;
+    internal bool SemanticEquals(in MediaPresentationInput input) =>
+        version == MediaProtocol.Version &&
+        type == "frame" &&
+        renderVersion == MediaProtocol.RenderVersion &&
+        string.Equals(sourceId, input.Snapshot.SourceAppUserModelId, StringComparison.Ordinal) &&
+        isPlaying == input.Snapshot.IsPlaying &&
+        hasMedia == (input.Snapshot.Track is not null) &&
+        isBrowser == input.IsBrowser &&
+        string.Equals(trackId, input.TrackId, StringComparison.Ordinal) &&
+        style == input.Style &&
+        cover == input.Cover &&
+        browser == input.Browser &&
+        spectrumTuning == input.SpectrumTuning;
 }
 
 internal sealed record CardFrame(
@@ -160,22 +144,28 @@ internal sealed record CardFrame(
     MediaStyleFrame style,
     JsonElement nativeAppearance)
 {
-    internal bool StateEquals(CardFrame other) =>
-        renderVersion == other.renderVersion &&
-        string.Equals(trackId, other.trackId, StringComparison.Ordinal) &&
-        available == other.available &&
-        isPlaying == other.isPlaying &&
-        lyrics == other.lyrics &&
-        style == other.style &&
-        NativeAppearanceJson.Equivalent(nativeAppearance, other.nativeAppearance);
+    internal bool StateEquals(in MediaPresentationInput input, bool cardAvailable, MediaLyricsFrame cardLyrics) =>
+        renderVersion == MediaProtocol.RenderVersion &&
+        string.Equals(trackId, input.TrackId, StringComparison.Ordinal) &&
+        available == cardAvailable &&
+        isPlaying == input.Snapshot.IsPlaying &&
+        lyrics == cardLyrics &&
+        style == input.Style &&
+        NativeAppearanceJson.Equivalent(nativeAppearance, NativeAppearanceJson.AsObject(input.NativeAppearance));
 }
 
 internal static class NativeAppearanceJson
 {
+    [ThreadStatic] private static ArrayBufferWriter<byte>? _buffer;
+    [ThreadStatic] private static Utf8JsonWriter? _writer;
+
     internal static JsonElement Empty { get; } = CreateEmpty();
 
-    internal static JsonElement Normalize(JsonElement value) =>
-        value.ValueKind == JsonValueKind.Object ? value.Clone() : Empty;
+    // Borrow only for synchronous comparison. Retained frames always own a clone.
+    internal static JsonElement AsObject(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Object ? value : Empty;
+
+    internal static JsonElement Normalize(JsonElement value) => AsObject(value).Clone();
 
     internal static bool Equivalent(JsonElement left, JsonElement right)
     {
@@ -184,17 +174,34 @@ internal static class NativeAppearanceJson
             return left.ValueKind == right.ValueKind && left.GetRawText() == right.GetRawText();
         }
 
-        using var leftBuffer = new MemoryStream();
-        using var rightBuffer = new MemoryStream();
-        using (var leftWriter = new Utf8JsonWriter(leftBuffer))
+        if (!left.EnumerateObject().MoveNext() && !right.EnumerateObject().MoveNext()) return true;
+
+        // Keep WriteTo's escape normalization, property order and exact number tokens.
+        // Flush before resetting so both documents occupy adjacent spans in one buffer.
+        var buffer = _buffer ??= new ArrayBufferWriter<byte>(1024);
+        var writer = _writer ??= new Utf8JsonWriter(buffer);
+        try
         {
-            left.WriteTo(leftWriter);
+            left.WriteTo(writer);
+            writer.Flush();
+            var split = buffer.WrittenCount;
+            writer.Reset();
+            right.WriteTo(writer);
+            writer.Flush();
+            var bytes = buffer.WrittenSpan;
+            return bytes[..split].SequenceEqual(bytes[split..]);
         }
-        using (var rightWriter = new Utf8JsonWriter(rightBuffer))
+        finally
         {
-            right.WriteTo(rightWriter);
+            writer.Reset();
+            buffer.Clear();
+            // An unusually large settings payload must not set the steady-state size.
+            if (buffer.Capacity > 8192)
+            {
+                _writer = null;
+                _buffer = null;
+            }
         }
-        return leftBuffer.ToArray().AsSpan().SequenceEqual(rightBuffer.ToArray());
     }
 
     private static JsonElement CreateEmpty()

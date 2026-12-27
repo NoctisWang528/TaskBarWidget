@@ -3,10 +3,11 @@ using TaskBarWidgets.Media.Integration;
 using TaskbarLyrics.App;
 using TaskbarLyrics.Core.Models;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace TaskBarWidgets.Media.Tests;
 
-public sealed class MediaPresentationStateTests
+public sealed class MediaPresentationStateTests(ITestOutputHelper output)
 {
     [Fact]
     public void UnchangedStateDoesNotPublishOrAdvanceRevision()
@@ -93,6 +94,87 @@ public sealed class MediaPresentationStateTests
         Assert.Equal(first.Frame.revision, changed.Frame.revision);
         Assert.Equal(first.Card.revision + 1, changed.Card.revision);
         Assert.Equal("Segoe UI", changed.Card.nativeAppearance.GetProperty("fontFamily").GetString());
+    }
+
+    [Fact]
+    public void CardOwnsTheAppearanceAndIgnoresEquivalentEscapesUntilCleared()
+    {
+        var input = CreateInput();
+        var state = new MediaPresentationState();
+        using (var document = JsonDocument.Parse("""{"fontFamily":"宋体","size":12}"""))
+        {
+            state.Apply(input with { NativeAppearance = document.RootElement });
+        }
+
+        var card = state.CurrentCard!;
+        Assert.Equal("宋体", card.nativeAppearance.GetProperty("fontFamily").GetString());
+        using var escaped = JsonDocument.Parse("""{ "fontFamily": "\u5b8b\u4f53", "size":12 }""");
+        var repeated = state.Apply(input with { NativeAppearance = escaped.RootElement });
+        Assert.Same(card, repeated.Card);
+        Assert.False(repeated.CardFrameChanged);
+
+        var cleared = state.Apply(input with { NativeAppearance = default });
+        Assert.False(cleared.MediaFrameChanged);
+        Assert.True(cleared.CardFrameChanged);
+        Assert.Equal(card.revision + 1, cleared.Card.revision);
+        Assert.Equal("{}", cleared.Card.nativeAppearance.GetRawText());
+        using var invalid = JsonDocument.Parse("[1,2]");
+        Assert.Same(cleared.Card, state.Apply(input with { NativeAppearance = invalid.RootElement }).Card);
+    }
+
+    [Fact]
+    public void ProjectedCardLyricsFollowSceneAndProgressIndependently()
+    {
+        var state = new MediaPresentationState();
+        var input = CreateInput();
+        input = input with { Lyrics = input.Lyrics with { scene = "spectrum" } };
+        var initial = state.Apply(input);
+        Assert.Equal("lyrics", initial.Card.lyrics.scene);
+        Assert.Same(initial.Card, state.Apply(input).Card);
+
+        input = input with { CardScene = LyricsPresentationScene.Message };
+        var message = state.Apply(input);
+        Assert.Same(initial.Frame, message.Frame);
+        Assert.Equal(initial.Card.revision + 1, message.Card.revision);
+        Assert.Equal("message", message.Card.lyrics.scene);
+
+        var advanced = state.Apply(input with { Lyrics = input.Lyrics with { wordScanProgress = 0.8 } });
+        Assert.False(advanced.SemanticFrameChanged);
+        Assert.Equal(0.8, advanced.Card.lyrics.wordScanProgress);
+        Assert.Equal("message", advanced.Card.lyrics.scene);
+        Assert.Equal("spectrum", advanced.Frame.lyrics.scene);
+    }
+
+    [Fact]
+    public void SnapshotsOwnBarsAndOnlySpectrumTicksClampThem()
+    {
+        var state = new MediaPresentationState();
+        float[] bars = [-1f, 2f, float.NaN, -0f];
+        Assert.Null(state.UpdateSpectrum(bars));
+        var input = CreateInput() with { Spectrum = bars };
+        var initial = state.Apply(input);
+        Assert.NotSame(bars, initial.Frame.spectrum);
+        Assert.Equal(-1f, initial.Frame.spectrum[0]);
+        Assert.Same(initial.Frame, state.Apply(input).Frame);
+
+        var tick = state.UpdateSpectrum(bars)!;
+        Assert.NotSame(bars, tick.spectrum);
+        Assert.Equal([0f, 1f, float.NaN, -0f], tick.spectrum);
+        Assert.Null(state.UpdateSpectrum(new List<float> { -3f, 4f, float.NaN, 0f }));
+        bars[0] = 0.25f;
+        var changed = state.Apply(input);
+        Assert.False(changed.SemanticFrameChanged);
+        Assert.Same(initial.Card, changed.Card);
+        Assert.Equal(tick.revision + 1, changed.Frame.revision);
+        Assert.Equal(0f, tick.spectrum[0]);
+        Assert.Equal(-1f, initial.Frame.spectrum[0]);
+
+        var lyric = state.Apply(input with { Lyrics = input.Lyrics with { progress = 0.9 } });
+        Assert.NotSame(changed.Frame.spectrum, lyric.Frame.spectrum);
+        bars[0] = 0.75f;
+        Assert.Equal(0.25f, lyric.Frame.spectrum[0]);
+        Assert.Empty(state.UpdateSpectrum([])!.spectrum);
+        Assert.Null(state.UpdateSpectrum([]));
     }
 
     [Fact]
@@ -237,6 +319,56 @@ public sealed class MediaPresentationStateTests
         Assert.NotNull(mediaFrames[0].cover);
         Assert.Same(retainedCard, Assert.Single(cardFrames));
         Assert.Equal(progressed.Frame.revision, mediaFrames[0].revision);
+    }
+
+    [Fact]
+    public void RepeatedFramesAvoidTemporarySnapshotsAndSpectrumIterators()
+    {
+        using var document = JsonDocument.Parse("""{"fontFamily":"宋体","fontSize":15,"fontItalic":false}""");
+        float[] low = new float[32];
+        float[] high = new float[32];
+        high[0] = 0.75f;
+        var input = CreateInput() with { NativeAppearance = document.RootElement.Clone(), Spectrum = low };
+        var advanced = input with { Lyrics = input.Lyrics with { progress = 0.8, wordScanProgress = 0.75 } };
+        var state = new MediaPresentationState();
+        var first = state.Apply(input);
+        var borrowed = input with { NativeAppearance = document.RootElement };
+        var idle = BytesPerCall(_ => state.Apply(borrowed));
+        var idleSpectrum = BytesPerCall(_ => state.UpdateSpectrum(low));
+
+        // Reproduce the old temporary records and second revision copies on lyric changes.
+        var oldLyrics = BytesPerCall(i =>
+        {
+            var next = i % 2 == 0 ? advanced : input;
+            var frame = first.Frame with { lyrics = next.Lyrics, spectrum = next.Spectrum.ToArray() };
+            var card = first.Card with { lyrics = LyricsPresentationCalculator.ForCard(next.Lyrics, next.CardScene) };
+            GC.KeepAlive(frame with { revision = i });
+            GC.KeepAlive(card with { revision = i });
+        });
+        var lyrics = BytesPerCall(i => state.Apply(i % 2 == 0 ? advanced : input));
+
+        var oldSpectrum = BytesPerCall(i =>
+        {
+            var bars = i % 2 == 0 ? high : low;
+            var normalized = bars.Select(value => Math.Clamp(value, 0f, 1f)).ToArray();
+            GC.KeepAlive(first.Frame with { revision = i, spectrum = normalized });
+        });
+        var spectrum = BytesPerCall(i => state.UpdateSpectrum(i % 2 == 0 ? high : low));
+        output.WriteLine($"B/call idle {idle}, idle spectrum {idleSpectrum}, " +
+            $"lyrics {oldLyrics} -> {lyrics}, spectrum {oldSpectrum} -> {spectrum}");
+        Assert.InRange(idle, 0, 16);
+        Assert.InRange(idleSpectrum, 0, 16);
+        Assert.True(lyrics > 0 && lyrics < oldLyrics);
+        Assert.True(spectrum > 0 && spectrum < oldSpectrum);
+    }
+
+    private static long BytesPerCall(Action<int> operation)
+    {
+        for (var i = 0; i < 32; i++) operation(i);
+        const int iterations = 512;
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < iterations; i++) operation(i);
+        return (GC.GetAllocatedBytesForCurrentThread() - start) / iterations;
     }
 
     private static MediaPresentationInput CreateInput()
