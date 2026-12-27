@@ -275,6 +275,9 @@ public sealed partial class SettingsWindow
                 throw new InvalidOperationException("Second global Apply did not acknowledge the preserved draft.");
             if (await window.ReadPeripheralDiagnosticsReportAsync() != diagnosticReport || diagnosticReads != 1)
                 throw new InvalidOperationException("Diagnostic export did not read the report as string content.");
+            if (page.Lookup is not { IsEnabled: true } || AutomationProperties.GetName(page.Lookup).Length == 0 ||
+                !File.Exists(Path.Combine(AppContext.BaseDirectory, PeripheralLookupFile)))
+                throw new InvalidOperationException("The offline compatibility lookup is missing or inaccessible.");
             if (page.Export is null || AutomationProperties.GetName(page.Export).Length == 0)
                 throw new InvalidOperationException("Diagnostic export button is missing its accessible name.");
             if (page.Refresh is not { IsEnabled: true } || AutomationProperties.GetName(page.Refresh).Length == 0)
@@ -310,6 +313,9 @@ public sealed partial class SettingsWindow
                 window._root.UpdateLayout();
                 var supportPng = Path.Combine(outputDirectory, $"settings-peripheral-support-{theme.ToString().ToLowerInvariant()}-{width}.png");
                 await UiLayoutProbe.CaptureAsync(window._root, supportPng);
+                if (page.Lookup.ActualWidth <= 0 || page.Lookup.ActualHeight <= 0 ||
+                    page.Lookup.TransformToVisual(page.Export).TransformPoint(new Windows.Foundation.Point()).X + page.Lookup.ActualWidth > 0)
+                    throw new InvalidOperationException("Compatibility lookup must fit beside diagnostic export.");
                 layouts.Add(new { requestedPhysicalWidth = width, theme = theme.ToString(), mode = window.PeripheralDraft.Mode,
                     rowCount = page.Rows.Count, rowWidth = row.ActualWidth, modeWidth = page.Mode.ActualWidth,
                     readingColumns = partsGrid.ColumnDefinitions.Count, png, devicesPng, supportPng, systemBackdropCaptured = false });
@@ -376,6 +382,8 @@ public sealed partial class SettingsWindow
             await pending;
             if (!ReferenceEquals(session.Snapshot, oldSnapshot) || page.Rows.Count != 3 || page.Refresh.IsEnabled || page.Status.Text == beforeError)
                 throw new InvalidOperationException("A disconnected request overwrote the last peripheral snapshot.");
+            if (!page.Lookup.IsEnabled || page.Export.IsEnabled)
+                throw new InvalidOperationException("Only local lookup should remain available while disconnected.");
             window.OnConnectionChanged(true);
             await WaitPeripheralProbeAsync(() => session.SubscriptionConfirmed && !session.Reading && subscriptions == 2);
             session.Timer.Stop();
@@ -414,6 +422,7 @@ public sealed partial class SettingsWindow
                 snapshotOrderPreserved = true, unchangedDropSkipped = true, deferredDropRebased = true, lateDropIgnored = true,
                 newerEditPreserved = true, noPollingRebuild = true, unknownBatteryPreserved = true,
                 aliasMigrationPreserved = true, aliasRowsDeduplicated = true, diagnosticReportRead = true, savePickerNotOpened = true,
+                offlineLookupAvailable = true, browserLaunched = false,
                 disconnectCallbacksIgnored = true, leaveCallbacksIgnored = true, unsubscribedOnLeave = true,
                 realHardwareOrSettingsTouched = false, probeActivated = activated, layouts, narrowPng, errorPng, emptyPng };
         }

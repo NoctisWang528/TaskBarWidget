@@ -93,6 +93,7 @@ try {
         Invoke-BuildCommand 'publish-media' 'dotnet' (@('publish', 'Media/TaskBarWidgets.Media.csproj', '-c', $Configuration, '-r', 'win-x64', '--self-contained', 'false', '-o', (Join-Path $appDirectory 'Media'), '-p:BuildInParallel=false', '--verbosity', 'minimal') + $managedVersion)
         Invoke-BuildCommand 'publish-peripheral-host' 'dotnet' (@('publish', 'PeripheralHost/TaskBarWidgets.PeripheralHost.csproj', '-c', $Configuration, '-r', 'win-x64', '--self-contained', 'false', '-o', (Join-Path $appDirectory 'Media/PeripheralHost'), '-p:BuildInParallel=false', '--verbosity', 'minimal') + $managedVersion)
         Invoke-BuildCommand 'publish-ui' 'dotnet' (@('publish', 'UI/TaskBarWidgets.UI.csproj', '-c', $Configuration, '-r', 'win-x64', '--self-contained', 'false', '-o', (Join-Path $appDirectory 'UI'), '-p:BuildInParallel=false', '--verbosity', 'minimal') + $managedVersion)
+        Invoke-BuildCommand 'peripheral-lookup' 'python' @('-B', 'scripts/export-peripheral-browser.py', '--output', (Join-Path $appDirectory 'UI/peripheral-compatibility.html'))
         # WinUI loads native DLLs from its own process directory, not the native owner's directory.
         $uiInstallation = $installation
         if (-not $uiInstallation) {

@@ -69,7 +69,7 @@
 
 [查看 CSV 清单](TaskBarWidgets/docs/peripheral-compatibility.csv) · [下载 JSON 清单](TaskBarWidgets/docs/peripheral-compatibility.json) · [适配与验证说明](TaskBarWidgets/docs/外设电量.md) · [资料来源](TaskBarWidgets/scripts/data/README.md)
 
-清单按协议记录统计。同一设备可能有多条记录，接收器也可能对应多个产品。附有证据的记录才代表对应场景下的实测结果。也可以[导出离线查询页](#从源码构建与验证)，输入型号、协议名称，或直接粘贴 `HID\VID_3151&PID_402D` 这样的 Windows 硬件 ID。
+清单按协议记录统计。同一设备可能有多条记录，接收器也可能对应多个产品。附有证据的记录才代表对应场景下的实测结果。在「快捷卡片 → 外设电量 → 设备支持与诊断」点**查询兼容性**，即可在浏览器打开随程序附带的离线清单。可输入型号、协议名称，或直接粘贴 `HID\VID_3151&PID_402D` 这样的 Windows 硬件 ID。
 
 ## 快捷卡片
 

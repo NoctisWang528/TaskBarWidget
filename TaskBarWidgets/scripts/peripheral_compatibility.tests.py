@@ -3,6 +3,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 import runpy
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ from peripheral_compatibility_vigil import _identity_pairs
 
 SCRIPT = Path(__file__).with_name("generate-peripheral-compatibility.py")
 GEN = runpy.run_path(str(SCRIPT))
+BROWSER = runpy.run_path(str(SCRIPT.with_name("export-peripheral-browser.py")))
 
 
 class InventoryTests(unittest.TestCase):
@@ -37,6 +39,24 @@ class InventoryTests(unittest.TestCase):
                                              "status", "hardwareValidated", "hardwareEvidence", "limit"])
         self.assertEqual(list(reader), [{k: str(v) for k, v in row.items()} for row in self.rows])
         self.assertEqual(json.loads(output["peripheral-compatibility.json"]), self.data)
+
+    def test_offline_browser_preserves_all_records_and_only_inert_source_text(self):
+        for data in [self.data, {
+            "schemaVersion": 2, "devices": [{"name": '</script><script>alert("x")</script>&'}],
+            "hardwareChecks": [{"evidence": "测试"}],
+        }]:
+            page = BROWSER["render"](data)
+            block = re.search(r'<script type="application/json" id="inventory">(.*?)</script>', page, re.S)
+            self.assertIsNotNone(block)
+            self.assertNotIn("<", block[1])
+            self.assertEqual(json.loads(block[1]), {
+                "devices": data["devices"], "hardwareChecks": data["hardwareChecks"],
+                "vigilWatt": {"rules": data.get("vigilWatt", {}).get("rules", [])}})
+            self.assertEqual(page.count("</script>"), 2)
+            self.assertIn("default-src 'none'", page)
+            self.assertNotIn("__INVENTORY_JSON__", page)
+        with self.assertRaises(ValueError):
+            BROWSER["render"]({"schemaVersion": 3})
 
     def test_unknown_database_and_invalid_table_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

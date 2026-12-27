@@ -165,7 +165,7 @@ Mica 的“自定义 Mica”开关默认开启，浅色、深色各有“中性�
 
 AirPods 和已登记 Beats 型号的广播电量估算默认开启，可在此页关闭，无需额外驱动。左右耳和充电盒分别显示约10%一档的估算值；已实测 AirPods Pro 2 USB-C。读取依赖附近广播和型号匹配，不能保证同型号邻近设备的身份归属；没有有效读数的分量显示“—”，打开盒盖有助于读取。BlackShark V2 HS 在接收器仍插着时也能识别耳机关机，按断连隐藏设置移除并在开机后恢复。
 
-采集支持 Windows 暴露的电量、标准 BLE Battery Service、明确适配的 HID／厂商协议及手柄接口。已读取的实机包括 G502 X LIGHTSPEED、BlackShark V2 HS、ROG 夜魔和小米耳夹式耳机；夜魔有线和接收器只有在身份能够证明一致时才合并。HeadsetControl 扩展默认关闭，可按需启用。可在 [CSV 清单](docs/peripheral-compatibility.csv) 中检索，或在产品目录运行 `python -B scripts/export-peripheral-browser.py` 生成中英离线查询页。可粘贴 Windows 硬件 ID，按来源、协议和实测证据筛选。具体型号与限制见[外设电量说明](docs/外设电量.md)和[兼容清单](docs/peripheral-compatibility.csv)。
+采集支持 Windows 暴露的电量、标准 BLE Battery Service、明确适配的 HID／厂商协议及手柄接口。已读取的实机包括 G502 X LIGHTSPEED、BlackShark V2 HS、ROG 夜魔和小米耳夹式耳机；夜魔有线和接收器只有在身份能够证明一致时才合并。HeadsetControl 扩展默认关闭，可按需启用。点击「查询兼容性」在浏览器打开随程序分发的离线清单，无需连接采集服务。也可在产品源码目录运行 `python -B scripts/export-peripheral-browser.py` 生成中英离线查询页。可粘贴 Windows 硬件 ID，按来源、协议和实测证据筛选。具体型号与限制见[外设电量说明](docs/外设电量.md)和[兼容清单](docs/peripheral-compatibility.csv)。
 
 数据由后台共享服务采集，卡片和设置只读取快照。常规活跃轮询为60秒，后台保温为5分钟，失败逐步退避；设备既不用于任务栏也不用于启用的卡片时停止主动查询，设置页打开期间临时读取。隐藏卡片不运行电量动画。
 

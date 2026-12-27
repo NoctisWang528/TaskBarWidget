@@ -45,6 +45,7 @@ public sealed partial class SettingsWindow
         public JsonObject Snapshot { get; set; } = new();
         public Button? Refresh { get; set; }
         public Button? Export { get; set; }
+        public Button? Lookup { get; set; }
         public string[] Order = [];
         public int ConnectedCount;
         public bool RowsPending, RefreshQueued;
@@ -118,7 +119,14 @@ public sealed partial class SettingsWindow
         AutomationProperties.SetAutomationId(page.Export, "peripheral-battery-export-diagnostics");
         AutomationProperties.SetName(page.Export, "导出外设电量诊断");
         page.Export.IsEnabled = !_peripheralDiagnosticsExporting && (_connection.IsConnected || ProbeRequestHandler is not null);
-        extensions.Children.Add(page.Export);
+        page.Lookup = ActionButton("查询兼容性", () => OpenPeripheralLookupAsync(page));
+        AutomationProperties.SetAutomationId(page.Lookup, "peripheral-battery-lookup");
+        AutomationProperties.SetName(page.Lookup, "在浏览器中离线查询外设兼容性");
+        ToolTipService.SetToolTip(page.Lookup, "按型号或硬件 ID 查询，使用本机浏览器，无需联网。");
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        tools.Children.Add(page.Lookup);
+        tools.Children.Add(page.Export);
+        extensions.Children.Add(tools);
         var attribution = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 0, 4, 0) };
         attribution.Inlines.Add(new Run { Text = "协议支持：" });
         var project = new Hyperlink { NavigateUri = new Uri("https://github.com/evren-oct/vigil-watt") };
@@ -247,6 +255,30 @@ public sealed partial class SettingsWindow
                 else if (_peripheralPage is { } view) UpdatePeripheralStatus(view);
             }
         }
+    }
+
+    private const string PeripheralLookupFile = "peripheral-compatibility.html";
+
+    private async Task OpenPeripheralLookupAsync(PeripheralBatteryPage page)
+    {
+        if (_closed || page.Lookup is not { IsEnabled: true } button || _peripheralPage != page) return;
+        button.IsEnabled = false;
+        try
+        {
+            // Only open our bundled, static index. Never pass an inventory, query or IPC path to the shell.
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(Path.Combine(AppContext.BaseDirectory, PeripheralLookupFile));
+            if (_closed || _peripheralPage != page || await Launcher.LaunchFileAsync(file)) return;
+        }
+        catch (FileNotFoundException)
+        {
+            if (!_closed && _peripheralPage == page)
+                ShowError("未找到离线查询页。请打开安装目录中的 peripheral-compatibility.csv 查看清单。");
+            return;
+        }
+        catch (Exception) { /* The system may have no default handler for local HTML files. */ }
+        finally { if (!_closed) button.IsEnabled = true; }
+        if (!_closed && _peripheralPage == page)
+            ShowError($@"无法打开查询页，请用浏览器打开安装目录中的 UI\{PeripheralLookupFile}。");
     }
 
     private async Task<string> ReadPeripheralDiagnosticsReportAsync()

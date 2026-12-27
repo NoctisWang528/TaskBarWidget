@@ -78,10 +78,10 @@ if ($result.materialControls.systemHighContrastModified -ne $false) {
 $peripheral = $result.peripheralSettings
 foreach ($check in @('taskbarDemandScoped','sharedPageDemand','snapshotPolling','schemaChangesOnly','modes',
     'perDeviceVisibility','reorder','draftPreservation','globalApply','newerEditPreserved','noPollingRebuild',
-    'unknownBatteryPreserved','disconnectCallbacksIgnored','leaveCallbacksIgnored','unsubscribedOnLeave')) {
+    'unknownBatteryPreserved','offlineLookupAvailable','disconnectCallbacksIgnored','leaveCallbacksIgnored','unsubscribedOnLeave')) {
     if ($peripheral.$check -ne $true) { throw "Peripheral settings check failed: $check" }
 }
-if ($peripheral.realHardwareOrSettingsTouched -ne $false -or $peripheral.probeActivated -ne $false -or
+if ($peripheral.browserLaunched -ne $false -or $peripheral.realHardwareOrSettingsTouched -ne $false -or $peripheral.probeActivated -ne $false -or
     @($peripheral.layouts).Count -ne 4) { throw 'Peripheral settings isolation or theme/width coverage failed.' }
 foreach ($layout in $peripheral.layouts) {
     if ($layout.rowCount -ne 3 -or $layout.rowWidth -le 0 -or $layout.modeWidth -le 0 -or

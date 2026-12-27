@@ -71,7 +71,7 @@ The app uses Windows battery properties, Bluetooth LE Battery Service, standard 
 
 [Search the CSV](TaskBarWidgets/docs/peripheral-compatibility.csv) · [JSON inventory](TaskBarWidgets/docs/peripheral-compatibility.json) · [How support is verified](TaskBarWidgets/docs/外设电量.md) · [Source references](TaskBarWidgets/scripts/data/README.md)
 
-The inventory counts protocol records. One product may have several records, and a receiver can serve multiple products. Only entries with evidence describe hardware observations. To browse locally, [export the standalone lookup page](#build-and-verify). It accepts model names, protocol names and Windows identifiers such as `HID\VID_3151&PID_402D`.
+The inventory counts protocol records. One product may have several records, and a receiver can serve multiple products. Only entries with evidence describe hardware observations. Select **查询兼容性** in the peripheral settings to open the bundled offline index in your browser. It accepts model names, protocol names and Windows identifiers such as `HID\VID_3151&PID_402D`.
 
 ## Quick cards
 
