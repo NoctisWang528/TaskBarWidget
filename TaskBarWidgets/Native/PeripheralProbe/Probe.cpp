@@ -123,13 +123,19 @@ std::vector<HIDP_VALUE_CAPS> Values(PHIDP_PREPARSED_DATA data, const HIDP_CAPS& 
     if (HidP_GetValueCaps(type, values.data(), &count, data) != HIDP_STATUS_SUCCESS) return {};
     values.resize(count); return values;
 }
-bool IsBattery(const HIDP_VALUE_CAPS& f)
+bool IsBattery(const HIDP_VALUE_CAPS& f, LONG maximum = 100)
 {
     USAGE usage = f.UsagePage == 6 ? 0x20 : f.UsagePage == 0x85 ? 0x64 : 0;
     return usage && !f.IsAlias && f.IsAbsolute && f.ReportCount == 1 && f.BitSize >= 7 && f.BitSize <= 32 &&
         !(f.BitField & 1) && (f.BitField & 2) && !f.Units && !f.UnitsExp &&
-        f.LogicalMin == 0 && f.LogicalMax == 100 &&
+        f.LogicalMin == 0 && f.LogicalMax == maximum &&
         (f.IsRange ? f.Range.UsageMin <= usage && f.Range.UsageMax >= usage : f.NotRange.Usage == usage);
+}
+bool BatteryFlags04(const HIDP_VALUE_CAPS& f)
+{
+    // A 255 maximum is not a standard percentage. Only a specific
+    // protocol that also verifies this field can interpret its bits.
+    return f.ReportID == 4 && f.UsagePage == 6 && !f.IsRange && f.BitSize == 8 && IsBattery(f, 255);
 }
 std::string UsbParentSerial(const Candidate& c)
 {
@@ -200,12 +206,15 @@ bool Metadata(Channel& ch)
         ch.c.keyboard = ch.c.page == 1 && ch.c.usage == 6;
         ch.c.kind = StandardKind(ch.c.page, ch.c.usage);
         ch.batteries.clear();
+        ch.c.batteryFlags04 = false;
         for (auto type : {HidP_Feature, HidP_Input})
         {
             unsigned length = type == HidP_Feature ? ch.c.feature : ch.c.input;
             if (!length || length > 4096) continue;
-            for (const auto& f : Values(data, caps, type)) if (IsBattery(f))
+            for (const auto& f : Values(data, caps, type))
             {
+                if (type == HidP_Input && BatteryFlags04(f)) ch.c.batteryFlags04 = true;
+                if (!IsBattery(f)) continue;
                 AddStandardBattery(ch.batteries, type == HidP_Feature ? Report::Feature : Report::Input,
                     f.UsagePage, f.LinkCollection, f.ReportID, f.BitSize);
             }
@@ -839,6 +848,25 @@ bool ReceiverConnectionTests()
         Candidate invalid; invalid.path = path;
         if (ParsePath(invalid)) return false;
     }
+    Candidate xbox;
+    xbox.path = classic + "0002045e_pid&02fd&col01#controller";
+    if (!ParsePath(xbox) || !headset_controller::KnownBluetoothInput(xbox)) return false;
+    HIDP_VALUE_CAPS strength{};
+    strength.ReportID = 4; strength.UsagePage = 6; strength.NotRange.Usage = 0x20;
+    strength.ReportCount = 1; strength.BitSize = 8; strength.BitField = 2;
+    strength.LogicalMax = 255; strength.IsAbsolute = TRUE;
+    xbox.physical = "fixture"; xbox.page = 1; xbox.usage = 5; xbox.input = 16;
+    xbox.layout.valid = true; xbox.layout.bytes = {{{Report::Input, 1}, 16}, {{Report::Input, 4}, 2}};
+    xbox.batteryFlags04 = BatteryFlags04(strength);
+    if (IsBattery(strength) || Classify(xbox) != Protocol::HeadsetController ||
+        xbox.adapter != "xbox_bt" || !check(xbox, "bluetooth")) return false;
+    strength.LogicalMax = 100;
+    xbox.batteryFlags04 = BatteryFlags04(strength);
+    if (!IsBattery(strength) || Classify(xbox) != Protocol::None) return false;
+    xbox.standard = true;
+    if (Classify(xbox) != Protocol::Standard) return false;
+    strength.LogicalMax = 255; strength.NotRange.Usage = 0x21;
+    if (BatteryFlags04(strength)) return false;
     auto controller = [&](const std::string& path, unsigned report, unsigned bytes, const char* adapter) {
         Candidate pad; pad.path = path; pad.physical = "fixture";
         pad.page = 1; pad.usage = 5; pad.input = bytes;

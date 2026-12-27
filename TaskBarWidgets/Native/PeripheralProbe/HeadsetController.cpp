@@ -23,7 +23,7 @@
 // MouseDock DB179 dis_wireless_{hid,halo,controller_hid,...}.txt. No upstream
 // HeadsetControl code is linked or copied. Sony H5 stays in its audited extension.
 // Modified gamepad report rules from SDL 3.4.22 (zlib, see licenses/Other.txt).
-// Only input reports are consumed for 8BitDo, Luna, HORI and HHL SInput.
+// Only input reports are consumed for 8BitDo, Xbox Bluetooth, Luna, HORI and HHL SInput.
 namespace peripheral::headset_controller
 {
 namespace
@@ -65,6 +65,7 @@ constexpr InputFamily inputFamilies[] = {
     {"sony_dualsense",  "gamepad", true,  2},
     {"eightbitdo_input","gamepad", true,  2},
     {"amazon_luna",     "gamepad", true,  1},
+    {"xbox_bt",         "gamepad", true,  1},
     {"hori_steam",      "gamepad", true,  2},
     {"hhl_sinput",      "gamepad", false, 2},
     {"nintendo_bt",     "gamepad", true,  2},
@@ -138,6 +139,9 @@ bool Geometry(const Candidate& c,const std::string& p)
     // Never request features or use a command reply as a joystick sample.
     if(p=="hhl_sinput")return c.input==64&&c.output==48&&c.layout.Has(Report::Input,1,64)&&
         c.layout.Has(Report::Input,2,64)&&c.layout.Has(Report::Output,3,48);
+    if(p=="xbox_bt")
+        return c.bluetoothVendor==BluetoothVendor::Usb&&c.batteryFlags04&&c.input<=512&&
+            Size(c,Report::Input,1)>=16&&Size(c,Report::Input,1)<=c.input&&Size(c,Report::Input,4)==2;
     if(p=="eightbitdo_input"||p=="amazon_luna"||p=="hori_steam")
     {
         if(c.page!=1||(c.usage!=4&&c.usage!=5))return false;
@@ -324,6 +328,14 @@ std::optional<Reading> DecodeBattery(const Candidate& c,Bytes b,unsigned command
         if(b[1]==3)return Value(100,false);
         if(b[1]==2||b[1]==4)return Value(b[2],b[1]==2);
         return {};
+    }
+    if(p=="xbox_bt")
+    {
+        // Modified from SDL 3.4.22's Xbox One Bluetooth battery handling.
+        // Power via USB does not prove a rechargeable pack is installed.
+        if(b.empty()||b[0]!=4||!MatchesInput(c,b,4,2)||b[1]==0xff||!(b[1]&0x0c))return {};
+        constexpr unsigned bands[]={10,40,70,100};
+        return Value(bands[b[1]&3],false,true);
     }
     if(p=="amazon_luna")
     {
@@ -768,6 +780,11 @@ void OfflineSelfTests()
         if(p=="sony_ds4"||p=="sony_dualsense"){c.page=1;c.usage=5;c.input=64;report(Report::Input,1,64);}
         else if(p=="sony_b0"){c.input=8;c.output=2;report(Report::Input,0xb0,8);report(Report::Output,0xb1,2);}
         else if(p=="eightbitdo_input"){c.page=1;c.usage=5;c.input=64;report(Report::Input,4,64);}
+        else if(p=="xbox_bt")
+        {
+            c.bluetoothVendor=BluetoothVendor::Usb;c.batteryFlags04=true;c.mi=-1;c.input=17;
+            report(Report::Input,1,17);report(Report::Input,4,2);
+        }
         else if(p=="amazon_luna"){c.page=1;c.usage=5;c.path="bth#vid&1949";c.input=64;report(Report::Input,0x04,2);}
         else if(p=="hhl_sinput")
         {c.input=64;c.output=48;report(Report::Input,1,64);report(Report::Input,2,64);report(Report::Output,3,48);}
@@ -822,7 +839,7 @@ void OfflineSelfTests()
         auto request=Request(c,c.adapter=="cloud3s"?6:c.adapter=="blackshark_v3_pro"||c.adapter=="blackshark_v2_hs"?0x21:0);
         if(!request.empty())check(!DecodeBattery(c,request,c.adapter=="cloud3s"?6:0),"query echo accepted");
     }
-    check(families.size()==37,"family fixture coverage changed");
+    check(families.size()==38,"family fixture coverage changed");
     for(const auto& input:inputFamilies)
     {
         check(families.count(std::string(input.name))==1&&InputFor(input.name)==&input,"input family not uniquely registered");
@@ -1014,6 +1031,28 @@ void OfflineSelfTests()
     auto bad202f=Packet(15,{2});bad202f[14]=77;check(!DecodeBattery(c,bad202f),"8BitDo 202F wrong report accepted");
     b[14]=101;check(!DecodeBattery(c,b),"8BitDo 202F out-of-range level accepted");
     auto zero202f=Packet(15,{3});check(!DecodeBattery(c,zero202f),"8BitDo 202F zero level accepted");
+    for(const auto& t:targets)if(std::strcmp(t.adapter,"xbox_bt")==0)
+    {
+        auto xbox=fixture(t);
+        check(KnownBluetoothInput(xbox)&&Admit(xbox)&&Request(xbox).empty(),"Xbox passive admission");
+        for(unsigned band=0;band!=4;++band)
+        {
+            const auto flags=static_cast<unsigned char>(4+band);
+            auto reading=DecodeBattery(xbox,{4,flags});
+            check(reading&&reading->percentage==int(10+30*band)&&reading->estimated&&reading->charging==false,"Xbox battery band");
+            auto padded=Packet(xbox.input,{4,flags});
+            checkValue(xbox,padded,int(10+30*band));
+            padded.back()=1;check(!DecodeBattery(xbox,padded),"Xbox nonzero padding");
+        }
+        for(const auto& frame:{Bytes{4},Bytes{4,0},Bytes{4,3},Bytes{4,255},Bytes{4,7,0},Bytes{1,7}})
+            check(!DecodeBattery(xbox,frame),"Xbox unknown or non-battery input accepted");
+        auto bad=xbox;bad.batteryFlags04=false;check(!Admit(bad),"Xbox without byte battery usage");
+        bad=xbox;bad.layout.bytes[{Report::Input,4}]=3;check(!Admit(bad),"Xbox wrong report length");
+        bad=xbox;bad.layout.bytes.erase({Report::Input,1});check(!Admit(bad),"Xbox missing gamepad input");
+        bad=xbox;bad.bluetoothVendor=BluetoothVendor::None;check(!Admit(bad),"wired Xbox interface");
+        bad=xbox;bad.bluetoothVendor=BluetoothVendor::Sig;check(!Admit(bad),"Xbox wrong vendor source");
+        bad=xbox;bad.pid=0x0b13;check(!Admit(bad),"Xbox BLE requires separate evidence");
+    }
     c=candidate("amazon_luna");b=Packet(2,{0x04,0x80});auto luna=DecodeBattery(c,b);check(luna&&luna->percentage==50&&luna->charging.has_value()&&!*luna->charging&&luna->estimated,"Luna Bluetooth estimate");
     auto btLuna=c;btLuna.vid=0x0171;btLuna.path="bth#vid&0171";
     check(KnownIdentity(0x0171,0x0419)&&Admit(btLuna)&&Request(btLuna).empty(),"Luna Bluetooth vendor ID");

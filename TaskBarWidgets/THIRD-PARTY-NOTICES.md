@@ -31,7 +31,7 @@ The Bluetooth proximity model registry uses Apple and Beats product labels from
 [BatteryMonitor](https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/bluetooth/AirPodsProvider.cpp)
 under the [MIT license](licenses/MIT.txt). A device's icon and battery layout are separate fields. The decoder is implemented here.
 
-The 8BitDo Ultimate 2/3, Amazon Luna, HORI Steam and HHL ProGCC / GC Ultimate input handling adapts
+The 8BitDo Ultimate 2/3, Amazon Luna, [Xbox One S and Elite Series 2 Bluetooth](https://github.com/libsdl-org/SDL/blob/4efb4a0d95e8187a77f2574d197e6843e483c5bf/src/joystick/hidapi/SDL_hidapi_xboxone.c), HORI Steam and HHL ProGCC / GC Ultimate input handling adapts
 [SDL 3.4.22 joystick report rules](https://github.com/libsdl-org/SDL/tree/4efb4a0d95e8187a77f2574d197e6843e483c5bf/src/joystick/hidapi),
 Copyright (C) 1997–2026 Sam Lantinga and (C) 2025 Mitchell Cairns ([SInput](https://github.com/libsdl-org/SDL/blob/4efb4a0d95e8187a77f2574d197e6843e483c5bf/src/joystick/hidapi/SDL_hidapi_sinput.c)). See the [zlib notice](licenses/Other.txt).
 These modified adapters only read reports already emitted by the device.

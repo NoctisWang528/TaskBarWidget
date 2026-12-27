@@ -397,6 +397,9 @@ native_targets,hori_steam,0F0D:01AB,HORI HORIPAD for Steam,HeadsetController,imp
 native_targets,sony_b0,054C:0D5E,Sony PULSE 3D,HeadsetController,implemented,False,,只读 B0 输入报告。接收器可能只在状态变化时上报，充电包不含百分比。
 native_targets,sony_b0,12BA:0035,Sony Gold Wireless Headset (CUHYA-0080),HeadsetController,implemented,False,,只读 B0 输入报告。接收器可能只在状态变化时上报，充电包不含百分比。
 native_targets,sony_b0,12BA:0050,Sony Platinum Wireless Headset,HeadsetController,implemented,False,,只读 B0 输入报告。接收器可能只在状态变化时上报，充电包不含百分比。
+native_targets,xbox_bt,045E:02E0,Microsoft Xbox One S Controller (Bluetooth rev. 1),HeadsetController,implemented,False,,仅经典蓝牙手柄的 04 电量报告。需要独立 8 位电量字段，按 10%、40%、70%、100% 四档估算。USB 供电或静默时没有新读数。
+native_targets,xbox_bt,045E:02FD,Microsoft Xbox One S Controller (Bluetooth rev. 2),HeadsetController,implemented,False,,仅经典蓝牙手柄的 04 电量报告。需要独立 8 位电量字段，按 10%、40%、70%、100% 四档估算。USB 供电或静默时没有新读数。
+native_targets,xbox_bt,045E:0B05,Microsoft Xbox Elite Wireless Controller Series 2 (Bluetooth),HeadsetController,implemented,False,,仅经典蓝牙手柄的 04 电量报告。需要独立 8 位电量字段，按 10%、40%、70%、100% 四档估算。USB 供电或静默时没有新读数。
 native_catalog,aula-8k-status,320F:22A0,AULA-8K Dongle,Protocol::Aula8kStatus,implemented,False,,只接收匹配产品串、接口和长度的被动状态报告。
 native_catalog,compx-x23,3554:F502,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 native_catalog,compx-x23,3554:F503,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。

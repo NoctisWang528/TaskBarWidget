@@ -91,6 +91,8 @@ class InventoryTests(unittest.TestCase):
         self.assertNotIn("vigil-razer-90b", routes["1532:00E6"])
         self.assertTrue(any(r["identity"] == "1532:00F1" and r["hardwareValidated"] and
                             "Basilisk V4 Pro" in r["limit"] for r in self.rows))
+        self.assertEqual({identity for identity, entries in routes.items() if "xbox_bt" in entries},
+                         {"045E:02E0", "045E:02FD", "045E:0B05"})
         self.assertIn("Bluetooth 004C:200D", routes)
         self.assertNotIn("004C:200D", routes)
         self.assertEqual({f["sourceProtocol"] for f in self.data["families"]},

@@ -46,6 +46,7 @@ the source adapter's collection/report constraints, not a vendor-wide grant.
 | eightbitdo_input (2DC8:6011/6012/202F) | SDL 3.4.22 | Passive input report IDs 01/03/04; 6011/6012 require >=34 bytes, 202F >=15; byte14 low7 percent, bit7 charging, level100 charged; zero rejected; no checksum; no Feature/Output writes. |
 | amazon_luna | SDL 3.4.22 | Bluetooth only, 0171:0419 or 1949:0419. One declared report 04 with two bytes. Allow zero padding to the Windows input length. Reject USB-sized ten-byte packets. Byte 1 is scaled from 0–255 and marked estimated. |
 | hori_steam | SDL 3.4.22 | 0F0D:0196 wireless min25, 0F0D:01AB wired min44; header00/07 with numbered7 or unnumbered0 descriptor framing; byte24 low nibble*10, bit4 charging; band>10 rejected; wired non-charging CHARGED maps charging=false; estimated=true; no checksum; no writes. |
+| xbox_bt | SDL 3.4.22 | Xbox One S and Elite Series 2. USB-IF vendor 045E on a Bluetooth HID path with gamepad usage, state report 01 and a separate 2-byte report 04. Four estimated levels. No USB or unknown sentinel value. |
 | nintendo_bt | controller_hid.txt | Bluetooth only; passive21/30, battery nibble bands. On Windows 1124/1812 service paths only listen. On previously supported paths a silent controller can receive the documented device-info subcommand02 once through the parent journal callback. No report-mode or pairing changes. |
 | flydigi_apex5, flydigi_vader5 | flydigi.txt | GET_INFO only; separate numbered/unumbered descriptors, product-ID guards, known band/status fields. Preserve x/5 bands; firmware metadata is not interpreted as capacity or used to reject known GET_INFO replies. |
 | leadjoy_zhiwan | leadjoy.txt | MI4 FF80:1 unnumbered64/native65; A5/CC JSON command14 only, bounded length/checksum, strict numeric fields, duplicate-key rejection at every object. Physical-container identity, never an XInput index. |
@@ -217,3 +218,21 @@ zero to single-interface USB hardware without an MI token. The probe keeps -1
 in its saved identity. On input-only profiles it accepts that conversion only
 if the handle points to the same USB path and the path has no MI token.
 Composite interfaces and command-based adapters retain exact checks.
+
+## Xbox Bluetooth input
+
+The product identifiers and four-level interpretation are adapted from the
+[SDL 3.4.22 registry](https://github.com/libsdl-org/SDL/blob/4efb4a0d95e8187a77f2574d197e6843e483c5bf/src/joystick/usb_ids.h)
+and [Xbox One input handling](https://github.com/libsdl-org/SDL/blob/4efb4a0d95e8187a77f2574d197e6843e483c5bf/src/joystick/hidapi/SDL_hidapi_xboxone.c).
+Our implementation ignores USB-powered and unknown readings, never sends an
+initialization or feature request and validates both Windows padding and the
+actual HID Battery Strength field (06/20, one byte, logical 0–255).
+Only one valid battery event is required. There is no guaranteed update when a
+controller is silent.
+
+The published [1708](https://github.com/DJm00n/ControllersInfo/blob/bfc11b8f71df040388e4285d16bd6a7338a4e06a/xboxone/xboxone_model_1708_bluetooth_hid_report_descriptor.txt)
+and [1797](https://github.com/DJm00n/ControllersInfo/blob/bfc11b8f71df040388e4285d16bd6a7338a4e06a/xboxone/xboxone_model_1797_bluetooth_hid_report_descriptor.txt)
+descriptions independently confirm the report geometry. The documented
+[1914 BLE layout](https://github.com/DJm00n/ControllersInfo/blob/bfc11b8f71df040388e4285d16bd6a7338a4e06a/xboxone/xboxone_model_1914_bluetoothle_hid_report_descriptor.txt)
+does not declare this battery field. No descriptor files or code from that
+repository are included. All tests use synthetic fields and reports.

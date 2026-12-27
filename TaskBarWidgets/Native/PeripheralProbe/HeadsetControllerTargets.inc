@@ -70,6 +70,10 @@
 {0x057E,0x2006,-1,0,0,0x0000,"nintendo_bt"},
 {0x057E,0x2007,-1,0,0,0x0000,"nintendo_bt"},
 {0x057E,0x2009,-1,0,0,0x0000,"nintendo_bt"},
+// SDL 3.4.22 usb_ids.h. Only classic Bluetooth models with a declared input 04.
+{0x045E,0x02E0,-1,0x0001,0x0005,0x0000,"xbox_bt","Microsoft Xbox One S Controller (Bluetooth rev. 1)"},
+{0x045E,0x02FD,-1,0x0001,0x0005,0x0000,"xbox_bt","Microsoft Xbox One S Controller (Bluetooth rev. 2)"},
+{0x045E,0x0B05,-1,0x0001,0x0005,0x0000,"xbox_bt","Microsoft Xbox Elite Wireless Controller Series 2 (Bluetooth)"},
 {0x1949,0x0419,-1,0,0,0x0000,"amazon_luna","Amazon Luna Controller"},
 {0x0171,0x0419,-1,0,0,0x0000,"amazon_luna","Amazon Luna Controller"},
 {0x2E8A,0x10DF,-1,0x0001,0x0005,0x0000,"hhl_sinput","HHL ProGCC"},

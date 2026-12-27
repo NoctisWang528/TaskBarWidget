@@ -38,6 +38,7 @@ struct Candidate
     Protocol protocol = Protocol::None;
     unsigned transaction = 0;
     bool wired = false, endpointIdentity = false;
+    bool batteryFlags04 = false; // Battery Strength: one byte, 0..255, input report 04.
 };
 struct Reading
 {
