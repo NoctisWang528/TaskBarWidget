@@ -491,7 +491,7 @@ public sealed partial class SettingsWindow
             TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 2 };
         AutomationProperties.SetHeadingLevel(name, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level3);
         var details = Copy("");
-        var readings = new Grid { ColumnSpacing = 12, RowSpacing = 3 };
+        var readings = new Grid { ColumnSpacing = 20, RowSpacing = 3 };
         readings.SizeChanged += (_, args) => ArrangePeripheralReadings(readings, args.NewSize.Width);
         var labels = new StackPanel { Spacing = 4 };
         labels.Children.Add(name);
@@ -637,6 +637,7 @@ public sealed partial class SettingsWindow
 
     private static void UpdatePeripheralReadings(Grid grid, string[] values)
     {
+        var changed = grid.Children.Count != values.Length;
         while (grid.Children.Count > values.Length) grid.Children.RemoveAt(grid.Children.Count - 1);
         for (var i = 0; i < values.Length; i++)
         {
@@ -644,24 +645,36 @@ public sealed partial class SettingsWindow
                 grid.Children.Add(new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap });
             var label = (TextBlock)grid.Children[i];
             if (label.Text == values[i]) continue;
+            changed = true;
             label.Text = values[i];
             AutomationProperties.SetName(label, SpokenPeripheralReading(values[i]));
         }
-        ArrangePeripheralReadings(grid, grid.ActualWidth);
+        if (changed) ArrangePeripheralReadings(grid, grid.ActualWidth);
     }
 
     private static void ArrangePeripheralReadings(Grid grid, double width)
     {
         var count = grid.Children.Count;
         if (count == 0) return;
-        // Keep the role, percentage and charging state together, even when stacked.
-        var columns = width >= count * 150 ? count : 1;
+        // Measure whole labels, including estimated values and charging state.
+        // Fixed equal columns needlessly split three short readings on a narrow page.
+        var columns = 1;
+        if (count > 1 && width > 0)
+        {
+            var required = (count - 1) * grid.ColumnSpacing;
+            foreach (var part in grid.Children.OfType<TextBlock>())
+            {
+                part.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                required += Math.Ceiling(part.DesiredSize.Width);
+            }
+            if (required <= width) columns = count;
+        }
         var rows = count / columns;
         if (grid.ColumnDefinitions.Count == columns && grid.RowDefinitions.Count == rows) return;
         grid.ColumnDefinitions.Clear();
         grid.RowDefinitions.Clear();
         for (var i = 0; i < columns; i++)
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = i + 1 < columns ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
         for (var i = 0; i < rows; i++)
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         for (var i = 0; i < count; i++)
@@ -679,15 +692,15 @@ public sealed partial class SettingsWindow
             "online" => "已连接", "disconnected" => "已断开", "sleeping" => "休眠",
             "unsupported" => "不支持读取电量", _ => "状态未知" };
         var historical = Text(device["state"]) != "online" || device["stale"]?.ToString() == "true";
-        var updated = "更新时间 —";
+        var updated = historical ? "暂无读数" : "等待首次读数";
         if (DateTimeOffset.TryParse(Text(device["updatedAt"]), out var time))
         {
             var local = time.ToLocalTime();
             updated = (historical ? "上次读数 " : "更新于 ") + local.ToString(local.Date == DateTime.Today ? "HH:mm" : "yyyy-MM-dd HH:mm");
         }
-        else if (historical && device["batteries"] is JsonArray parts && parts.OfType<JsonObject>().Any(part =>
-            part["percentage"] is not null || !string.IsNullOrWhiteSpace(Text(part["levelText"]))))
-            updated = "上次读数 · 时间未知";
+        else if (device["batteries"] is JsonArray parts && parts.OfType<JsonObject>().Any(part =>
+            part["percentage"] is not null || part["charging"] is not null || !string.IsNullOrWhiteSpace(Text(part["levelText"]))))
+            updated = historical ? "上次读数 · 时间未知" : "更新时间未知";
         var prefix = type.Length == 0 ? "" : type + " · ";
         return prefix + connection + " · " + state + " · " + updated;
     }

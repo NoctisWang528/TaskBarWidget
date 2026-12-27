@@ -169,6 +169,7 @@ public sealed partial class SettingsWindow
             string Readings(string id) => string.Join("，", page.Rows[id].Readings.Children.OfType<TextBlock>().Select(part => part.Text));
             var parts = Readings(earbuds);
             if (Readings(mouse).Contains("0%") || !Readings(mouse).Contains("—") || Readings(mouse).Contains("未充电") ||
+                !page.Rows[mouse].Details.Text.Contains("等待首次读数") ||
                 !parts.Contains("左耳 0%") || !parts.Contains("右耳 ≈80%") || !parts.Contains("充电中") || !parts.Contains("充电盒 —") ||
                 !page.Rows[earbuds].Details.Text.Contains(sample.ToString("HH:mm")) ||
                 !page.Rows[keyboard].Details.Text.Contains("已断开") || !page.Rows[keyboard].Details.Text.Contains("上次读数") ||
@@ -294,9 +295,14 @@ public sealed partial class SettingsWindow
                     throw new InvalidOperationException("Peripheral settings controls did not realize their templates.");
                 var png = Path.Combine(outputDirectory, $"settings-peripheral-battery-{theme.ToString().ToLowerInvariant()}-{width}.png");
                 await UiLayoutProbe.CaptureAsync(window._root, png);
-                page.Rows[keyboard].Surface.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = .5 });
+                page.Devices.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
                 await Task.Delay(120);
                 window._root.UpdateLayout();
+                var partsGrid = page.Rows[earbuds].Readings;
+                if (partsGrid.ActualWidth >= 380 && partsGrid.ColumnDefinitions.Count == 1 &&
+                    partsGrid.Children.OfType<TextBlock>().Sum(part => Math.Ceiling(part.DesiredSize.Width)) +
+                        (partsGrid.Children.Count - 1) * partsGrid.ColumnSpacing <= partsGrid.ActualWidth)
+                    throw new InvalidOperationException("Short earbud labels were stacked despite sufficient room.");
                 var devicesPng = Path.Combine(outputDirectory, $"settings-peripheral-devices-{theme.ToString().ToLowerInvariant()}-{width}.png");
                 await UiLayoutProbe.CaptureAsync(window._root, devicesPng);
                 window._pageScroll.ChangeView(null, window._pageScroll.ScrollableHeight, null, true);
@@ -305,7 +311,8 @@ public sealed partial class SettingsWindow
                 var supportPng = Path.Combine(outputDirectory, $"settings-peripheral-support-{theme.ToString().ToLowerInvariant()}-{width}.png");
                 await UiLayoutProbe.CaptureAsync(window._root, supportPng);
                 layouts.Add(new { requestedPhysicalWidth = width, theme = theme.ToString(), mode = window.PeripheralDraft.Mode,
-                    rowCount = page.Rows.Count, rowWidth = row.ActualWidth, modeWidth = page.Mode.ActualWidth, png, devicesPng, supportPng, systemBackdropCaptured = false });
+                    rowCount = page.Rows.Count, rowWidth = row.ActualWidth, modeWidth = page.Mode.ActualWidth,
+                    readingColumns = partsGrid.ColumnDefinitions.Count, png, devicesPng, supportPng, systemBackdropCaptured = false });
                 UiTemplateProbe.AssertOwnedWindowsOffscreen();
             }
 
