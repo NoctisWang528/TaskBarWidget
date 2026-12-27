@@ -1,0 +1,101 @@
+sourceProtocol,identity,names,source
+atk_hechi,373B:1196,ATK A9 PRO MAX,https://github.com/battery-hub/battery-hub/blob/b4062f7d57128b92d819fd7f989e29a7dbc31002/src/main/hid/drivers/table.js#L2446-L2453
+compx-x23,3554:F58A,VXE R1 Pro / VXE R1 Pro Max,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/research/domestic-mice-models.json#L1928-L1935
+compx-x23,3554:F58C,VXE R1 Pro Max,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/research/domestic-mice-models.json#L1946-L1953
+compx-x23,3554:F5F7,Scyrox V8,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/src/Jige.Core/Adapters/MouseReceiverCatalog.cs#L71
+compx-x23,373B:1031,ATK F1 Ultimate,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/src/Jige.Core/DeviceCatalog.cs#L94
+feature83,36A7:A868,WLmouse Beast X Mini Pro,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/research/domestic-mice-webdriver.md#L69
+feature83,36A7:A869,WLmouse Beast X Mini Pro,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/research/domestic-mice-webdriver.md#L69
+feature83,36A7:A880,WLmouse Beast X Max,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/research/domestic-mice-webdriver.md#L69
+feature83,36A7:A881,WLmouse Beast X Max,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/research/domestic-mice-webdriver.md#L69
+feature83,36A7:A883,WLmouse Beast X,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/research/domestic-mice-webdriver.md#L69
+feature83,36A7:A884,WLmouse Beast X,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/research/domestic-mice-webdriver.md#L69
+feature83,373E:001C,Lamzu Maya X,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/research/domestic-mice-webdriver.md#L70
+feature83,373E:001D,Lamzu Maya X,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/research/domestic-mice-webdriver.md#L70
+feature83,373E:001E,Lamzu Maya X,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/research/domestic-mice-webdriver.md#L70
+finalmouse,361D:0100,Finalmouse UltralightX,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/FinalmouseDriver.swift#L18-L25
+gwolves_feature,33E4:2719,G-Wolves HTX Mini,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L64
+gwolves_feature,33E4:3519,G-Wolves Fenrir Asym,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L64
+gwolves_feature,33E4:3608,G-Wolves Fenrir Pro,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L69
+gwolves_feature,33E4:3617,G-Wolves Fenrir Pro 8K,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/src/Jige.Core/Adapters/MouseReceiverCatalog.cs#L179
+gwolves_feature,33E4:3619,G-Wolves Fenrir Pro,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L64
+gwolves_feature,33E4:3808,G-Wolves HTM Plus,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L66
+gwolves_feature,33E4:3817,G-Wolves HTM Plus,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L66
+gwolves_feature,33E4:4219,G-Wolves WARG,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L65
+gwolves_feature,33E4:4718,G-Wolves Lycan,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L63
+gwolves_feature,33E4:4719,G-Wolves Lycan,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L63
+gwolves_feature,33E4:5219,G-Wolves HTS Plus Pro,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L62
+gwolves_feature,33E4:5418,G-Wolves HTS Plus,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L62
+gwolves_feature,33E4:5419,G-Wolves HTS Plus,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L62
+gwolves_feature,33E4:5608,G-Wolves HTXU,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L68
+gwolves_feature,33E4:5617,G-Wolves HTX Ultra 8K,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/src/Jige.Core/Adapters/MouseReceiverCatalog.cs#L178
+gwolves_feature,33E4:5618,G-Wolves HTXU,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L63
+gwolves_feature,33E4:5619,G-Wolves HTXU,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L63
+gwolves_feature,33E4:6808,G-Wolves HSK Pro 2.0,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/SinowealthDriver.swift#L67
+gwolves_feature,33E4:6817,G-Wolves HSK Pro 2.0 8K,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/src/Jige.Core/Adapters/MouseReceiverCatalog.cs#L176
+gwolves_legacy,33E4:5317,G-Wolves HTS Ultra,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/src/Jige.Core/Adapters/MouseReceiverCatalog.cs#L185
+mhub-v2,3837:4026,MCHOSE A5 V3 Ultra+,https://github.com/evren-oct/vigil-watt/blob/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins/Mchose/mchose-catalog.json#L326-L329
+mhub-v2,3837:4028,MCHOSE K7 V2 Ultra+,https://github.com/evren-oct/vigil-watt/blob/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins/Mchose/mchose-catalog.json#L338-L341
+nordic54,373B:1155,ATK ZERO,https://github.com/deepfry666/jige-battery/blob/6f54e53162df2b193beb698447705dea37e68823/src/Jige.Core/DeviceCatalog.cs#L100
+rapoo-passive,24AE:1453,Rapoo VT9S V2,https://github.com/evren-oct/vigil-watt/blob/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins/Rapoo/rapoo-catalog.json#L1765-L1769
+rapoo-passive,24AE:14A2,Rapoo VT3S Air Max,https://github.com/evren-oct/vigil-watt/blob/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins/Rapoo/rapoo-catalog.json#L1020-L1024
+razer-feature,1532:0062,Razer Atheris Receiver,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L75
+razer-feature,1532:006F,Razer Lancehead Wireless Receiver,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L76
+razer-feature,1532:0070,Razer Lancehead Wireless,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L77
+razer-feature,1532:0072,Razer Mamba Wireless Receiver,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L78
+razer-feature,1532:0073,Razer Mamba Wireless,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L79
+razer-feature,1532:0077,Razer Pro Click Receiver,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L80
+razer-feature,1532:007A,Razer Viper Ultimate,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L81
+razer-feature,1532:007B,Razer Viper Ultimate,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L82
+razer-feature,1532:007C,Razer DeathAdder V2 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L83
+razer-feature,1532:007D,Razer DeathAdder V2 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L84
+razer-feature,1532:0080,Razer Pro Click,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L85
+razer-feature,1532:0083,Razer Basilisk X HyperSpeed,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/plugins/razer/razer-basilisk-x-hyperspeed.js#L9-L20
+razer-feature,1532:0086,Razer Basilisk Ultimate,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L89
+razer-feature,1532:0088,Razer Basilisk Ultimate Receiver,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L90
+razer-feature,1532:008F,Razer Naga Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L91
+razer-feature,1532:0090,Razer Naga Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L92
+razer-feature,1532:0094,Razer Orochi V2 Receiver,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L93
+razer-feature,1532:009A,Razer Pro Click Mini Receiver,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L95
+razer-feature,1532:009C,Razer DeathAdder V2 X HyperSpeed,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L96
+razer-feature,1532:009E,Razer Viper Mini Signature Edition,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L97
+razer-feature,1532:009F,Razer Viper Mini Signature Edition,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L98
+razer-feature,1532:00A5,Razer Viper V2 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L99
+razer-feature,1532:00A6,Razer Viper V2 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L100
+razer-feature,1532:00A7,Razer Naga V2 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L101
+razer-feature,1532:00A8,Razer Naga V2 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L102
+razer-feature,1532:00AA,Razer Basilisk V3 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L103
+razer-feature,1532:00AB,Razer Basilisk V3 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L104
+razer-feature,1532:00AF,Razer Cobra Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L105
+razer-feature,1532:00B0,Razer Cobra Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L106
+razer-feature,1532:00B4,Razer Naga V2 HyperSpeed Receiver,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L108
+razer-feature,1532:00B6,Razer DeathAdder V3 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L109
+razer-feature,1532:00B7,Razer DeathAdder V3 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L110
+razer-feature,1532:00B8,Razer Viper V3 HyperSpeed,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L111
+razer-feature,1532:00B9,Razer Basilisk V3 X HyperSpeed,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L112
+razer-feature,1532:00BE,Razer DeathAdder V4 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L113
+razer-feature,1532:00BF,Razer DeathAdder V4 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L114
+razer-feature,1532:00C0,Razer Viper V3 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L115
+razer-feature,1532:00C1,Razer Viper V3 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L116
+razer-feature,1532:00C2,Razer DeathAdder V3 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L117
+razer-feature,1532:00C3,Razer DeathAdder V3 Pro,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L118
+razer-feature,1532:00C4,Razer DeathAdder V3 HyperSpeed,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L119
+razer-feature,1532:00C5,Razer DeathAdder V3 HyperSpeed,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L120
+razer-feature,1532:00C7,Razer Pro Click V2 Vertical,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L121
+razer-feature,1532:00C8,Razer Pro Click V2 Vertical,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L122
+razer-feature,1532:00CC,Razer Basilisk V3 Pro 35K,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L124
+razer-feature,1532:00D0,Razer Pro Click V2,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L126
+razer-feature,1532:00D1,Razer Pro Click V2,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L127
+razer-feature,1532:00D3,Razer Basilisk Mobile,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L128
+razer-feature,1532:00D4,Razer Basilisk Mobile Receiver,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L129
+razer-feature,1532:00D6,Razer Basilisk V3 Pro 35K Phantom Green Edition,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L130
+razer-feature,1532:00D7,Razer Basilisk V3 Pro 35K Phantom Green Edition,https://github.com/JKWTCN/BatteryMonitor/blob/25c221326391e26b62ae2b7db8e72ce8538ff909/src/providers/hid/RazerHidProvider.cpp#L131
+sora_v3,093A:E010,Ninjutso Sora V3,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/NinjutsoDriver.swift#L21-L31
+sora_v3,093A:EB02,Ninjutso Sora V3,https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/Sources/Cheddar/Drivers/NinjutsoDriver.swift#L21-L31
+vgn_kc2,391D:1A21,VGN Dragonfly 3 Turbo+,https://github.com/evren-oct/vigil-watt/blob/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins/Vgn/vgn-catalog.json#L368
+vgn_kc2,391D:1A23,VGN Dragonfly F1 V5 Turbo+ 2.4G / VGN Dragonfly F1 V5 Turbo+,https://github.com/evren-oct/vigil-watt/blob/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins/Vgn/vgn-catalog.json#L370
+vgn_kc2,391D:1A36,VGN Dragonfly 3 MINI Turbo+,https://github.com/evren-oct/vigil-watt/blob/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins/Vgn/vgn-catalog.json#L382
+vgn_ld,391D:102E,VGN Falcon3 Extreme / VGN Falcon 3 Extreme,https://github.com/evren-oct/vigil-watt/blob/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins/Vgn/vgn-catalog.json#L331
+vgn_ld,391D:1037,VGN Falcon3 Extreme+ / VGN Falcon 3 Extreme+,https://github.com/evren-oct/vigil-watt/blob/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins/Vgn/vgn-catalog.json#L338
+vgn_ld,391D:1A29,VGN Falcon3 Extreme+ 2.4G / VGN Falcon 3 Extreme+ 2.4G,https://github.com/evren-oct/vigil-watt/blob/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins/Vgn/vgn-catalog.json#L372
+vgn_ld,391D:1A2A,VGN Falcon3 Extreme 2.4G / VGN Falcon 3 Extreme 2.4G,https://github.com/evren-oct/vigil-watt/blob/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins/Vgn/vgn-catalog.json#L373

@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TaskBarWidgets · 外设电量兼容性</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f8; --panel: #fff; --ink: #1b1c21; --muted: #585e6b;
+  --line: #dfe1e7; --accent: #075ec1; --tint: #eaf2ff;
+  --green: #126b47; --amber: #925100;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17181b; --panel: #222429; --ink: #f5f5f7; --muted: #bec3cf;
+    --line: #41444c; --accent: #8bc1ff; --tint: #203b59;
+    --green: #72dfad; --amber: #ffbf6b;
+  }
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 0.9375rem/1.55 system-ui, "Segoe UI", "Microsoft YaHei UI", sans-serif }
+main { width: min(94%, 88rem); margin: clamp(1rem, 4vw, 3rem) auto 4rem }
+header, .bar, nav, .filters { display: flex; align-items: center; gap: .75rem }
+header { justify-content: space-between; align-items: flex-start }
+h1 { font-size: clamp(1.5rem, 3vw, 2.1rem); margin: .15rem 0; letter-spacing: -.025em }
+.brand { color: var(--accent); font-weight: 650; letter-spacing: .02em }
+p { margin: 0; color: var(--muted) }
+button, input, select {
+  font: inherit; color: inherit; background: var(--panel); min-width: 0;
+  border-radius: .65rem; border: 1px solid var(--line); padding: .54rem .8rem;
+}
+button, select { cursor: pointer }
+button { font-weight: 600; color: var(--accent); flex-shrink: 0 }
+button:hover, select:hover, input:hover { border-color: var(--accent) }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px }
+.bar { margin: 1.4rem 0 1rem }
+input { flex: 1; font-size: 1rem; padding: .7rem 1rem }
+input::placeholder { color: var(--muted) }
+nav { flex-wrap: wrap; gap: .35rem; margin-bottom: 1rem }
+nav button { color: var(--muted); background: transparent; border-color: transparent }
+nav button[aria-pressed=true] { background: var(--panel); color: var(--accent);
+  border-color: var(--line); box-shadow: 0 2px 5px #0000000a }
+.filters { flex-wrap: wrap }
+label { flex: 1 1 12rem; min-width: 0 }
+select { width: 100%; display: block; margin-top: .2rem }
+label, #summary, thead, small { font-size: .85rem; color: var(--muted) }
+select { font-size: .94rem; color: var(--ink) }
+#summary { margin: 1rem 0 .6rem; font-variant-numeric: tabular-nums }
+.results { border-radius: 1rem; background: var(--panel); border: 1px solid var(--line) }
+table { width: 100%; table-layout: fixed; text-align: left; border-spacing: 0 }
+th, td { vertical-align: top; padding: .95rem 1rem; overflow-wrap: anywhere }
+th { font-weight: 600 }
+thead th { position: sticky; top: 0; background: var(--panel); padding-block: .7rem }
+thead th:first-child { border-top-left-radius: 1rem; width: 25% }
+thead th:last-child { border-top-right-radius: 1rem; width: 40% }
+thead th:nth-child(2) { width: 20% }
+tbody th, td { border-top: 1px solid var(--line) }
+tbody tr:hover { background: var(--tint) }
+code, small { display: block; margin-top: .22rem; font-weight: 400 }
+code { font: .9rem/1.45 Consolas, monospace; color: var(--accent) }
+.badge { display: inline-block; padding: .18rem .55rem; font-size: .83rem;
+  background: var(--bg); border-radius: .5rem; font-weight: 600; color: var(--muted) }
+.pending { color: var(--accent); background: var(--tint) }
+.extension { color: var(--amber) }
+.verified { color: var(--green) }
+.evidence { margin-top: .45rem; border-inline-start: 3px solid var(--green); padding-left: .65rem }
+.evidence strong { display: block; color: var(--green); font-size: .85rem }
+#empty { text-align: center; padding: 3rem 1rem }
+@media (max-width: 56rem) {
+  main { width: 92% }
+  nav button { padding: .5rem; font-size: .86rem }
+  .filters { gap: .5rem }
+  label { flex-basis: 40% }
+  table, tbody, tbody th, td { display: block }
+  thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+  tr { display: grid; gap: .6rem; padding: 1rem }
+  tr + tr { border-top: 1px solid var(--line) }
+  tbody th, td { padding: 0; border: 0 }
+  td::before { content: attr(data-label); display: block; color: var(--muted); font-size: .8rem }
+}
+@media (forced-colors: active) {
+  nav button[aria-pressed=true] { outline: 2px solid Highlight; text-decoration: underline }
+  .badge, .results { border: 1px solid CanvasText }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button, select, input { transition: border-color .14s, background-color .14s }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <div class="brand">TaskBarWidgets</div>
+      <h1 data-i18n="title"></h1>
+    </div>
+    <button id="language" lang="en">English</button>
+  </header>
+  <p data-i18n="scope"></p>
+  <div class="bar" role="search">
+    <input id="query" type="search" autocomplete="off" spellcheck="false">
+    <button id="clear" data-i18n="clear"></button>
+  </div>
+  <nav id="views">
+    <button id="devices"></button>
+    <button id="hardwareChecks"></button>
+    <button id="rules"></button>
+  </nav>
+  <div class="filters" id="filters">
+    <label><span data-i18n="section"></span><select id="section"></select></label>
+    <label><span data-i18n="state"></span><select id="state"></select></label>
+    <label><span data-i18n="protocol"></span><select id="protocol"></select></label>
+  </div>
+  <p id="summary" role="status" aria-atomic="true"></p>
+  <div class="results">
+    <table id="table" tabindex="0">
+      <thead><tr id="head"></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p id="empty" data-i18n="empty" hidden></p>
+  </div>
+</main>
+<script type="application/json" id="inventory">__INVENTORY_JSON__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const data = JSON.parse($("inventory").textContent);
+const views = {devices: data.devices, hardwareChecks: data.hardwareChecks, rules: data.vigilWatt.rules};
+const labels = {
+  title: ["外设电量兼容性", "Peripheral battery compatibility"],
+  scope: ["离线查询，不读取设备。数量按记录统计，同一设备可能出现多次。实测仅适用于证据所述场景。",
+          "Offline lookup. No device access. Counts refer to records and may include the same device more than once. Tests cover only the conditions shown. Source notes stay in their original language."],
+  search: ["搜索名称、VID:PID、协议、限制或证据", "Search name, VID:PID, protocol, limits or evidence"],
+  clear: ["清空", "Clear all"], all: ["全部", "All"],
+  devices: ["设备记录", "Device records"], hardwareChecks: ["独立实测", "Hardware checks"],
+  rules: ["VigilWatt 规则", "VigilWatt rules"], matches: ["匹配记录", "Matching records"],
+  empty: ["本页没有匹配记录。请切换列表、更换关键词或清空筛选条件。", "No matches in this list. Switch lists, try another search or clear the filters."],
+  name: ["名称与标识", "Name and identity"], section: ["分类", "Category"],
+  protocol: ["协议", "Protocol"], adapter: ["协议与适配器", "Protocol and adapter"],
+  state: ["状态", "Status"], source: ["来源", "Source"], type: ["规则类型", "Rule type"],
+  condition: ["适用条件", "Conditions"], details: ["限制与实测证据", "Limits and test evidence"],
+  evidence: ["实测证据", "Test evidence"], verified: ["有实测证据", "Tested with evidence"],
+  implemented: ["已实现", "Implemented"], pending: ["已实现 · 待实测", "Implemented · untested"],
+  extension: ["需开启", "Opt-in required"], identityOnly: ["仅识别", "Identification only"],
+  wireless_receivers: ["无线接收器", "Wireless receivers"], wireless_usb: ["无线 USB", "Wireless USB"],
+  native_catalog: ["原生目录", "Native catalog"], native_targets: ["原生目标", "Native targets"],
+  vigil_watt: ["VigilWatt", "VigilWatt"], headset_control: ["HeadsetControl", "HeadsetControl"],
+  apple_proximity: ["Apple 邻近广播", "Apple proximity"], identity_only: ["仅识别", "Identification only"],
+};
+let language = 0, view = "devices", visibleRows = [];
+const t = key => labels[key]?.[language] ?? key;
+const query = $("query"), section = $("section"), state = $("state"), protocol = $("protocol");
+
+function states(row) {
+  const tested = row.hardwareValidated === true && row.hardwareEvidence?.trim();
+  const status = row.status === "implemented" && !tested ? "pending" : row.status;
+  return tested ? ["verified", status] : [status];
+}
+
+function options(select, values, label) {
+  const previous = select.value;
+  select.replaceChildren(new Option(t("all"), ""));
+  for (const value of new Set(values)) {
+    if (value) select.add(new Option(label(value), value));
+  }
+  select.value = previous;
+}
+
+function terms(text) {
+  const value = text.normalize("NFKC").toLowerCase();
+  // Ignore the bus prefix, interface and instance suffix in Windows hardware IDs.
+  const vid = value.match(/vid_([a-f0-9]{4})(?![a-f0-9])/);
+  const pid = value.match(/pid_([a-f0-9]{4})(?![a-f0-9])/);
+  if (vid && pid) return [vid[1] + ":" + pid[1]];
+  const bluetooth = value.match(/vid&0001004c_pid&([a-f0-9]{4})(?![a-f0-9])/);
+  if (bluetooth) return ["bluetooth 004c:" + bluetooth[1]];
+  return value.trim().replace(/\s*:\s*/g, ":").split(/\s+/);
+}
+
+// Search all three lists independently. Never join a test to a device by a shared ID.
+function index(row) {
+  const values = Object.values(row).filter(value => typeof value === "string");
+  if (row.section) values.push(...[row.section, ...states(row)].flatMap(key => labels[key] ?? []));
+  return values.join(" ").normalize("NFKC").toLowerCase();
+}
+const indexes = Object.fromEntries(Object.entries(views).map(([key, list]) => [key, list.map(index)]));
+
+function add(parent, tag, text, className = "") {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  element.className = className;
+  parent.append(element);
+  return element;
+}
+
+const columns = {
+  devices: ["name", "adapter", "state", "details"],
+  hardwareChecks: ["name", "source", "evidence"],
+  rules: ["type", "source", "condition"],
+};
+
+function makeRow(row) {
+  const tr = document.createElement("tr");
+  const name = add(tr, "th", row.name || row.type || "—");
+  name.scope = "row";
+  if (row.identity) add(name, "code", row.identity);
+  if (row.section) add(name, "small", t(row.section));
+  function cell(text = "") {
+    const label = t(columns[view][tr.cells.length]);
+    const td = add(tr, "td", text);
+    td.dataset.label = label;
+    return td;
+  }
+  if (view === "devices") {
+    const source = cell(row.sourceProtocol);
+    if (row.nativeAdapter) add(source, "small", row.nativeAdapter);
+    const status = cell();
+    for (const key of states(row)) {
+      if (key === "implemented") add(status, "small", t(key));
+      else add(status, "span", t(key), "badge " + key);
+    }
+    const details = cell(row.limit);
+    if (row.hardwareEvidence) {
+      const evidence = add(details, "div", "", "evidence");
+      add(evidence, "strong", t("evidence"));
+      evidence.append(row.hardwareEvidence);
+    }
+  } else {
+    cell(row.source);
+    cell(view === "rules" ? row.condition : row.evidence);
+  }
+  return tr;
+}
+
+function filter() {
+  const words = terms(query.value);
+  for (const [key, list] of Object.entries(views)) {
+    let count = 0;
+    list.forEach((row, i) => {
+      const matches = words.every(word => indexes[key][i].includes(word)) &&
+        (key !== "devices" || (
+          (!section.value || row.section === section.value) &&
+          (!protocol.value || row.sourceProtocol === protocol.value) &&
+          (!state.value || states(row).includes(state.value))
+        ));
+      if (matches) count++;
+      if (key === view && visibleRows[i].hidden === matches) visibleRows[i].hidden = !matches;
+    });
+    $(key).textContent = t(key) + "  " + count;
+    if (key === view) {
+      $("summary").textContent = t(key) + " · " + t("matches") + " " + count + " / " + list.length;
+      $("empty").hidden = count > 0;
+      $("table").hidden = !count;
+    }
+  }
+}
+
+function show(key) {
+  view = key;
+  $("filters").hidden = key !== "devices";
+  for (const name of Object.keys(views)) $(name).setAttribute("aria-pressed", name === key);
+  $("table").setAttribute("aria-label", t(key));
+  $("head").replaceChildren();
+  for (const column of columns[key]) add($("head"), "th", t(column)).scope = "col";
+  visibleRows = views[key].map(makeRow);
+  $("rows").replaceChildren(...visibleRows);
+  filter();
+}
+
+function translate() {
+  document.documentElement.lang = language ? "en" : "zh-CN";
+  document.title = "TaskBarWidgets · " + t("title");
+  $("language").textContent = language ? "简体中文" : "English";
+  $("language").lang = language ? "zh-CN" : "en";
+  for (const element of document.querySelectorAll("[data-i18n]")) {
+    element.textContent = t(element.dataset.i18n);
+  }
+  query.placeholder = t("search");
+  query.setAttribute("aria-label", t("search"));
+  options(section, views.devices.map(row => row.section), t);
+  options(state, views.devices.flatMap(states).filter(key => key !== "implemented"), t);
+  options(protocol, views.devices.map(row => row.sourceProtocol).sort(), value => value);
+  show(view);
+}
+
+$("rules").hidden = !views.rules.length;
+for (const key of Object.keys(views)) $(key).onclick = () => show(key);
+query.oninput = filter;
+$("filters").onchange = filter;
+$("language").onclick = () => {
+  language = 1 - language;
+  translate();
+};
+$("clear").onclick = () => {
+  query.value = section.value = state.value = protocol.value = "";
+  filter();
+  query.focus();
+};
+translate();
+</script>
+</body>
+</html>

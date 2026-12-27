@@ -74,7 +74,7 @@ wireless_receivers,vgn_v98pro,320F:5088,VGN S99,ExtraKeyboard,implemented,False,
 wireless_receivers,razer_keyboard,1532:025C,Razer BlackWidow V3 Pro,ExtraKeyboard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,blackshark2020,1532:0528,Razer BlackShark V2 Pro (2020),HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,razer_headset,1532:0557,Razer BlackShark V2 Pro (2023),HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,blackshark_v2_hs,1532:0565,雷蛇 旋风黑鲨 V2 极速版,HeadsetController,implemented,True,2026-11-10/11 BlackShark V2 HS 2.4：MI3 FF14:1，实读76%→74%；0020明确区分耳机关机/开机，接收器保留；充电状态未知。,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+wireless_receivers,blackshark_v2_hs,1532:0565,雷蛇 旋风黑鲨 V2 极速版,HeadsetController,implemented,True,2026-11-10/11 BlackShark V2 HS 2.4：MI3 FF14:1，实读76%→74%；0020明确区分耳机关机/开机，接收器保留；充电状态未知。,实测仅限记录中的设备和连接方式，不能外推到同号产品。
 wireless_receivers,blackshark_pa,1532:0555,Razer BlackShark V2 Pro (2023),HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,blackshark_pa,1532:0556,Razer BlackShark V2 Pro (2023),HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,barracuda_pa,1532:053A,Razer Barracuda Pro,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
@@ -108,7 +108,7 @@ wireless_receivers,aula_f87pro_input,3554:FA09,无线键盘（FA09）,Protocol::
 wireless_receivers,aula_nova75,05AC:024F,NOVA75 / F75 Max 协议键盘,ExtraKeyboard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,aula_nova75,05AC:024F,狼蛛 F98 Pro V3,ExtraKeyboard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,aula_nova75,05AC:024F,狼途 LT75 Pro,ExtraKeyboard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,rog_azoth_x,0B05:1A85,ROG 夜魔 / Azoth,ExtraKeyboard,implemented,True,2026-11-10 ROG AZOTH接收器：实际100%、正在充电；稳定USB父设备序列号通过重复发现验证。,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+wireless_receivers,rog_azoth_x,0B05:1A85,ROG 夜魔 / Azoth,ExtraKeyboard,implemented,True,2026-11-10 ROG AZOTH接收器：实际100%、正在充电；稳定USB父设备序列号通过重复发现验证。,实测仅限记录中的设备和连接方式，不能外推到同号产品。
 wireless_receivers,rog_azoth_x,0B05:1C24,ROG Azoth X,ExtraKeyboard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,rog_azoth_x,0B05:1C25,ROG Azoth X,ExtraKeyboard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,leadjoy_zhiwan,4131:3519,LEADJOY 兼容手柄,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
@@ -120,13 +120,13 @@ wireless_receivers,sony_ds4,054C:05C5,Sony DualShock 4,HeadsetController,impleme
 wireless_receivers,sony_ds4,054C:0BA0,Sony DualShock 4 无线适配器,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,sony_dualsense,054C:0CE6,Sony DualSense,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,sony_dualsense,054C:0DF2,Sony DualSense Edge,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,eightbitdo_input,2DC8:6000,八位堂 SF30 Pro,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,eightbitdo_input,2DC8:6100,八位堂 SF30 Pro,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,eightbitdo_input,2DC8:6001,八位堂 SN30 Pro,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,eightbitdo_input,2DC8:6101,八位堂 SN30 Pro,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,eightbitdo_input,2DC8:6003,八位堂 Pro 2,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,eightbitdo_input,2DC8:6006,八位堂 Pro 2,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,eightbitdo_input,2DC8:6009,八位堂 Pro 3,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+wireless_receivers,eightbitdo_input,2DC8:6000,八位堂 SF30 Pro,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
+wireless_receivers,eightbitdo_input,2DC8:6100,八位堂 SF30 Pro,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
+wireless_receivers,eightbitdo_input,2DC8:6001,八位堂 SN30 Pro,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
+wireless_receivers,eightbitdo_input,2DC8:6101,八位堂 SN30 Pro,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
+wireless_receivers,eightbitdo_input,2DC8:6003,八位堂 Pro 2,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
+wireless_receivers,eightbitdo_input,2DC8:6006,八位堂 Pro 2,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
+wireless_receivers,eightbitdo_input,2DC8:6009,八位堂 Pro 3,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
 wireless_receivers,nintendo_bt,057E:2006,Nintendo Joy-Con (L),HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,nintendo_bt,057E:2007,Nintendo Joy-Con (R),HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,nintendo_bt,057E:2009,Nintendo Switch Pro Controller,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
@@ -261,11 +261,647 @@ wireless_receivers,aula_hub_keyboard,0C45:FEF9,狼蛛 F75 Master,ExtraKeyboard,i
 wireless_receivers,hecate_g5max,35BB:A220,HECATE G3 无线版,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,valkyrie_m5,3151:5045,无线鼠标（5045）,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,rog_azoth_x,0B05:196B,ROG 龙骑士二代 / CLAYMORE II,ExtraKeyboard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_usb,misiom,39A5:3D21,觅声 白羊座Pro,Special::OHub,implemented,False,,须用户启用厂商扩展，且对应厂商驱动已安装；不安装或启动厂商软件。
-wireless_usb,misiom,3A95:3EE3,觅声 天蝎底座版,Special::OHub,implemented,False,,须用户启用厂商扩展，且对应厂商驱动已安装；不安装或启动厂商软件。
-wireless_usb,misiom,39A5:3FF1,觅声 阿尔法Pro,Special::OHub,implemented,False,,须用户启用厂商扩展，且对应厂商驱动已安装；不安装或启动厂商软件。
-wireless_usb,misiom,3206:7015,觅声 天蝎座,Special::OHub,implemented,False,,须用户启用厂商扩展，且对应厂商驱动已安装；不安装或启动厂商软件。
-vigil_watt,vigil-razer-90b,1532:00E2,Razer Basilisk V4 Pro,PeripheralHost,implemented,False,,"91-byte Feature channel; strict response validation; charging may be unknown. Protocol implemented, pending TaskBarWidgets hardware verification."
-vigil_watt,vigil-razer-90b,1532:00E3,Razer Basilisk V4 Pro receiver,PeripheralHost,implemented,False,,"91-byte Feature channel; strict response validation; charging may be unknown. Protocol implemented, pending TaskBarWidgets hardware verification."
-vigil_watt,vigil-razer-90b,1532:00E5,Razer Viper V4 Pro,PeripheralHost,implemented,False,,"91-byte Feature channel; strict response validation; charging may be unknown. Protocol implemented, pending TaskBarWidgets hardware verification."
-vigil_watt,vigil-razer-90b,1532:00E6,Razer Viper V4 Pro receiver,PeripheralHost,implemented,False,,"91-byte Feature channel; strict response validation; charging may be unknown. Protocol implemented, pending TaskBarWidgets hardware verification."
+wireless_usb,misiom,39A5:3D21,觅声 白羊座Pro,Special::OHub,extension,False,,须用户启用厂商扩展，且对应厂商驱动已安装；不安装或启动厂商软件。
+wireless_usb,misiom,3A95:3EE3,觅声 天蝎底座版,Special::OHub,extension,False,,须用户启用厂商扩展，且对应厂商驱动已安装；不安装或启动厂商软件。
+wireless_usb,misiom,39A5:3FF1,觅声 阿尔法Pro,Special::OHub,extension,False,,须用户启用厂商扩展，且对应厂商驱动已安装；不安装或启动厂商软件。
+wireless_usb,misiom,3206:7015,觅声 天蝎座,Special::OHub,extension,False,,须用户启用厂商扩展，且对应厂商驱动已安装；不安装或启动厂商软件。
+native_targets,rog_azoth_x,0B05:1A83,ROG AZOTH (USB),ExtraKeyboard,implemented,True,2026-11-10：用户切到有线模式并保留接收器；唯一USB父序列号相同，仅呈现一把键盘，保留相同稳定ID；有线100%、正在充电。,实测仅限记录中的设备和连接方式，不能外推到同号产品。
+native_targets,ajazz_159p_feature,248A:5C2F,ajazz 159p feature,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,ajazz_159p_feature,249A:5C2F,ajazz 159p feature,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,atk_hechi,373B:1196,ATK A9 PRO MAX,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,atk_nk,373B:101B,atk nk,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,atk_nk,373B:10C9,atk nk,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,atk_nk,373B:12E9,atk nk,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,atk_nk,373B:1303,atk nk,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,aula_sc525,32C2:0027,aula sc525,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,ausdom_g03,363C:FF99,ausdom g03,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,dareu_a980pro,260D:1166,dareu a980pro,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,258A:2022,Glorious Model O Wireless,ExtraMouse,implemented,False,,要求明确的无编号 64 字节 Feature 报告，唤醒中不推断百分比。
+native_targets,feature83,36A7:A856,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A857,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A859,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A860,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A861,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A863,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A864,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A866,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A867,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A868,WLmouse Beast X Mini Pro,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,feature83,36A7:A869,WLmouse Beast X Mini Pro,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,feature83,36A7:A870,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A871,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A872,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A873,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A874,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A875,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A878,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A879,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A880,WLmouse Beast X Max,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,feature83,36A7:A881,WLmouse Beast X Max,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,feature83,36A7:A882,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A883,WLmouse Beast X,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,feature83,36A7:A884,WLmouse Beast X,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,feature83,36A7:A885,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,36A7:A886,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,373E:001C,Lamzu Maya X,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,feature83,373E:001D,Lamzu Maya X,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,feature83,373E:001E,Lamzu Maya X,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,feature83,373E:0032,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,373E:0033,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,373E:0054,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,373E:0065,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,373E:006A,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,373E:006B,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,373E:0084,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,37B0:0015,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,feature83,37B0:0048,feature83,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,finalmouse,361D:0100,Finalmouse UltralightX,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,finalmouse,361D:0300,finalmouse,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,finalmouse,361D:0301,finalmouse,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,finalmouse,361D:0310,finalmouse,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,finalmouse,361D:0311,finalmouse,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,gwolves_feature,33E4:2719,G-Wolves HTX Mini,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:3519,G-Wolves Fenrir Asym,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:3608,G-Wolves Fenrir Pro,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:3617,G-Wolves Fenrir Pro 8K,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:3619,G-Wolves Fenrir Pro,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:3808,G-Wolves HTM Plus,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:3817,G-Wolves HTM Plus,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:3854,gwolves feature,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,gwolves_feature,33E4:4219,G-Wolves WARG,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:4718,G-Wolves Lycan,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:4719,G-Wolves Lycan,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:5219,G-Wolves HTS Plus Pro,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:5418,G-Wolves HTS Plus,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:5419,G-Wolves HTS Plus,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:5608,G-Wolves HTXU,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:5617,G-Wolves HTX Ultra 8K,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:5618,G-Wolves HTXU,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:5619,G-Wolves HTXU,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:6808,G-Wolves HSK Pro 2.0,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_feature,33E4:6817,G-Wolves HSK Pro 2.0 8K,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,gwolves_legacy,33E4:5317,G-Wolves HTS Ultra,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,mloong_mx306,A8A5:2255,MX306,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,rapoo_office,24AE:186C,rapoo office,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,rapoo_office,24AE:1870,rapoo office,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,rapoo_office,24AE:1871,rapoo office,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,rapoo_office,24AE:1872,rapoo office,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,rapoo_office,24AE:1874,rapoo office,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,rapoo_office,24AE:1876,rapoo office,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,razer_carbon,1532:00F0,razer carbon,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,rog_8k,0B05:1AD0,rog 8k,ExtraMouse,implemented,False,,只认 MI02、FF01:0001 且输入与输出都只含 report 3 的 8K 接口。
+native_targets,royuan_mouse,3151:402D,AJAZZ 2.4G 8K,ExtraMouse,implemented,False,,与凌豹共用硬件号。必须匹配 AJAZZ 2.4G 8K 产品串和 FFFF:0002 Feature 通道。
+native_targets,scyrox_s,395A:0004,scyrox s,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,scyrox_s,395A:000A,scyrox s,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,scyrox_s,395A:000C,scyrox s,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,scyrox_s,395A:000E,scyrox s,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,sora_v3,093A:E010,Ninjutso Sora V3,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,sora_v3,093A:EB02,Ninjutso Sora V3,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,vaxee,3057:1003,vaxee,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,vaxee,3057:1004,vaxee,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,vaxee,3057:1005,vaxee,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,vaxee,3057:1006,vaxee,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,vaxee,3057:1007,vaxee,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,vaxee,3057:1008,vaxee,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,vaxee,3057:1009,vaxee,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,vaxee,3057:1010,vaxee,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,vaxee,3057:1011,vaxee,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,vaxee,3057:1012,vaxee,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,vaxee,3057:1013,vaxee,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,vaxee,3057:1014,vaxee,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,vaxee,3057:1015,vaxee,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,vgn_kc2,391D:1A21,VGN Dragonfly 3 Turbo+,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,vgn_kc2,391D:1A23,VGN Dragonfly F1 V5 Turbo+ 2.4G / VGN Dragonfly F1 V5 Turbo+,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,vgn_kc2,391D:1A36,VGN Dragonfly 3 MINI Turbo+,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,vgn_ld,391D:102E,VGN Falcon3 Extreme / VGN Falcon 3 Extreme,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,vgn_ld,391D:1037,VGN Falcon3 Extreme+ / VGN Falcon 3 Extreme+,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,vgn_ld,391D:1A29,VGN Falcon3 Extreme+ 2.4G / VGN Falcon 3 Extreme+ 2.4G,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,vgn_ld,391D:1A2A,VGN Falcon3 Extreme 2.4G / VGN Falcon 3 Extreme 2.4G,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_targets,waizowl_8k,1915:0728,waizowl 8k,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,wlmouse_cube,36A7:A887,wlmouse cube,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,wlmouse_cube,36A7:A888,wlmouse cube,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,zynoo_gp1,3886:CA02,zynoo gp1,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,zynoo_gp1,3886:CA03,zynoo gp1,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,zynoo_gp1,3886:CA04,zynoo gp1,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,zynoo_gp1,3886:CBFE,zynoo gp1,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,zynoo_gp1,3886:CBFF,zynoo gp1,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,amazon_luna,0171:0419,Amazon Luna Controller,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,amazon_luna,1949:0419,Amazon Luna Controller,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,eightbitdo_input,2DC8:202F,8BitDo Ultimate 3,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
+native_targets,eightbitdo_input,2DC8:6011,8BitDo Ultimate 2 Bluetooth,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
+native_targets,eightbitdo_input,2DC8:6012,8BitDo Ultimate 2 Wireless,HeadsetController,implemented,False,,只处理有电量字段的输入，12 字节旧版报告无电量。
+native_targets,hhl_sinput,2E8A:10DD,HHL GC Ultimate,HeadsetController,implemented,False,,只读已发送的 SInput 报告，未切换手柄模式或发送初始化命令。
+native_targets,hhl_sinput,2E8A:10DF,HHL ProGCC,HeadsetController,implemented,False,,只读已发送的 SInput 报告，未切换手柄模式或发送初始化命令。
+native_targets,hori_steam,0F0D:0196,HORI Wireless HORIPAD for Steam,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,hori_steam,0F0D:01AB,HORI HORIPAD for Steam,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_targets,sony_b0,054C:0D5E,Sony PULSE 3D,HeadsetController,implemented,False,,只读 B0 输入报告。接收器可能只在状态变化时上报，充电包不含百分比。
+native_targets,sony_b0,12BA:0035,Sony Gold Wireless Headset (CUHYA-0080),HeadsetController,implemented,False,,只读 B0 输入报告。接收器可能只在状态变化时上报，充电包不含百分比。
+native_targets,sony_b0,12BA:0050,Sony Platinum Wireless Headset,HeadsetController,implemented,False,,只读 B0 输入报告。接收器可能只在状态变化时上报，充电包不含百分比。
+native_catalog,aula-8k-status,320F:22A0,AULA-8K Dongle,Protocol::Aula8kStatus,implemented,False,,只接收匹配产品串、接口和长度的被动状态报告。
+native_catalog,compx-x23,3554:F502,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,compx-x23,3554:F503,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,compx-x23,3554:F517,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,compx-x23,3554:F58A,VXE R1 Pro / VXE R1 Pro Max,Protocol::Compx,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,compx-x23,3554:F58C,VXE R1 Pro Max,Protocol::Compx,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,compx-x23,3554:F58E,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,compx-x23,3554:F58F,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,compx-x23,3554:F5F6,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,compx-x23,3554:F5F7,Scyrox V8,Protocol::Compx,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,compx-x23,3554:FB3D,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,compx-x23,3554:FB3E,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,compx-x23,3554:FB5E,EXX Alpha 6,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,compx-x23,3554:FB5F,EXX Alpha 6,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,compx-x23,373B:102E,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,compx-x23,373B:1031,ATK F1 Ultimate,Protocol::Compx,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,compx-x23,373B:11B6,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,compx-x23,373B:11D8,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,compx-x23,373B:11D9,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,compx-x23,373B:1278,COMPX mouse,Protocol::Compx,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,hidpp20,046D:C0A8,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C513,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C517,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C51B,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C52B,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C52F,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C531,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C532,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C534,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C537,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C539,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C53A,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C53D,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C53F,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C541,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C543,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C545,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C547,Logitech LIGHTSPEED receiver (including G502 X),Protocol::Hidpp,implemented,True,2026-11-10：HID++4.2、1004电量特性，实际27%、未充电；首个唤醒探测等待2500ms。,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C548,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C54D,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C54F,Logitech X3 receiver,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C70A,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C70E,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C713,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C714,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C71B,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C71C,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C71E,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,hidpp20,046D:C71F,Logitech HID++ device,Protocol::Hidpp,implemented,False,,须识别已配对单元并验证电池特性。接收器没有独立电量，实测结果不适用于所有配对型号。
+native_catalog,ilovbee-b98-status,258A:01BB,iLovBee B98,Protocol::IlovbeeStatus,implemented,False,,仅接受匹配集合的被动输入。共享接收器号不能确认具体键盘。
+native_catalog,incott-passive,093A:522C,PixArt passive mouse,Protocol::Incott,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,incott-passive,093A:622C,PixArt passive mouse,Protocol::Incott,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,langtu-t98-status,1A2C:8FFF,LANGTU 狼途 T98,Protocol::LangtuStatus,implemented,False,,只接收已定义的状态帧，静默时不显示新读数。
+native_catalog,mhub-cache,3837:100C,MCHOSE M HUB mouse,Protocol::Mhub,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,mhub-cache,5253:1020,MCHOSE M HUB mouse,Protocol::Mhub,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,mhub-v2,3837:1014,MCHOSE M HUB receiver,Protocol::MhubV2,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,mhub-v2,3837:1018,MCHOSE M HUB receiver,Protocol::MhubV2,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,mhub-v2,3837:101C,MCHOSE M HUB receiver,Protocol::MhubV2,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,mhub-v2,3837:4026,MCHOSE A5 V3 Ultra+,Protocol::MhubV2,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,mhub-v2,3837:4028,MCHOSE K7 V2 Ultra+,Protocol::MhubV2,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,mhub-v2,3837:4033,MCHOSE M HUB receiver,Protocol::MhubV2,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,mhub-v2,3837:4034,MCHOSE M HUB receiver,Protocol::MhubV2,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,mhub-v2,3837:4037,MCHOSE M HUB receiver,Protocol::MhubV2,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,mhub-v2,3837:4038,MCHOSE M HUB receiver,Protocol::MhubV2,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,mhub-v2,3837:4040,MCHOSE M HUB receiver,Protocol::MhubV2,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,nordic54,373B:1154,ATK Nordic54 mouse,Protocol::Nordic,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,nordic54,373B:1155,ATK ZERO,Protocol::Nordic,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,nordic54,373B:1216,ATK NK NANO receiver,Protocol::Nordic,implemented,False,,仅 ATK NK 接收器的 FF05:0001、MI02/Col04 状态接口。
+native_catalog,nordic54,373B:1223,ATK A9 2.0 NK,Protocol::Nordic,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,nordic54,373B:124F,ATK Nordic54 mouse,Protocol::Nordic,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,nordic54,373B:12CE,ATK Phantom Ultimate,Protocol::Nordic,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,nordic54,373B:1312,ATK Phantom Ultimate,Protocol::Nordic,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rapoo-passive,24AE:1453,Rapoo VT9S V2,Protocol::Rapoo,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,rapoo-passive,24AE:14A2,Rapoo VT3S Air Max,Protocol::Rapoo,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:0062,Razer Atheris Receiver,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:006F,Razer Lancehead Wireless Receiver,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:0070,Razer Lancehead Wireless,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:0072,Razer Mamba Wireless Receiver,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:0073,Razer Mamba Wireless,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:0077,Razer Pro Click Receiver,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:007A,Razer Viper Ultimate,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:007B,Razer Viper Ultimate,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:007C,Razer DeathAdder V2 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:007D,Razer DeathAdder V2 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:0080,Razer Pro Click,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:0083,Razer Basilisk X HyperSpeed,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:0086,Razer Basilisk Ultimate,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:0088,Razer Basilisk Ultimate Receiver,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:008F,Razer Naga Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:0090,Razer Naga Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:0094,Razer Orochi V2 Receiver,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:009A,Razer Pro Click Mini Receiver,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:009C,Razer DeathAdder V2 X HyperSpeed,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:009E,Razer Viper Mini Signature Edition,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:009F,Razer Viper Mini Signature Edition,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00A5,Razer Viper V2 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00A6,Razer Viper V2 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00A7,Razer Naga V2 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00A8,Razer Naga V2 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00AA,Razer Basilisk V3 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00AB,Razer Basilisk V3 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00AF,Razer Cobra Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00B0,Razer Cobra Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00B3,Razer mouse,Protocol::Razer,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,razer-feature,1532:00B4,Razer Naga V2 HyperSpeed Receiver,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00B6,Razer DeathAdder V3 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00B7,Razer DeathAdder V3 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00B8,Razer Viper V3 HyperSpeed,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00B9,Razer Basilisk V3 X HyperSpeed,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00BE,Razer DeathAdder V4 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00BF,Razer DeathAdder V4 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00C0,Razer Viper V3 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00C1,Razer Viper V3 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00C2,Razer DeathAdder V3 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00C3,Razer DeathAdder V3 Pro,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00C4,Razer DeathAdder V3 HyperSpeed,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00C5,Razer DeathAdder V3 HyperSpeed,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00C7,Razer Pro Click V2 Vertical,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00C8,Razer Pro Click V2 Vertical,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00CC,Razer Basilisk V3 Pro 35K,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00CD,Razer Basilisk V3 Pro 35K,Protocol::Razer,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,razer-feature,1532:00D0,Razer Pro Click V2,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00D1,Razer Pro Click V2,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00D3,Razer Basilisk Mobile,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00D4,Razer Basilisk Mobile Receiver,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00D6,Razer Basilisk V3 Pro 35K Phantom Green Edition,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00D7,Razer Basilisk V3 Pro 35K Phantom Green Edition,Protocol::Razer,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。
+native_catalog,razer-feature,1532:00DA,Razer mouse,Protocol::Razer,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,razer-feature,1532:00DB,Razer mouse,Protocol::Razer,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,razer-feature,1532:00DE,Razer mouse,Protocol::Razer,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,razer-feature,1532:00DF,Razer mouse,Protocol::Razer,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,razer-feature,1532:00E5,Razer Viper V4 Pro,Protocol::Razer,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,razer-feature,1532:00E6,Razer Viper V4 Pro,Protocol::Razer,implemented,False,,仅 Viper V4 Pro 接收器对应的 Feature 接口。未完成完整唤醒验证。
+native_catalog,razer-dock,1532:00F1,Razer Mouse Dock V2 Pro + Basilisk V4 Pro,Protocol::RazerDock,implemented,True,曾在单鼠标配对场景读到 58% 和 57%。未验证其他型号、多设备配对或充电状态。,仅确认单只 Basilisk V4 Pro 的配对和前后序列号后读取。底座没有独立电量，多台或未知型号不读。
+native_catalog,rog-report3,0B05:1AD0,ROG receiver,Protocol::Rog,implemented,False,,仅在 8K 专用通道不匹配时核对 64 字节 report 3。不能仅凭接收器判断鼠标。
+native_catalog,rog-standard,0B05:1977,ROG Spatha X,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1979,ROG Spatha X,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:197D,ROG Gladius III Wireless,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:197F,ROG Gladius III Wireless,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:19F4,TUF Gaming M4 Wireless,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1A18,ROG Chakram X,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1A1A,ROG Chakram X,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1A66,ROG Keris Wireless Aimpoint,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1A68,ROG Keris Wireless Aimpoint,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1A70,ROG Gladius III Aimpoint,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1A72,ROG Gladius III Aimpoint,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1A8D,TX Gaming Mouse,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1A92,ROG Harpe Ace Aim Lab Edition,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1A94,ROG Harpe Ace Aim Lab Edition,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1AF3,TX Gaming Mouse Mini,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1AF5,TX Gaming Mouse Mini,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1B0A,ROG Gladius III Eva 2,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1B0C,ROG Gladius III Eva 2,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1C56,TUF Gaming Mini Miku Edition,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,rog-standard,0B05:1C57,TUF Gaming Mini Miku Edition,Protocol::RogStandard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,aerox-d2,1038:1838,SteelSeries Aerox 3 Wireless,Protocol::Steelseries,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,aerox-d2,1038:1852,SteelSeries Aerox 5 Wireless,Protocol::Steelseries,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,aerox-d2,1038:1858,SteelSeries Aerox 9 Wireless,Protocol::Steelseries,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,aerox-d2,1038:185C,SteelSeries Aerox 5 Wireless Destiny 2 Edition,Protocol::Steelseries,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,aerox-d2,1038:1860,SteelSeries Aerox 5 Wireless Diablo IV Edition,Protocol::Steelseries,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,aerox-d2,1038:1874,SteelSeries Aerox 9 Wireless WOW Edition,Protocol::Steelseries,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,aerox-d2,1038:1878,SteelSeries Aerox 3 Wireless CS2 Dragon Lore Edition,Protocol::Steelseries,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
+native_catalog,vgn-v3-status,258A:027B,VGN V87 V2 / VXE V87 V2 2.4G Dongle,Protocol::VgnV3Status,implemented,False,,只接收指定产品串、接口和校验通过的被动状态报告。
+native_catalog,vgn-v3-status,391D:2A01,VGN N75 V2 2.4G Dongle,Protocol::VgnV3Status,implemented,False,,只接收指定产品串、接口和校验通过的被动状态报告。
+native_catalog,vgn-v3-status,391D:2A02,VGN V108 2.4G Dongle,Protocol::VgnV3Status,implemented,False,,只接收指定产品串、接口和校验通过的被动状态报告。
+native_catalog,xenta-r1-status,1D57:FA61,Xenta R1 (model 10),Protocol::XentaStatus,implemented,False,,只接受明确型号与重复确认的 10% 档位，不套用多彩的直接百分比。
+vigil_watt,vigil-ajazz,3151:4011,黑爵 AK870,PeripheralHost,implemented,False,,仅使用 F7 电量状态查询：Usage 0xFFFF/0x0002、Feature 65 字节；校验电量范围与在线位，不复用配置命令。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-akg,0ECB:20D9,AKG N9 Hybrid（接收器）,PeripheralHost,implemented,False,,接收器通道：Usage 0xFF13/0x0001、MI_03&Col02、62 字节双向、Feature 0、输出 report 0x06；须 ACK 与分段电量帧，充电状态未知。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-asus,0B05:1ACE,华硕 ROG Strix Scope II 96 Wireless（ROG Omni 接收器）,PeripheralHost,implemented,False,,ROG Omni 接收器：须 MI_02&Col02、0xFF00/0x0001、64 字节双向、report 0x02，并确认配对的 1AAE/1AAF/1AB0 子键盘身份。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-asus,0B05:1AFA,华硕 ROG DELTA II,PeripheralHost,implemented,False,,耳机通道：Usage 0xFF00/0x0001、report 0xCC、64 字节双向；0x07 读电量且 0xFE 视作未就绪，0x08 充电缺失时仅丢充电位。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-atk,373B:101A,ATK 1K receiver,PeripheralHost,implemented,False,,只认 FF02 接收器的 17 字节双向接口。不能从接收器型号推断配对鼠标。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-atk,373B:101B,ATK Mouse 8K Dongle,PeripheralHost,implemented,False,,只认 FF02 接收器的 17 字节双向接口。不能从接收器型号推断配对鼠标。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-atk,373B:10C7,VXE R1 Nearlink（有线本体）,PeripheralHost,implemented,False,,已登记本体：Usage 0xFF02、接口恰 17/17，以排除同页 20 字节干扰集合；发送 0x08/0x04 查询并严格校验电量应答。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-atk,373B:10C9,VXE R1 Nearlink（2.4G 接收器）,PeripheralHost,implemented,False,,已登记接收器：Usage 0xFF02、接口恰 17/17；发送 0x08/0x04 查询并严格校验电量应答。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-atk,373B:11D9,ATK F1 Ultimate 2.0（2.4G 接收器）,PeripheralHost,implemented,False,,已登记接收器：Usage 0xFF02、接口恰 17/17；发送 0x08/0x04 查询并验证校验和、电量与充电位。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-atk,373B:11E4,ATK F1 Ultimate 2.0（有线本体）,PeripheralHost,implemented,False,,有线本体亦按严格 17/17 认领：Usage 0xFF02；发送 0x08/0x04 查询并校验电量应答。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-atk,373B:1278,ATK A9 Air 大师版+（GEM 8K 接收器）,PeripheralHost,implemented,False,,已登记接收器：Usage 0xFF02、接口恰 17/17；发送 0x08/0x04 查询并校验电量与充电位。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-atk,373B:1293,ATK A9 Air+（有线本体）,PeripheralHost,implemented,False,,只认 FF02 可收发 17 字节帧的产品端点。不能仅按配套型号与接收器合并。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-atk,373B:1303,ATK Wireless mouse 8K dongle-M,PeripheralHost,implemented,False,,只认 FF02 接收器的 17 字节双向接口。不能从接收器型号推断配对鼠标。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-aulag9,38A6:0030,狼蛛 G9 耳机,PeripheralHost,implemented,False,,耳机通道：Usage 0xFFAB、输入≥9；纯被动识别 AB 47 4D 0x86 状态帧，旧固件电量位 0 可表示无读数，零写入。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-aula,3554:FA09,AULA 狼蛛 F99 Pro,PeripheralHost,implemented,False,,与迈从/凌豹共用接收器号：须 0xFF02/0x0002、20 字节双向；收到 ACK 时型号须为 0x0158，否则让出，电量解析含充电位。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-aula,372E:106C,AULA HERO 68 Air,PeripheralHost,implemented,False,,键盘通道：Usage 0xFF60/0x0061、20 字节双向、report 0x09；须 8K 分片握手与 UUID 确认，再解析 0x87 电量帧。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-aula,38A6:28FD,狼蛛 L9 Ultra,PeripheralHost,implemented,False,,接收器通道：Usage 0xFFA8、输出≥3、输入≥11；发送 0x81 状态查询并解析 0x0A 回包的电量与充电位。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-darkrim,3654:6901,寸渊影弑 SHADOW,PeripheralHost,implemented,False,,耳机通道：Usage 0xFF02（0x0002 或输入≥32）；官方客户端运行时让位，否则发 0x10 查询并校验 0x11 电量/链路帧与 CRC。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-delux,1D57:FA65,DELUX M900 Pro,PeripheralHost,implemented,False,,鼠标被动通道：Usage 0x000A/0x0000、输入≥5、输出与 Feature 为 0、零写入；仅解析 0x03/0x30 0x40 状态并处理充电后稳定期。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-eweadn,0C45:FEFE,前行者 X87,PeripheralHost,implemented,False,,键盘通道：Usage 0xFF60/0x0061、输出 33 字节；发 0x20 0x01 查询，校验和与电量范围通过后采信，充电态由收尾规则判定。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-eweadn,372E:1026,前行者 S9 / S9 Pro,PeripheralHost,implemented,False,,鼠标通道：Usage 0xFF00/0x0001，须 Feature≥64；经 Feature 0x03 走 0x50/0x4F/0x81 邮箱查询并校验电量与充电位。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-ganss,05AC:024F,GANSS GS3104T-Pro,PeripheralHost,implemented,False,,共享键盘通道：0xFF60/0x0061、33 字节精确双向、report 0；须路径 MI_03 或产品串命中 GANSS/GS3104，并校验 0x20 0x01 电量帧。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-ganss,05AC:024F,狼蛛 F108 Pro,PeripheralHost,implemented,False,,与 GANSS 共用 05AC:024F 和同一通道；靠产品串含 F108 区分，接口与校验同上，不能只凭 VID/PID 判型。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-haute,054C:0CE6,Haute42 Adapter 4DS（DualSense 模式）,PeripheralHost,implemented,False,,USB 非蓝牙 DualSense 集合：Usage 0x0001/0x0005、Feature≥14；须 F8 固件帧以 Haute42 开头并读取 F9 状态，共享 054C:0CE6。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-hecate,35BB:D00B,HECATE G5M Pro,PeripheralHost,implemented,False,,鼠标通道：Usage 0xFF1C/0x0092、64 字节双向；可被动听 0x04 状态帧，授权后发 0x04 查询，并校验电量与充电字段。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-hecatewireless,35BB:D3FB,HECATE G3M Pro 升级版,PeripheralHost,implemented,False,,接收器鼠标通道：Usage 0xFF02、17 字节精确双向；先 STATUS 判在线，再 POWER 取电量、充电位与电压，并严格校验帧尾。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-hyperx,03F0:0AC1,HyperX Cloud Flight 2,PeripheralHost,implemented,False,,状态流通道：Usage 0xFF90；纯被动解析 FF90 心跳、FB 事件与 0x51 上电电量帧，零写入，充电事件与电量分别处理。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-inphic,1D57:FA65,英菲克 ZHEN,PeripheralHost,implemented,False,,鼠标被动通道：Usage 0xFF00/0x0001、输出 report 0x03、输入≥5、零写入；仅解析 0x03/0x76 0x41 状态帧，与多彩同号但通道不同。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-lingbao,3151:402D,凌豹 M5PRO Max,PeripheralHost,implemented,False,,与黑爵共用硬件号，排除产品串 AJAZZ 2.4G 8K。Usage 0xFFFF/0x0002、Feature≥65。F7 状态应答确认电量和充电。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-lingbao,3554:FA09,凌豹 K98,PeripheralHost,implemented,False,,与 AULA 共用接收器号：须 0xFF02/0x0002、20 字节双向；先确认 ACK 型号码 0x0212，再解析 0A 电量推送。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-logitech,046D:0AF7,Logitech PRO X 2 LIGHTSPEED,PeripheralHost,implemented,False,,Centurion 通道：Usage 0xFFA0/0x0001、64 字节双向；固定只读电量请求并严格校验 0x04 回包。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-mchosea5,3837:100C,迈从 A5 V2 Ultra（2.4G 接收器）,PeripheralHost,implemented,False,,接收器 Feature 通道：Usage 0xFF01/0x0001、Feature≥21；反码 report 0x11 查询，回包含本体 41E4:1101/1102 才采信。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-mchose,291D:385D,迈从 V9 Pro（耳机）,PeripheralHost,implemented,False,,耳机通道：MI_00&Col05、Usage 0xFF90/0x0001、64 字节双向、Feature 0、report 0x55；解析 55 65 01 应答，充电语义未知。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-mchose,3837:1018,迈从 K7 V2 Ultra+（接收器）,PeripheralHost,implemented,False,,接收器命令通道：Usage 0xFF01/0x0001、输入输出≥64；0x4D/0x01 帧发 0x0900 查询并接收 0x0600 事件，校验长度与电量。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-mchose,3837:4245,迈从 G3 V2（接收器）,PeripheralHost,implemented,False,,接收器命令通道：Usage 0xFF01/0x0010、输入输出≥65；发 55 30 A5 0B 2E 01 01 01 查询，仅采信 AA 30 与合理电量。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-mchose,3837:6045,迈从 X9（耳机）,PeripheralHost,implemented,False,,耳机通道：MI_00&Col05、Usage 0xFF90/0x0001、64 字节双向、Feature 0、report 0x55；按状态字节映射放电/充电/满电，未知值不推断。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-razerkraken,1532:056C,Razer Kraken V4（接收器）,PeripheralHost,implemented,False,,Kraken V4 通道：Usage 0xFF14/0x0001、report 0x02、64 字节双向；电量与充电分命令按轮交替，严格校验校验和。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-razer-90b,1532:00DF,Razer Viper V3 Pro SE,PeripheralHost,implemented,False,,V3 SE 专属 90B 会话：Usage 0x0001/0x0002、MI_00、Feature 91 字节；不得回落 V4 协议，要求严格回包与 XOR 校验。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-razer-hid,1532:00E2,Razer Basilisk V4 Pro,PeripheralHost,implemented,False,,V4 经典协议：Usage 0x000C/0x0001、MI_03、Feature 91 字节；要求回显、事务号与 XOR 校验通过，充电状态可能未知。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-razer-hid,1532:00E3,Razer Basilisk V4 Pro（接收器）,PeripheralHost,implemented,False,,V4 经典协议：Usage 0x000C/0x0001、MI_03、Feature 91 字节；要求回显、事务号与 XOR 校验通过，充电状态可能未知。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-razer-hid,1532:00E5,Razer Viper V4 Pro,PeripheralHost,implemented,False,,V4 经典协议：Usage 0x000C/0x0001、MI_03、Feature 91 字节；要求回显、事务号与 XOR 校验通过，充电状态可能未知。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-razer-hid,1532:00E6,Razer Viper V4 Pro（接收器）,PeripheralHost,implemented,False,,V4 经典协议：Usage 0x000C/0x0001、MI_03、Feature 91 字节；要求回显、事务号与 XOR 校验通过，充电状态可能未知。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-dualsense,054C:0CE6,索尼 DualSense（蓝牙）,PeripheralHost,implemented,False,,仅经典蓝牙路径：Usage 0x0001/0x0005、78 字节输入、report 0x31；CRC 与档位范围通过后按 10% 档估算，零写入。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-inzoneh9,054C:0FA8,索尼 INZONE H9 II（接收器）,PeripheralHost,implemented,False,,接收器模式：Usage 0xFF04、输出 64 字节、report 0x02；须经 SET_REPORT 查询并匹配 0x14/0x04 应答与来源标志。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-thunderobot,369B:0234,雷神 ML903 NearLink Se,PeripheralHost,implemented,False,,鼠标厂商通道：Usage 0xFFA0/0x0002、输入输出 64、输出 report 0xA0；发 0xA0 0x02 查询并解析 0xA1 与 0x0225 电量字段。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-vgn,320F:5088,VGN V98 Pro（接收器）,PeripheralHost,implemented,False,,键盘通道：Usage 0xFF1C/0x0092、输出≥17；发 7 字节 0x1A 查询并解析 report 0x04 回包的电量与充电位。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-vgn,3554:FB56,VGN 蜻蜓 F2 大师+（2.4G 接收器）,PeripheralHost,implemented,False,,F2 大师+ 接收器：Usage 0xFF02/0x0002、恰 17 字节双向；report 0x08 查询电量，校验命令回显、成功位与尾校验。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-vgn,3554:FB57,VGN 蜻蜓 F2 大师/大师+（有线同族）,PeripheralHost,implemented,False,,同族有线 PID：严格 17/17 判据；与 FB56 同序列号时保留本端读取充电位。源码注明本机未单独复测。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-vgn,391D:1026,VGN 蜻蜓 F1 V5 Turbo+（有线）,PeripheralHost,implemented,False,,F1 V5 有线：同 0xFFC1/0x0001 与 64 字节判据；有线状态带充电位，同序列号时跳过无线端以防重复设备行。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-vgn,391D:1A23,VGN 蜻蜓 F1 V5 Turbo+（2.4G 接收器）,PeripheralHost,implemented,False,,F1 V5 无线：Usage 0xFFC1/0x0001、64 字节双向；配置帧 0x06 读电量与充电位，接受驱动/0xB3/0xB5 report。协议已实现，待 TaskBarWidgets 实机验收。
+vigil_watt,vigil-rapoo-gcome,24AE:4832,Rapoo 雷柏 VT68,PeripheralHost,implemented,False,,单独登记。仅接收符合 Gcome 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key7,24AE:7204,Rapoo 雷柏 V700diy-75 LRV,PeripheralHost,implemented,False,,接收器。仅接收符合 Key7 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key7,24AE:6204,Rapoo 雷柏 V700diy-75 LRV,PeripheralHost,implemented,False,,有线。仅接收符合 Key7 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key8,24AE:1914,Rapoo 雷柏 A83 Air,PeripheralHost,implemented,False,,接收器。仅接收符合 Key8 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key8,24AE:4814,Rapoo 雷柏 A83 Air,PeripheralHost,implemented,False,,有线。仅接收符合 Key8 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key8,24AE:1907,Rapoo 雷柏 V700diy-75,PeripheralHost,implemented,False,,接收器。仅接收符合 Key8 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key7,24AE:4807,Rapoo 雷柏 V700diy-75,PeripheralHost,implemented,False,,有线。仅接收符合 Key7 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key8,24AE:1906,Rapoo 雷柏 V700diy-87,PeripheralHost,implemented,False,,接收器。仅接收符合 Key8 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key7,24AE:4806,Rapoo 雷柏 V700diy-87,PeripheralHost,implemented,False,,有线。仅接收符合 Key7 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key8,24AE:1905,Rapoo 雷柏 V700diy-98,PeripheralHost,implemented,False,,接收器。仅接收符合 Key8 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key7,24AE:4805,Rapoo 雷柏 V700diy-98,PeripheralHost,implemented,False,,有线。仅接收符合 Key7 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key8,24AE:1924,Rapoo 雷柏 V700diy-98 LRV,PeripheralHost,implemented,False,,接收器。仅接收符合 Key8 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key7,24AE:4824,Rapoo 雷柏 V700diy-98 LRV,PeripheralHost,implemented,False,,有线。仅接收符合 Key7 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key9,24AE:482A,Rapoo 雷柏 ESK900-75RT,PeripheralHost,implemented,False,,单独登记。仅接收符合 Key9 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key9,24AE:481B,Rapoo 雷柏 ESK900-83RT,PeripheralHost,implemented,False,,单独登记。仅接收符合 Key9 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-key9,24AE:481A,Rapoo 雷柏 ESK900-98RT,PeripheralHost,implemented,False,,单独登记。仅接收符合 Key9 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-mt,24AE:1874,Rapoo 雷柏 MT550L,PeripheralHost,implemented,False,,接收器。仅接收符合 Mt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-mt,24AE:4506,Rapoo 雷柏 MT550L,PeripheralHost,implemented,False,,有线。仅接收符合 Mt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-mt,24AE:1872,Rapoo 雷柏 MT560,PeripheralHost,implemented,False,,接收器。仅接收符合 Mt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-mt,24AE:4504,Rapoo 雷柏 MT560,PeripheralHost,implemented,False,,有线。仅接收符合 Mt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-mt,24AE:1876,Rapoo 雷柏 MT750 PLUS,PeripheralHost,implemented,False,,接收器。仅接收符合 Mt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-mt,24AE:4507,Rapoo 雷柏 MT750 PLUS,PeripheralHost,implemented,False,,有线。仅接收符合 Mt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-mt,24AE:1870,Rapoo 雷柏 MT760L,PeripheralHost,implemented,False,,接收器。仅接收符合 Mt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-mt,24AE:4500,Rapoo 雷柏 MT760L,PeripheralHost,implemented,False,,有线。仅接收符合 Mt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-mt,24AE:1871,Rapoo 雷柏 MT760M,PeripheralHost,implemented,False,,接收器。仅接收符合 Mt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-mt,24AE:4503,Rapoo 雷柏 MT760M,PeripheralHost,implemented,False,,有线。仅接收符合 Mt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-mt,24AE:1C00,Rapoo 雷柏 MT770L,PeripheralHost,implemented,False,,接收器。仅接收符合 Mt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-mt,24AE:4C00,Rapoo 雷柏 MT770L,PeripheralHost,implemented,False,,有线。仅接收符合 Mt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:464D,Rapoo 雷柏 ESM612ACE,PeripheralHost,implemented,False,,单独登记。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4681,Rapoo 雷柏 ESM612MAX,PeripheralHost,implemented,False,,单独登记。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4631,Rapoo 雷柏 ESM612PRO,PeripheralHost,implemented,False,,单独登记。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4637,Rapoo 雷柏 ESM622MAX,PeripheralHost,implemented,False,,单独登记。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4632,Rapoo 雷柏 ESM622PRO,PeripheralHost,implemented,False,,单独登记。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4633,Rapoo 雷柏 ESM652PRO,PeripheralHost,implemented,False,,单独登记。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4640,Rapoo 雷柏 ESM672MAX,PeripheralHost,implemented,False,,单独登记。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4635,Rapoo 雷柏 ESM672PRO,PeripheralHost,implemented,False,,单独登记。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1410,Rapoo 雷柏 VT0,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4610,Rapoo 雷柏 VT0,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:14A1,Rapoo 雷柏 VT0 Air MAX,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:46A1,Rapoo 雷柏 VT0 Air MAX,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1420,Rapoo 雷柏 VT0 MAX,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4620,Rapoo 雷柏 VT0 MAX,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:144A,Rapoo 雷柏 VT0 MAX MASTER,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:464A,Rapoo 雷柏 VT0 MAX MASTER,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1415,Rapoo 雷柏 VT1,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4615,Rapoo 雷柏 VT1,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1444,Rapoo 雷柏 VT1 MAX,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4644,Rapoo 雷柏 VT1 MAX,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1A11,Rapoo 雷柏 VT1 SE,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4A11,Rapoo 雷柏 VT1 SE,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B0A,Rapoo 雷柏 VT1S MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B0A,Rapoo 雷柏 VT1S MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:146A,Rapoo 雷柏 VT1S V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:466A,Rapoo 雷柏 VT1S V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1422,Rapoo 雷柏 VT2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4622,Rapoo 雷柏 VT2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B12,Rapoo 雷柏 VT2 Air MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B12,Rapoo 雷柏 VT2 Air MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1423,Rapoo 雷柏 VT2 MAX,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4623,Rapoo 雷柏 VT2 MAX,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1475,Rapoo 雷柏 VT2 MAX MASTER V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4675,Rapoo 雷柏 VT2 MAX MASTER V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B09,Rapoo 雷柏 VT2 MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B09,Rapoo 雷柏 VT2 MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B21,Rapoo 雷柏 VT2 RT MASTER V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B21,Rapoo 雷柏 VT2 RT MASTER V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B20,Rapoo 雷柏 VT2 RT V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B20,Rapoo 雷柏 VT2 RT V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1468,Rapoo 雷柏 VT2 V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4668,Rapoo 雷柏 VT2 V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:14A4,Rapoo 雷柏 VT2K MAX,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:46A4,Rapoo 雷柏 VT2K MAX,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B13,Rapoo 雷柏 VT2S Air MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B13,Rapoo 雷柏 VT2S Air MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1476,Rapoo 雷柏 VT2S MAX MASTER V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4676,Rapoo 雷柏 VT2S MAX MASTER V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B04,Rapoo 雷柏 VT2S MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B04,Rapoo 雷柏 VT2S MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:145D,Rapoo 雷柏 VT2S V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:465D,Rapoo 雷柏 VT2S V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1412,Rapoo 雷柏 VT3,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4612,Rapoo 雷柏 VT3,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B0C,Rapoo 雷柏 VT3 Air MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B0C,Rapoo 雷柏 VT3 Air MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1417,Rapoo 雷柏 VT3 MAX,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4617,Rapoo 雷柏 VT3 MAX,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:146D,Rapoo 雷柏 VT3 MAX MASTER V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:466D,Rapoo 雷柏 VT3 MAX MASTER V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B06,Rapoo 雷柏 VT3 MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B06,Rapoo 雷柏 VT3 MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:14A5,Rapoo 雷柏 VT3 PRO V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:46A5,Rapoo 雷柏 VT3 PRO V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1462,Rapoo 雷柏 VT3 V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4662,Rapoo 雷柏 VT3 V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1411,Rapoo 雷柏 VT3S,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4611,Rapoo 雷柏 VT3S,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B0D,Rapoo 雷柏 VT3S Air MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B0D,Rapoo 雷柏 VT3S Air MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:14A2,Rapoo 雷柏 VT3S Air Max,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:46A2,Rapoo 雷柏 VT3S Air Max,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1421,Rapoo 雷柏 VT3S MAX,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4621,Rapoo 雷柏 VT3S MAX,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:144B,Rapoo 雷柏 VT3S MAX MASTER,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:464B,Rapoo 雷柏 VT3S MAX MASTER,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:146E,Rapoo 雷柏 VT3S MAX MASTER V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:466E,Rapoo 雷柏 VT3S MAX MASTER V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B07,Rapoo 雷柏 VT3S MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B07,Rapoo 雷柏 VT3S MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:14A6,Rapoo 雷柏 VT3S PRO V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:46A6,Rapoo 雷柏 VT3S PRO V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1464,Rapoo 雷柏 Gaming Mouse,PeripheralHost,implemented,False,,单独登记。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4664,Rapoo 雷柏 Gaming Mouse,PeripheralHost,implemented,False,,单独登记。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B14,Rapoo 雷柏 VT4 Air MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B14,Rapoo 雷柏 VT4 Air MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1477,Rapoo 雷柏 VT4 MAX MASTER V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4677,Rapoo 雷柏 VT4 MAX MASTER V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B03,Rapoo 雷柏 VT4 MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B03,Rapoo 雷柏 VT4 MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:145B,Rapoo 雷柏 VT4 V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:465B,Rapoo 雷柏 VT4 V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1451,Rapoo 雷柏 VT6,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4651,Rapoo 雷柏 VT6,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1452,Rapoo 雷柏 VT6 MAX,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4652,Rapoo 雷柏 VT6 MAX,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1413,Rapoo 雷柏 VT7,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4613,Rapoo 雷柏 VT7,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B0E,Rapoo 雷柏 VT7 Air MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B0E,Rapoo 雷柏 VT7 Air MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1416,Rapoo 雷柏 VT7 MAX,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4616,Rapoo 雷柏 VT7 MAX,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1470,Rapoo 雷柏 VT7 MAX MASTER V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4670,Rapoo 雷柏 VT7 MAX MASTER V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B05,Rapoo 雷柏 VT7 MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B05,Rapoo 雷柏 VT7 MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:14A7,Rapoo 雷柏 VT7 PRO V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:46A7,Rapoo 雷柏 VT7 PRO V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1A00,Rapoo 雷柏 VT7 SE,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4A00,Rapoo 雷柏 VT7 SE,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1460,Rapoo 雷柏 VT7 V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4660,Rapoo 雷柏 VT7 V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B0F,Rapoo 雷柏 VT7S Air MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B0F,Rapoo 雷柏 VT7S Air MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1471,Rapoo 雷柏 VT7S MAX MASTER V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4671,Rapoo 雷柏 VT7S MAX MASTER V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B02,Rapoo 雷柏 VT7S MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B02,Rapoo 雷柏 VT7S MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:14A8,Rapoo 雷柏 VT7S PRO V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:46A8,Rapoo 雷柏 VT7S PRO V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1459,Rapoo 雷柏 VT7S V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4659,Rapoo 雷柏 VT7S V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B15,Rapoo 雷柏 VT8 Air MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B15,Rapoo 雷柏 VT8 Air MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1478,Rapoo 雷柏 VT8 MAX MASTER V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4678,Rapoo 雷柏 VT8 MAX MASTER V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B0B,Rapoo 雷柏 VT8 MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B0B,Rapoo 雷柏 VT8 MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:146C,Rapoo 雷柏 VT8 V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:466C,Rapoo 雷柏 VT8 V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1414,Rapoo 雷柏 VT9,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4614,Rapoo 雷柏 VT9,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B10,Rapoo 雷柏 VT9 Air MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B10,Rapoo 雷柏 VT9 Air MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1418,Rapoo 雷柏 VT9 MAX,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4618,Rapoo 雷柏 VT9 MAX,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1473,Rapoo 雷柏 VT9 MAX MASTER V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4673,Rapoo 雷柏 VT9 MAX MASTER V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B08,Rapoo 雷柏 VT9 MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B08,Rapoo 雷柏 VT9 MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:14A9,Rapoo 雷柏 VT9 PRO V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:46A9,Rapoo 雷柏 VT9 PRO V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1466,Rapoo 雷柏 VT9 V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4666,Rapoo 雷柏 VT9 V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B11,Rapoo 雷柏 VT9S Air MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B11,Rapoo 雷柏 VT9S Air MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1474,Rapoo 雷柏 VT9S MAX MASTER V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4674,Rapoo 雷柏 VT9S MAX MASTER V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1B01,Rapoo 雷柏 VT9S MAX V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4B01,Rapoo 雷柏 VT9S MAX V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:14AA,Rapoo 雷柏 VT9S PRO V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:46AA,Rapoo 雷柏 VT9S PRO V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:1453,Rapoo 雷柏 VT9S V2,PeripheralHost,implemented,False,,接收器。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+vigil_watt,vigil-rapoo-vt,24AE:4653,Rapoo 雷柏 VT9S V2,PeripheralHost,implemented,False,,有线。仅接收符合 Vt 布局的被动报告。硬件号不能证明下游型号。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2002,AirPods 1,AirPodsAdvertisement,implemented,False,,左右耳与充电盒分别显示。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:200F,AirPods 2,AirPodsAdvertisement,implemented,False,,左右耳与充电盒分别显示。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2013,AirPods 3,AirPodsAdvertisement,implemented,False,,左右耳与充电盒分别显示。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2019,AirPods 4,AirPodsAdvertisement,implemented,False,,左右耳与充电盒分别显示。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:201B,AirPods 4 ANC,AirPodsAdvertisement,implemented,False,,左右耳与充电盒分别显示。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2030,AirPods (2030),AirPodsAdvertisement,implemented,False,,左右耳与充电盒分别显示。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2036,AirPods (2036),AirPodsAdvertisement,implemented,False,,左右耳与充电盒分别显示。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:200E,AirPods Pro,AirPodsAdvertisement,implemented,False,,左右耳与充电盒分别显示。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2014,AirPods Pro 2,AirPodsAdvertisement,implemented,False,,左右耳与充电盒分别显示。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2024,AirPods Pro 2 USB-C,AirPodsAdvertisement,implemented,True,2026-11-11：已配对经典蓝牙身份及型号匹配，单一邻近广播候选；左右耳约80%，盒未知。免驱估算按10%档位，不能验证广播归属；双耳非对称、充电及其他型号尚未实机验证。,左右耳与充电盒分别显示。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2027,AirPods Pro 3,AirPodsAdvertisement,implemented,False,,左右耳与充电盒分别显示。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:200A,AirPods Max,AirPodsAdvertisement,implemented,False,,单电池。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:201F,AirPods Max USB-C,AirPodsAdvertisement,implemented,False,,单电池。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:202D,AirPods Max 2,AirPodsAdvertisement,implemented,False,,单电池。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2003,Powerbeats3,AirPodsAdvertisement,implemented,False,,单电池。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2005,BeatsX,AirPodsAdvertisement,implemented,False,,单电池。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2006,Beats Solo3,AirPodsAdvertisement,implemented,False,,单电池。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2009,Beats Studio3,AirPodsAdvertisement,implemented,False,,单电池。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:200C,Beats Solo Pro,AirPodsAdvertisement,implemented,False,,单电池。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:200D,Powerbeats 4,AirPodsAdvertisement,implemented,False,,单电池。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2010,Beats Flex,AirPodsAdvertisement,implemented,False,,单电池。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2017,Beats Studio Pro,AirPodsAdvertisement,implemented,False,,单电池。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+apple_proximity,apple-ble-proximity,Bluetooth 004C:2025,Beats Solo 4,AirPodsAdvertisement,implemented,False,,单电池。仅已配对、已连接且缺系统电量时被动估算，同型号多台则暂停。
+headset_control,headsetcontrol,03F0:0696,HyperX Cloud II Wireless,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,03F0:098D,HyperX Cloud Alpha Wireless,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,046D:0A1F,Logitech G930,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,046D:0A5B,Logitech G933,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,046D:0A5C,Logitech G633,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,046D:0A66,Logitech G533,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,046D:0A87,Logitech G935,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,046D:0A89,Logitech G635,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,046D:0AA7,Logitech G PRO,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,046D:0AAA,Logitech G PRO X,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,046D:0AB5,Logitech G733,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,046D:0ABA,Logitech G PRO X,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,046D:0AC4,Logitech G535,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,046D:0AF7,Logitech G PRO X 2 LIGHTSPEED,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,046D:0AFB,Logitech G PRO X 2,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,046D:0AFC,Logitech G PRO X 2,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,046D:0AFE,Logitech G733,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,046D:0B18,Logitech G522 LIGHTSPEED,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,046D:0B1C,Logitech ASTRO A50,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,046D:0B1F,Logitech G733,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,047F:02EE,Plantronics BT600,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,0951:16C4,HyperX Cloud Flight,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,0951:1718,HyperX Cloud II Wireless,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,0951:1723,HyperX Cloud Flight,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:1252,SteelSeries Arctis 7,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:1260,SteelSeries Arctis 7,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:1280,SteelSeries Arctis 7,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:1290,SteelSeries Arctis Pro Wireless,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为四档。
+headset_control,headsetcontrol,1038:12AD,SteelSeries Arctis 7,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:12B3,SteelSeries Arctis 1,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:12B6,SteelSeries Arctis 1,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:12C2,SteelSeries Arctis 9,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为估算。
+headset_control,headsetcontrol,1038:12D5,SteelSeries Arctis 1,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:12D7,SteelSeries Arctis 1,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:12E0,SteelSeries Arctis Nova Pro Wireless,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为八档。
+headset_control,headsetcontrol,1038:12E5,SteelSeries Arctis Nova Pro Wireless,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为八档。
+headset_control,headsetcontrol,1038:2202,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为四档。
+headset_control,headsetcontrol,1038:2206,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为四档。
+headset_control,headsetcontrol,1038:220A,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为四档。
+headset_control,headsetcontrol,1038:220E,SteelSeries Arctis 7+,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:2212,SteelSeries Arctis 7+,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:2216,SteelSeries Arctis 7+,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:2232,SteelSeries Arctis Nova 5,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:2236,SteelSeries Arctis 7+,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:223A,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为四档。
+headset_control,headsetcontrol,1038:2253,SteelSeries Arctis Nova 5,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:2258,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:2269,SteelSeries Arctis Nova 3P,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:226D,SteelSeries Arctis Nova 3P,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:227A,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为四档。
+headset_control,headsetcontrol,1038:227E,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:2298,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:229E,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:22A1,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:22A4,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为四档。
+headset_control,headsetcontrol,1038:22A5,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:22A7,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:22A9,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1038:22AD,SteelSeries Arctis Nova 7 series,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,17EF:A07D,Lenovo Wireless VoIP,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A14,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A16,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A17,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A1A,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A1D,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A2B,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A38,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A3D,Corsair Virtuoso SE,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A3E,Corsair Virtuoso SE,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A4F,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A51,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A52,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A55,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A56,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A62,Corsair Virtuoso XT,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A64,Corsair Virtuoso XT,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:0A75,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:1B1C,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:1B23,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:1B27,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:1B29,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+headset_control,headsetcontrol,1B1C:1B2A,Corsair VOID family,HeadsetControl 4.1.0,extension,False,,需开启耳机扩展，默认关闭。读数精度为百分比。
+identity_only,pnp,1915:AE11,PnP,,identityOnly,False,,仅有识别依据，不会因此发起厂商查询。
+identity_only,pnp,1915:AE1C,PnP,,identityOnly,False,,仅有识别依据，不会因此发起厂商查询。
+identity_only,pnp,1915:AE8A,PnP,,identityOnly,False,,仅有识别依据，不会因此发起厂商查询。
+identity_only,pnp,1915:AE8C,PnP,,identityOnly,False,,仅有识别依据，不会因此发起厂商查询。
+identity_only,pnp,395A:0006,PnP,,identityOnly,False,,仅有识别依据，不会因此发起厂商查询。
