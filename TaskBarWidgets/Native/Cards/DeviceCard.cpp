@@ -100,7 +100,7 @@ namespace Cards::Paint
 
             const float sliderLeft = left + muteWidth + 16.0f;
             // A full three-digit volume must fit beside the enlarged glass thumb.
-            const float sliderRight = left + width - (interaction.glass ? 40.0f : 34.0f);
+            const float sliderRight = left + width - 40.0f;
             const float railTop = top + muteSize / 2.0f - 1.5f;
             const float ratio = controllable ? static_cast<float>(current->volume) : 0.0f;
             const float feedback = !controllable || busy ? 0.0f
