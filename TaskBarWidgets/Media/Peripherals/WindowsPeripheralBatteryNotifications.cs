@@ -24,8 +24,11 @@ internal sealed partial class WindowsPeripheralBatteryProvider
         internal void BeginPoll()
         {
             if (!_values.Values.Any(sample => sample.Polled)) return;
+            // Clearing a failed slot must supersede its previous value even when
+            // another, still valid notification is older. Keep the last real
+            // sample time, never the time of the failed read.
             foreach (var (key, sample) in _values)
-                if (sample.Polled) _values[key] = default;
+                if (sample.Polled) _values[key] = (null, sample.At, false);
             Rebuild();
         }
 
@@ -219,11 +222,9 @@ internal sealed partial class WindowsPeripheralBatteryProvider
         state.RetryAt = _ticks() + 1000L * PeripheralPollSchedule.DelaySeconds(state.SubscriptionFailures);
     }
 
-    private async Task PollLease(string id, CancellationToken token)
+    private async Task PollLease(BasState state, CancellationToken token)
     {
-        BasState? state;
-        lock (_notificationSync) _leases.TryGetValue(id, out state);
-        if (state?.Lease is null || !IsCurrent(state) || !state.Lease.Connected) return;
+        if (state.Lease is null || !IsCurrent(state) || !state.Lease.Connected) return;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, state.Stop.Token);
         lock (_notificationSync) state.BeginPoll();
         if (state.SubscriptionFailures > 0 && _ticks() >= state.RetryAt && state.Lease.NeedsSubscription)

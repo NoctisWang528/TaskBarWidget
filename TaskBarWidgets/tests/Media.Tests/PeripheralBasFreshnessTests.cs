@@ -167,6 +167,72 @@ public sealed class PeripheralBasFreshnessTests
         Assert.Equal(new int?[] { 20, 70 }, third.Batteries.Select(b => b.Percentage));
     }
 
+    [Fact]
+    public async Task ServiceClearsFailedPollWhenSiblingNotificationIsOlder()
+    {
+        var catalog = new Catalog { Nodes = [Ble] };
+        var lease = new Lease(["a", "b"]);
+        var polls = 0;
+        lease.Poll = () =>
+        {
+            if (Interlocked.Increment(ref polls) != 1) return null;
+            lease.Notify(70, "b");
+            var notifiedAt = DateTimeOffset.UtcNow;
+            Assert.True(SpinWait.SpinUntil(() => DateTimeOffset.UtcNow > notifiedAt, 1000));
+            return 40;
+        };
+        var provider = new WindowsPeripheralBatteryProvider(catalog,
+            openBas: (_, _, _) => Task.FromResult<IWindowsBasBatteryLease?>(lease));
+        await using var service = new PeripheralBatteryService([provider], null);
+        service.SetTaskbarDemand([Assert.Single(await provider.DiscoverAsync(default)).Id]);
+        service.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        while (Volatile.Read(ref polls) < 1 || service.Snapshot.Refreshing) await Task.Delay(10, timeout.Token);
+        var first = Assert.Single(service.Snapshot.Devices);
+        Assert.Equal(new int?[] { 40, 70 }, first.Batteries.Select(b => b.Percentage));
+        service.Refresh();
+        while (Volatile.Read(ref polls) < 2 || service.Snapshot.Refreshing) await Task.Delay(10, timeout.Token);
+        var second = Assert.Single(service.Snapshot.Devices);
+        Assert.Equal(new int?[] { null, 70 }, second.Batteries.Select(b => b.Percentage));
+        Assert.False(second.Stale);
+        Assert.Equal(first.UpdatedAt, second.UpdatedAt);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisconnectDiscardsPendingReadAndDoesNotResurrectProperty(bool duringProperty)
+    {
+        var pnp = Ble with { Path = "pnp", InstanceId = "property", Pnp = true, BluetoothLE = false, Battery = 40 };
+        var catalog = new Catalog { Nodes = [Ble, pnp] };
+        var lease = new Lease(["a", "b"]);
+        var propertyReads = 0;
+        void Disconnect()
+        {
+            catalog.Nodes = [Ble with { Connected = false }, pnp];
+            catalog.Signal();
+        }
+        lease.Poll = () =>
+        {
+            if (!duringProperty) Disconnect();
+            return null;
+        };
+        await using var provider = new WindowsPeripheralBatteryProvider(catalog,
+            (_, _) => { propertyReads++; if (duringProperty) Disconnect(); return Task.FromResult<int?>(40); },
+            openBas: (_, _, _) => Task.FromResult<IWindowsBasBatteryLease?>(lease));
+        var ids = new HashSet<string> { Assert.Single(await provider.DiscoverAsync(default)).Id };
+        await provider.SetDemandAsync(ids, default);
+        var events = new List<PeripheralDeviceSnapshot>();
+        provider.ReadingChanged += events.Add;
+        var returned = await provider.ReadAsync(ids, new(), default);
+        Assert.Equal("disconnected", Assert.Single(events).State);
+        Assert.DoesNotContain(returned, d => d.State == "online");
+        Assert.Equal(duringProperty ? 1 : 0, propertyReads);
+        var current = Assert.Single(await provider.DiscoverAsync(default));
+        Assert.Equal("disconnected", current.State);
+        Assert.Empty(current.Batteries);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

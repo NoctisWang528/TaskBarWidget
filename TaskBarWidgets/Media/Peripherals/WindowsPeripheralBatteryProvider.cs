@@ -60,16 +60,25 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
             var controllers = await Controllers(nodes, token).ConfigureAwait(false);
             var groups = Groups(nodes);
             var devices = Discover(groups, controllers);
+            // An invalidation can arrive during another device's read. Do not
+            // use the old PnP group after its BLE connection has been retired.
+            Dictionary<string, BasState>? leases;
+            lock (_notificationSync) leases = _leases.Count == 0 ? null : new(_leases, StringComparer.Ordinal);
+            bool Retired(string id) => leases is not null && leases.TryGetValue(id, out var state) && !IsCurrent(state);
             foreach (var id in deviceIds)
             {
                 token.ThrowIfCancellationRequested();
                 if (!devices.TryGetValue(id, out var device) || device.State == "disconnected") continue;
-                try { await PollLease(id, token).ConfigureAwait(false); }
-                catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
-                catch (Exception ex) when (Recoverable(ex)) { }
-                token.ThrowIfCancellationRequested();
-                // A later characteristic can fail after an earlier one succeeded.
-                if (CurrentBasReading(id) is { } current) { _known[id] = current; continue; }
+                if (leases is not null && leases.TryGetValue(id, out var lease))
+                {
+                    try { await PollLease(lease, token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+                    catch (Exception ex) when (Recoverable(ex)) { }
+                    token.ThrowIfCancellationRequested();
+                    if (!IsCurrent(lease)) continue;
+                    // A later characteristic can fail after an earlier one succeeded.
+                    if (CurrentBasReading(id) is { } current) { _known[id] = current; continue; }
+                }
                 var readings = new List<(string Key, PeripheralBatteryReading Reading)>();
                 string source = "windows-pnp";
                 if (groups.TryGetValue(id, out var group))
@@ -78,6 +87,7 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
                         (!n.Bluetooth || group.Any(e => e.Connected == true))))
                     {
                         await _lifetime.WaitNative(token).ConfigureAwait(false);
+                        if (Retired(id)) break;
                         int? percentage = null;
                         try
                         {
@@ -89,9 +99,8 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
                         catch (Exception ex) when (Recoverable(ex)) { }
                         readings.Add((node.InstanceId, new() { Percentage = percentage is >= 0 and <= 100 ? percentage : null }));
                     }
-                    // Notification leases own BAS. Without active demand no BLE I/O starts.
-
                 }
+                if (Retired(id)) continue;
                 if (!HasValue(readings) && controllers.TryGetValue(id, out var controller))
                 {
                     try
@@ -109,9 +118,10 @@ internal sealed partial class WindowsPeripheralBatteryProvider : IPeripheralBatt
                 // A BAS notification can arrive while awaiting a fallback property.
                 // Timestamp the fallback before this last check so it cannot win a later race.
                 var fallback = Apply(device, readings, source, DateTimeOffset.UtcNow);
-                _known[id] = CurrentBasReading(id) ?? fallback;
+                lock (_notificationSync)
+                    if (!Retired(id)) _known[id] = CurrentBasReading(id) ?? fallback;
             }
-            return deviceIds.Where(_known.ContainsKey).Select(id => _known[id]).ToArray();
+            return deviceIds.Where(id => _known.ContainsKey(id) && !Retired(id)).Select(id => _known[id]).ToArray();
         }, cancellationToken);
 
     internal static PeripheralDeviceSnapshot Apply(PeripheralDeviceSnapshot previous,
