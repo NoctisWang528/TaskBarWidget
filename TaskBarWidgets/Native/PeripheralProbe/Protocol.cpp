@@ -111,6 +111,22 @@ static bool Feature(const Candidate& c, unsigned id, unsigned descriptorLength, 
 {
     return c.feature == nativeLength && c.layout.Has(Report::Feature, id, descriptorLength);
 }
+static bool MatchesStatusChannel(const Candidate& c, const Profile& profile)
+{
+    if (c.usbProduct != profile.name) return false;
+    char prefix[64]{};
+    const int length = std::snprintf(prefix, sizeof(prefix), R"(\\?\hid#vid_%04x&pid_%04x&mi_%02x)",
+        c.vid, c.pid, static_cast<unsigned>(c.mi));
+    if (length <= 0 || c.path.rfind(prefix, 0) != 0) return false;
+    const auto end = c.path.find('#', length);
+    if (end == std::string::npos || end + 1 >= c.path.size() || c.path[end + 1] == '#') return false;
+    const auto collection = c.path.substr(length, end - length);
+    if (profile.protocol == Protocol::VgnV3Status)
+        return collection == "&col01" && c.input == 20 && c.layout.Has(Report::Input, 0x13, 20);
+    return (collection.empty() || (collection.size() == 6 && collection.rfind("&col", 0) == 0 &&
+        collection.find_first_not_of("0123456789abcdef", 4) == std::string::npos)) &&
+        c.input == 64 && c.output == 64 && c.layout.Has(Report::Input, 4, 64);
+}
 static bool RazerProductName(const std::string& name)
 {
     return name.size() > 6 && name.size() <= 128 && name.rfind("Razer ", 0) == 0 &&
@@ -183,6 +199,10 @@ Protocol Classify(Candidate& c)
         case Protocol::X23Passive: accept = c.input == 32 && c.layout.Has(Report::Input, 4, 32); break;
         case Protocol::Blackshark: accept = Io(c, 2, 64); break;
         case Protocol::Xiberia: accept = Io(c, 0x55, 64); break;
+        case Protocol::VgnV3Status:
+        case Protocol::Aula8kStatus: accept = MatchesStatusChannel(c, p); break;
+        case Protocol::XentaStatus:
+            accept = c.input >= 5 && c.input <= 64 && c.layout.Has(Report::Input, 3, c.input); break;
         case Protocol::IlovbeeStatus:
             accept = c.input == 20 && c.output == 20 && !c.feature && c.layout.Has(Report::Input, 0x13, 20);
             break;
@@ -204,7 +224,7 @@ Protocol Classify(Candidate& c)
         c.name = p.protocol == Protocol::Razer && RazerProductName(c.usbProduct) ? c.usbProduct : p.name;
         c.kind = p.protocol == Protocol::RazerDock ? "unknown" :
             p.protocol == Protocol::Blackshark || p.protocol == Protocol::Xiberia || p.protocol == Protocol::Pelta ? "headset" :
-            p.protocol == Protocol::IlovbeeStatus || p.protocol == Protocol::LangtuStatus ||
+            p.protocol == Protocol::IlovbeeStatus || p.protocol == Protocol::LangtuStatus || p.protocol == Protocol::VgnV3Status ||
             p.protocol == Protocol::F87Passive || p.protocol == Protocol::Rainy75 || p.protocol == Protocol::Irok || p.protocol == Protocol::Langtu ? "keyboard" : "mouse";
         return c.protocol;
     }
@@ -327,6 +347,9 @@ const char* ProtocolName(Protocol p)
     case Protocol::Gaia: return "gaia-rfcomm";
     case Protocol::IlovbeeStatus: return "ilovbee-b98-status";
     case Protocol::LangtuStatus: return "langtu-t98-status";
+    case Protocol::VgnV3Status: return "vgn-v3-status";
+    case Protocol::Aula8kStatus: return "aula-8k-status";
+    case Protocol::XentaStatus: return "xenta-r1-status";
     case Protocol::F87Passive: return "fa09-passive";
     case Protocol::DeluxPassive: return "delux-passive";
     case Protocol::Rainy75: return "rainy75-get1a";
@@ -401,6 +424,11 @@ Query BatteryQuery(const Candidate& c, unsigned field)
     case Protocol::OHub:
         packet(128, {23,0,0,0,67,0,0,0,23,0,0,0,135,0,0,0,0,0,0,0,0,0,0,0,1}); break;
     case Protocol::Gaia: packet(8, {0xff,1,0,0,0x2e,0x50,0x22,6}); break;
+    case Protocol::XentaStatus:
+        // Confirm a second report. A lone 100% just after link-up can be transient.
+        q.transport = Transport::Passive; q.replyLength = c.input; q.waitMs = 2800; break;
+    case Protocol::VgnV3Status:
+    case Protocol::Aula8kStatus:
     case Protocol::IlovbeeStatus:
     case Protocol::LangtuStatus:
         // T98 emits a heartbeat roughly every 5.5 s. Requiring a second
@@ -513,6 +541,19 @@ std::optional<Reading> Decode(const Candidate& c, const Bytes& raw, unsigned fie
     case Protocol::Gaia:
         if (b.size() != 9 || !Prefix(b,{0xff,1,0,1,0x2e,0x50,0x23,6})) return {};
         return percentage(b[8]);
+    case Protocol::VgnV3Status:
+        if (b.size() != 20 || !Prefix(b, {0x13, 0x4a, 1, 0}) || !b[5] ||
+            (std::accumulate(b.begin(), b.begin() + 19, 0u) & 255) != b[19]) return {};
+        return percentage(b[5]); // The passive variants have no confirmed charging bit.
+    case Protocol::Aula8kStatus:
+        if (b.size() != 64 || !Prefix(b, {4, 0, 0, 0x1a, 0, 0, 0, 0}) || !b[8] || b[9] > 1) return {};
+        return percentage(b[8]);
+    case Protocol::XentaStatus:
+        if (b.size() != c.input || b.size() < 5 || b.size() > 64 || !Prefix(b, {3, 0x10, 0x40}) ||
+            (b[3] != 1 && b[3] != 3) || !b[4] || b[4] > 10 ||
+            std::any_of(b.begin() + 5, b.end(), [](auto byte) { return byte != 0; })) return {};
+        r.estimated = true; r.charging = b[3] == 3;
+        return percentage(10 * b[4]);
     case Protocol::IlovbeeStatus:
     case Protocol::F87Passive:
         if (b.size() != 20 || !Prefix(b, {0x13,0x0a,1,0,4,5}) ||

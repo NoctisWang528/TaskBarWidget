@@ -79,9 +79,75 @@ void AtkNkFf05Tests()
     Bytes expected{8,0x7d,0x72,2,0,0,7,1}; expected.resize(64);
     Check(BatteryQuery(c).packet == expected, "legacy Nordic wired route preserved");
 }
+void PassiveReceiverTests()
+{
+    const auto fixture = [](unsigned vid, unsigned pid, const char* name, const char* path, bool mouse)
+    {
+        auto c = Mouse(Protocol::None);
+        c.vid = vid; c.pid = pid; c.path = path; c.usbProduct = name; c.mi = 1;
+        c.page = mouse ? 0xff1c : 0xff02; c.usage = mouse ? 0x92 : 2;
+        c.input = mouse ? 64 : 20; c.output = c.input;
+        c.layout.bytes = {{{Report::Input, mouse ? 4u : 0x13u}, c.input}};
+        Check(Classify(c) == (mouse ? Protocol::Aula8kStatus : Protocol::VgnV3Status) &&
+            c.kind == (mouse ? "mouse" : "keyboard") && NeedsDescriptor(vid, pid), "status channel admission");
+        auto query = BatteryQuery(c);
+        Check(query.transport == Transport::Passive && query.packet.empty() && query.samples == 1 &&
+            !RequiresInputDrain(query.transport), "passive report cannot send or drain");
+        auto bad = c; bad.mi = 2; Check(Classify(bad) == Protocol::None, "wrong MI");
+        bad = c; bad.input--; Check(Classify(bad) == Protocol::None, "wrong status input caps");
+        bad = c; bad.layout.bytes.clear(); Check(Classify(bad) == Protocol::None, "missing input report");
+        bad = c; bad.usbProduct += "x"; Check(Classify(bad) == Protocol::None, "partial product name");
+        bad = c; bad.path.replace(bad.path.find("pid_") + 4, 4, "ffff");
+        Check(Classify(bad) == Protocol::None, "unrelated status path");
+        return c;
+    };
+    for (auto c : {
+        fixture(0x258a, 0x027b, "VXE V87 V2 2.4G Dongle", R"(\\?\hid#vid_258a&pid_027b&mi_01&col01#fixture)", false),
+        fixture(0x391d, 0x2a01, "VGN N75 V2 2.4G Dongle", R"(\\?\hid#vid_391d&pid_2a01&mi_01&col01#fixture)", false),
+        fixture(0x391d, 0x2a02, "VGN V108 2.4G Dongle", R"(\\?\hid#vid_391d&pid_2a02&mi_01&col01#fixture)", false) })
+    {
+        Bytes packet(20, 0); packet[0] = 0x13; packet[1] = 0x4a; packet[2] = 1; packet[5] = 70;
+        packet[6] = 0x10; packet[19] = 0x13 + 0x4a + 1 + 70 + 0x10;
+        auto result = Decode(c, packet);
+        Check(result && result->percentage == 70 && !result->charging, "VGN percentage only");
+        ++packet[19]; Check(!Decode(c, packet), "VGN bad checksum");
+        packet[5] = 0; packet[19] = 0x13 + 0x4a + 1 + 0x10;
+        Check(!Decode(c, packet), "VGN placeholder");
+        packet[5] = 101; packet[19] += 101; Check(!Decode(c, packet), "VGN invalid percentage");
+        packet.pop_back(); Check(!Decode(c, packet), "VGN truncated input");
+        c.path.replace(c.path.find("col01"), 5, "col02");
+        Check(Classify(c) == Protocol::None, "unrelated collection");
+    }
+    auto aula = fixture(0x320f, 0x22a0, "AULA-8K Dongle", R"(\\?\hid#vid_320f&pid_22a0&mi_01#fixture)", true);
+    Bytes packet(64, 0); packet[0] = 4; packet[3] = 0x1a; packet[8] = 86; packet[9] = 1;
+    auto result = Decode(aula, packet);
+    Check(result && result->percentage == 86 && !result->charging, "AULA 8K status");
+    packet[9] = 2; Check(!Decode(aula, packet), "AULA invalid flag");
+    packet[9] = 0; packet[8] = 101; Check(!Decode(aula, packet), "AULA invalid percentage");
+    packet[8] = 0; Check(!Decode(aula, packet), "AULA placeholder");
+    packet[8] = 21; packet[4] = 1; Check(!Decode(aula, packet), "AULA header mismatch");
+    auto mouse = Mouse(Protocol::None);
+    mouse.page = 10; mouse.usage = 0; mouse.vid = 0x1d57; mouse.pid = 0xfa61; mouse.mi = 2;
+    mouse.input = 5; mouse.output = 0; mouse.layout.bytes = {{{Report::Input, 3}, 5}};
+    Check(Classify(mouse) == Protocol::XentaStatus, "Xenta R1 status channel");
+    auto query = BatteryQuery(mouse);
+    Check(query.transport == Transport::Passive && query.packet.empty() && query.samples == 2, "R1 link-up sample");
+    result = Decode(mouse, {3, 0x10, 0x40, 1, 6});
+    Check(result && result->percentage == 60 && result->charging == false && result->estimated, "R1 tenths");
+    result = Decode(mouse, {3, 0x10, 0x40, 3, 10});
+    Check(result && result->percentage == 100 && result->charging == true, "R1 charging");
+    for (const auto& wrong : {Bytes{3, 0x10, 0x40, 1, 0}, Bytes{3, 0x10, 0x40, 1, 11}, Bytes{3, 0x10, 0x40, 2, 5},
+        Bytes{3, 0x11, 0x40, 1, 6}, Bytes{3, 0x10, 0x40, 1}, Bytes{3, 0x10, 0x40, 1, 6, 2}})
+        Check(!Decode(mouse, wrong), "R1 malformed or unrelated frame");
+    mouse.pid = 0xfa60;
+    Check(Classify(mouse) == Protocol::DeluxPassive, "shared FA60 route retained");
+    const auto legacy = Decode(mouse, {3, 0x10, 0x40, 1, 6});
+    Check(legacy && legacy->percentage == 6, "shared FA60 semantics retained");
+}
 void Tests()
 {
     AtkNkFf05Tests();
+    PassiveReceiverTests();
     Check(!RequiresInputDrain(Transport::Feature), "feature-only controls never read a nonexistent Input queue");
     Check(!RequiresInputDrain(Transport::Passive) && !RequiresInputDrain(Transport::Standard), "passive and standard transports do not drain input");
     Check(RequiresInputDrain(Transport::Output) && RequiresInputDrain(Transport::ControlOutput) &&

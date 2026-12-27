@@ -15,6 +15,11 @@ The single-battery Beats product ID list is adapted from
 Copyright (c) 2026 Daniele Chiminelli, under [MIT](licenses/MIT.txt).
 TaskBarWidgets retains its own paired-device filter, packet validation and observation window.
 
+Xenta R1 status handling follows [Battery Hub's Beken notes](https://github.com/battery-hub/battery-hub/blob/b4062f7d57128b92d819fd7f989e29a7dbc31002/src/main/hid/drivers/beken.js).
+Passive VGN keyboard and AULA 8K status handling uses protocol details from
+[VigilWatt 6be06a1](https://github.com/evren-oct/vigil-watt/tree/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins).
+Both use the [MIT license](licenses/MIT.txt). These adaptations do not send configuration or initialization commands.
+
 Sony PULSE 3D, Gold and Platinum receiver status handling adapts the packet description from
 [Battery Hub](https://github.com/battery-hub/battery-hub/blob/b4062f7d57128b92d819fd7f989e29a7dbc31002/src/main/hid/drivers/pulse3d.js).
 Cloud III S charge codes were checked against [HyperHeadset](https://github.com/LennardKittner/HyperHeadset/blob/45757661fdd7bfcd53601f4ca347c5cf7b505a9d/src/devices/mod.rs).

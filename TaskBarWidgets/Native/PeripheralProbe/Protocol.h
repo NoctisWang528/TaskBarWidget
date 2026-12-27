@@ -14,7 +14,8 @@ enum class Report { Input, Output, Feature };
 enum class Protocol { None, Standard, Compx, Nordic, Hidpp, Razer, Rog, RogStandard,
     Mhub, MhubV2, Sonix, Incott, Rapoo, X23, X23Passive, Steelseries, Blackshark, Xiberia,
     OHub, N9Serial, SonyH9, Gaia, F87Passive, DeluxPassive, Rainy75, Irok, Langtu, Pelta, ExtraKeyboard,
-    KeyboardAdvanced, HeadsetController, ExtraMouse, RazerDock, IlovbeeStatus, LangtuStatus };
+    KeyboardAdvanced, HeadsetController, ExtraMouse, RazerDock, IlovbeeStatus, LangtuStatus,
+    VgnV3Status, Aula8kStatus, XentaStatus };
 struct Layout
 {
     bool valid = false;

@@ -194,3 +194,9 @@
 // describe the receiver, never a paired model or permission to issue a query.
 {0x258a, 0x01bb, Protocol::IlovbeeStatus, 1, 0xff02, 2, 0, false, "2.4G keyboard (B98)"},
 {0x1a2c, 0x8fff, Protocol::LangtuStatus, 0, 0xff02, 2, 0, false, "2.4G keyboard (T98)"},
+// Passive only. On VGN/AULA the final string must also match the HID product.
+{0x258a, 0x027b, Protocol::VgnV3Status, 1, 0xff02, 2, 0, false, "VXE V87 V2 2.4G Dongle"},
+{0x391d, 0x2a01, Protocol::VgnV3Status, 1, 0xff02, 2, 0, false, "VGN N75 V2 2.4G Dongle"},
+{0x391d, 0x2a02, Protocol::VgnV3Status, 1, 0xff02, 2, 0, false, "VGN V108 2.4G Dongle"},
+{0x320f, 0x22a0, Protocol::Aula8kStatus, 1, 0xff1c, 0x92, 0, false, "AULA-8K Dongle"},
+{0x1d57, 0xfa61, Protocol::XentaStatus, -1, 0x000a, 0, 0, false, "Xenta R1 (model 10)"},

@@ -56,3 +56,7 @@ edits for this work are confined to this module, target table and this evidence.
   checks, direct whitespace inspection. No compilation, execution of the native
   selftests, product launch or hardware access was performed by this worker.
   Main owns builds and runtime verification; hardware acceptance remains pending.
+
+## VGN 的被动状态
+
+协议表登记 V87 V2、N75 V2 和 V108 的三个接收器，产品串、MI01/Col01、FF02:0002 均须吻合。对照 [VigilWatt v3 监听目录](https://github.com/evren-oct/vigil-watt/blob/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins/Vgn/vgn-catalog.json)及 [VgnReadback](https://github.com/evren-oct/vigil-watt/blob/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins/Vgn/VgnReadback.cs) 的 MIT 版本。仅接受 20 字节、13 4A 01 00 开头且累加校验匹配的报告，取偏移 5 的 1–100。监听型号不继承主动查询型号的充电含义，不发送查询报文。未确认静默固件是否主动推送状态。
