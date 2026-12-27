@@ -440,7 +440,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                     var newerNotification = notified is { State: "online", Stale: false } &&
                         notificationDuringRead;
                     var succeeded = newerNotification || result is { State: "online", Stale: false } && result.HasReading ||
-                        result is { State: "disconnected", Connection: "wireless", CanRead: true } ||
+                        result is { State: "disconnected" or "sleeping", Connection: "wireless", CanRead: true } ||
                         result is { Source: "rog_omni_keyboard", ModelIdentityConfirmed: true, ModelIdentity: not null };
                     var failures = succeeded ? 0 : Math.Min(PeripheralPollSchedule.FailureLimit, _attempts.GetValueOrDefault(endpoint).Failures + 1);
                     _attempts[endpoint] = (_clock.GetUtcNow(), failures);
@@ -641,7 +641,8 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
             Brand = endpoints.FirstOrDefault(d => d.Source == "apple-ble-proximity" && d.Brand is "beats" or "apple")?.Brand
                 ?? metadata.FirstOrDefault(d => d.Brand.Length > 0)?.Brand ?? "",
             CanRead = endpoints.Any(d => d.CanRead),
-            State = online ? "online" : endpoints.Any(d => d.State == "unavailable") ? "unavailable" : "disconnected",
+            State = online ? "online" : endpoints.Any(d => d.State == "sleeping") ? "sleeping" :
+                endpoints.Any(d => d.State == "unavailable") ? "unavailable" : "disconnected",
             Stale = readings?.Stale ?? true,
             Batteries = readings?.Batteries ?? [], UpdatedAt = readings?.UpdatedAt,
             Source = readings?.Source ?? preferred.Source,

@@ -34,8 +34,10 @@ public sealed class PeripheralBatteryServiceTests
         Assert.Equal(58, Assert.Single(Assert.Single(service.Snapshot.Devices).Batteries).Percentage);
     }
 
-    [Fact]
-    public async Task PoweredOffReceiverDeviceKeepsLastBatteryAndRecoversWithoutRediscovery()
+    [Theory]
+    [InlineData("disconnected")]
+    [InlineData("sleeping")]
+    public async Task InactiveReceiverKeepsItsReportedStateAndRecoversWithoutRediscovery(string state)
     {
         var clock = new ManualClock();
         var provider = new FakeProvider
@@ -48,13 +50,14 @@ public sealed class PeripheralBatteryServiceTests
         service.Configure(settings, true, true, true); service.Start();
         await Until(() => provider.ReadCalls == 1 && !service.Snapshot.Refreshing);
         var lastRead = service.Snapshot.Devices[0].UpdatedAt;
-        provider.Result = Device() with { Connection = "wireless", State = "disconnected", Stale = true };
+        provider.Result = Device() with { Connection = "wireless", State = state, Stale = true };
         for (var count = 2; count <= 4; count++)
         {
             clock.Utc += TimeSpan.FromSeconds(61);
             service.Configure(settings, true, true, true);
             await Until(() => provider.ReadCalls == count && !service.Snapshot.Refreshing);
-            Assert.Equal("disconnected", service.Snapshot.Devices[0].State);
+            Assert.Equal(state, service.Snapshot.Devices[0].State);
+            Assert.True(service.Snapshot.Devices[0].Stale);
             Assert.Equal(74, service.Snapshot.Devices[0].Batteries[0].Percentage);
             Assert.Equal(lastRead, service.Snapshot.Devices[0].UpdatedAt);
         }
