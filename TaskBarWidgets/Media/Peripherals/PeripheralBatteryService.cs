@@ -599,6 +599,11 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         };
     }
 
+    // A silent private collection remains pollable. Listing every candidate
+    // as a device would create phantom rows before any telemetry arrives.
+    private static bool PendingProtocolIdentity(PeripheralDeviceSnapshot device) =>
+        device.Compatibility == "identityOnly" && device.Source.StartsWith("vigil-watt:", StringComparison.Ordinal);
+
     private void PublishLocked(bool refreshing, string error)
     {
         if (_disposed) return;
@@ -607,7 +612,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         // but expose only devices with a battery source or an explicit selection.
         var devices = _devices.Values.Where(d => !_historical.Contains(d.Id) || _taskbar.Contains(d.Id) ||
             _settings.CardVisibility.GetValueOrDefault(d.Id)).Where(d =>
-            d.CanRead || d.HasReading || d.Compatibility == "extension" ||
+            d.CanRead && !PendingProtocolIdentity(d) || d.HasReading || d.Compatibility == "extension" ||
             _taskbar.Contains(d.Id) || _settings.CardVisibility.GetValueOrDefault(d.Id)).Select(d => d with
         {
             Brand = d.Brand.Length > 0 ? d.Brand : PeripheralIdentity.Brand(d.Name, source: d.Source),

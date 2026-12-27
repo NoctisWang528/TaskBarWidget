@@ -383,6 +383,12 @@
       "patch": "patches/Plugins/PluginUtils.cs.patch",
       "patchSha256": "7b7879848eb27aeec51ed1ce0ffc0b45ddd09f75cdf7405144db631d605f03a2"
     },
+    "Plugins/Rapoo/RapooPlugin.cs": {
+      "source": "src/VigilWatt.Core/Plugins/Rapoo/RapooPlugin.cs",
+      "sha256": "29f85c629c68ee0fae1db515865657173be7863d218bbee396c1c4a835b75e02",
+      "patch": "patches/Plugins/Rapoo/RapooPlugin.cs.patch",
+      "patchSha256": "34b8539abae8211e18327f324eda837b48b555339b8636fcf160c8df5693b16c"
+    },
     "Plugins/Razer/RazerCodec.cs": {
       "source": "src/VigilWatt.Core/Plugins/Razer/RazerCodec.cs",
       "sha256": "1cc5d7713a2ccdbdbb21679f5a490200946fb1b5fa4b75977ad5c4c7c5e70845",

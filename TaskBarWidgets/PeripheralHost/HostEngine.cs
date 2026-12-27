@@ -14,7 +14,7 @@ internal sealed class HostEngine(
     private sealed class Endpoint(HidDeviceInfo info, int pluginIndex)
     {
         public HidDeviceInfo Info = info;
-        public int PluginIndex = pluginIndex;
+        public readonly int PluginIndex = pluginIndex;
         public bool Verified;
         public Dictionary<string, KnownDevice> Devices = new(StringComparer.Ordinal);
     }
@@ -56,19 +56,27 @@ internal sealed class HostEngine(
             {
                 if (Excluded(info.DevicePath))
                 {
+                    _endpoints.Remove(info.DevicePath);
                     diagnostics.Add(Diagnose(info, "", "unavailable", "quarantined"));
                     continue;
                 }
-                int index = Array.FindIndex(matchers, p => p.HostIsCandidate(info));
+                // AJAZZ shares the M5 Pro Max VID/PID. Its online slot and
+                // charging fields differ, so the native product-specific
+                // adapter must see it before any generic 402D interrogation.
+                int index = NativeAjazzReceiver(info) ? -1 :
+                    Array.FindIndex(matchers, p => p.HostIsCandidate(info));
                 if (index < 0)
                 {
+                    _endpoints.Remove(info.DevicePath);
                     diagnostics.Add(Diagnose(info, "", "unsupported", "protocol_not_supported"));
                     continue;
                 }
-                if (!_endpoints.TryGetValue(info.DevicePath, out var endpoint))
+                if (!_endpoints.TryGetValue(info.DevicePath, out var endpoint) ||
+                    endpoint.PluginIndex != index || endpoint.Info.VendorId != info.VendorId ||
+                    endpoint.Info.ProductId != info.ProductId || endpoint.Info.UsagePage != info.UsagePage ||
+                    endpoint.Info.Usage != info.Usage || endpoint.Info.SerialNumber != info.SerialNumber)
                     _endpoints[info.DevicePath] = endpoint = new Endpoint(info, index);
                 endpoint.Info = info;
-                endpoint.PluginIndex = index;
             }
         }
 
@@ -171,15 +179,23 @@ internal sealed class HostEngine(
         return new Response(request.RequestId, result.Take(256).ToArray(), claimed, diagnostics.Take(512).ToArray());
     }
 
+    internal static bool NativeAjazzReceiver(HidDeviceInfo info) =>
+        info.VendorId == 0x3151 && info.ProductId == 0x402d &&
+        info.Product.Trim().Equals("AJAZZ 2.4G 8K", StringComparison.OrdinalIgnoreCase);
+
     private Device ToDevice(HidDeviceInfo info, BatteryPluginBase plugin, DeviceStatus? status, string identity)
     {
         bool valid = status?.BatteryPercent is >= 0 and <= 100 && status.HostIdentityVerified;
         bool child = status?.HostUnitScope == "endpoint";
-        bool knownDirect = Metadata.IsDirectTarget(info, plugin.Name);
-        string serial = knownDirect && status != null && status.Source != DeviceSource.BluetoothClassic
-            ? Metadata.ReadTargetSerial(info) : "";
+        var rapoo = plugin.Name == "Rapoo" && status is { HostIdentityVerified: true } ? RapooReports.Match(info) : null;
+        bool knownDirect = Metadata.IsDirectTarget(info, plugin.Name) || rapoo?.Wired == true;
+        // A paired PID only scopes Windows' UNIQUEID evidence. It never
+        // authorizes merging a receiver and cable by model or product string.
+        string serial = (knownDirect || rapoo?.Receiver != null) && status is { HostIdentityVerified: true }
+            && status.Source != DeviceSource.BluetoothClassic ? Metadata.ReadTargetSerial(info) : "";
+        if (rapoo is not null && !RapooReports.HasUniqueSerial(info, serial, _present)) serial = "";
         var evidence = new IdentityEvidence(container(info.DevicePath), "", serial,
-            serial.Length > 0 ? $"usb:{info.VendorId:x4}:{info.ProductId:x4}" : "",
+            serial.Length > 0 ? $"usb:{info.VendorId:x4}:{rapoo?.Receiver ?? info.ProductId:x4}" : "",
             status?.HostUnitId ?? "", status?.HostUnitScope ?? "",
             info.DevicePath, knownDirect && !child && status != null);
         string name = Metadata.CleanText(status?.Name, 256);

@@ -112,6 +112,19 @@ public sealed class PeripheralBatteryServiceTests
     }
 
     [Fact]
+    public async Task SilentProtocolCandidateStaysPollableWithoutCreatingAPhantomDevice()
+    {
+        var pending = Device() with { Source = "vigil-watt:rapoo", State = "unavailable", CanRead = true };
+        var provider = new FakeProvider { DiscoveryResult = pending, Result = pending };
+        await using var service = new PeripheralBatteryService([provider], null);
+        service.SetSettingsActive(true); service.Start();
+        await Until(() => provider.ReadCalls > 0 && !service.Snapshot.Refreshing);
+        Assert.Empty(service.Snapshot.Devices);
+        provider.Notify(Device(87) with { Source = "vigil-watt:status-report7", Compatibility = "implemented" });
+        Assert.Equal(87, Assert.Single(Assert.Single(service.Snapshot.Devices).Batteries).Percentage);
+    }
+
+    [Fact]
     public async Task UnreadableIdentityOnlyRowsAreHiddenUnlessExplicitlySelected()
     {
         var provider = new FakeProvider { Result = Device() with { Name = "HID Keyboard Device", CanRead = false } };

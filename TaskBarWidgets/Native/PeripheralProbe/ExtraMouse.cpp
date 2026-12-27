@@ -68,6 +68,17 @@ bool ZeroIo(const Candidate& c,unsigned size)
 {return c.input==size+1&&c.output==size+1&&Only(c,Report::Input,0,size)&&Only(c,Report::Output,0,size);}
 bool Feature(const Candidate& c,unsigned id,unsigned size)
 {return c.feature==size+(id==0?1:0)&&Only(c,Report::Feature,id,size);}
+bool GloriousModelO(const Candidate& c)
+{return c.vid==0x258a&&c.pid==0x2022;}
+bool Ajazz8KReceiver(const Candidate& c)
+{return c.vid==0x3151&&c.pid==0x402d;}
+bool PassiveRapoo(const Candidate& c)
+{
+    if(c.vid!=0x24ae||(c.pid!=0x1870&&c.pid!=0x1871&&c.pid!=0x1872&&c.pid!=0x1874&&c.pid!=0x1876))return false;
+    // Reserve the collection even before the first passive battery sample.
+    auto input=c.layout.bytes.find({Report::Input,0xbb});
+    return input!=c.layout.bytes.end()&&input->second>=7&&input->second<=32;
+}
 unsigned Route(const Candidate& c)
 {auto p=Profile(c);if(p&&c.adapter!="scyrox_s")return p->route;for(const auto& report:c.layout.bytes)if(report.first.first==Report::Output)return report.first.second;return 0;}
 Mode Transfer(const Candidate& c)
@@ -122,7 +133,7 @@ Bytes Request(const Candidate& c,unsigned command,unsigned sequence=0)
     {auto b=Packet(65,{0,static_cast<unsigned char>(command),0,0x81,1});b[64]=static_cast<unsigned char>(0xa1-Sum(b,1,64));return b;}
     if(p=="keychron_status")return Packet(64,{0xb3,6});
     if(p=="nzxt_telemetry")return Packet(64,{0x4e,2,0x81,0,0xb0});
-    if(p=="rapoo_office")return Packet(c.output,{0xba,0xa5,0xaa});
+    if(p=="rapoo_office")return PassiveRapoo(c)?Bytes{}:Packet(c.output,{0xba,0xa5,0xaa});
     if(p=="aula_sc525")return Packet(16,{0x0e,static_cast<unsigned char>(command)});
     if(p=="xiberia_x7")return Packet(65,{0,0xaa,0x12,0,0});
     if(p=="vgn_dragonfly3_se")return Packet(65,{0,0x55,static_cast<unsigned char>(command)});
@@ -176,7 +187,12 @@ std::optional<Bytes> Payload(const Candidate& c,Bytes b,unsigned command,unsigne
     if(p=="valkyrie_m5"||p=="royuan_mouse")
     {
         if(b.size()!=c.feature||b[0]!=ReportId(c,Report::Feature))return {};b.erase(b.begin());
-        if(p=="royuan_mouse")
+        if(p=="royuan_mouse"&&Ajazz8KReceiver(c))
+        {
+            // Only the observed online mouse slot. The receiver retains the level while asleep.
+            if(b.size()!=64||b[0]||b[1]||!b[2]||b[3]!=1||b[4]||b[5]!=1||b[6]!=2)return {};
+        }
+        else if(p=="royuan_mouse")
         {if(b.size()!=64||b[0]||b[3]||b[4]||b[5]||!std::any_of(b.begin(),b.end(),[](unsigned char x){return x!=0;}))return {};}
         else if(b.size()<9||b[0]>1||b[4]||b[5]>1||b[8]||(b[6]!=2&&b[6]!=3))return {};
         if(b[2]>100)return {};return b;
@@ -214,6 +230,11 @@ std::optional<Bytes> Payload(const Candidate& c,Bytes b,unsigned command,unsigne
         if(p=="gwolves_legacy"){if(!Prefix(b,{0xa1,2,0x8f}))return {};return b;}
         if(p=="feature83")
         {
+            if(GloriousModelO(c))
+            {
+                if(!Prefix(b,{0xa1,0,2,2,0,0x83})&&!Prefix(b,{0xa4,0,2,2,0,0x83}))return {};
+                return b;
+            }
             if((b[0]==0xa0||b[0]==0xa2)&&c.vid==0x36a7&&b[3]==2&&b[5]==0x83)return b;
             if(b[0]!=0xa1||b[3]!=2||b[5]!=0x83)return {};
         }
@@ -311,7 +332,7 @@ std::optional<Reading> Battery(const Candidate& c,const Bytes& b)
     else if(p=="ajazz_159p_legacy"){value=b[18];r.peer="M620";}
     else if(p=="ajazz_159pro")value=b[2];
     else if(p=="feature83")
-    {if(b[0]==0xa0){r.state="sleeping";return r;}if(b[6]>1)return {};value=b[7];r.charging=b[6]==1;}
+    {if(b[0]==0xa0||(GloriousModelO(c)&&b[0]==0xa4)){r.state="sleeping";return r;}if(b[6]>1)return {};value=b[7];r.charging=b[6]==1;}
     else if(p=="gwolves_feature"){if(b[6]>1)return {};value=b[7];r.charging=b[6]==1;}
     else if(p=="gwolves_legacy"){if(b[4]>1)return {};value=b[5];r.charging=b[4]==1;}
     else if(p=="scyrox_s")
@@ -389,7 +410,8 @@ struct Session
             if(progress)progress();
             if(mode==Mode::Feature||mode==Mode::ControlFeature)
             {
-                Sleep(20);b=mode==Mode::ControlFeature?q:Bytes(q.size(),0);b[0]=q[0];n=hid_get_feature_report(h,b.data(),b.size());
+                Sleep(GloriousModelO(c)?100:Ajazz8KReceiver(c)?40:20);
+                b=mode==Mode::ControlFeature?q:Bytes(q.size(),0);b[0]=q[0];n=hid_get_feature_report(h,b.data(),b.size());
             }
             else if(mode==Mode::ControlInput){b.assign(32,0);b[0]=0xba;n=hid_get_input_report(h,b.data(),b.size());if(n>0&&b[0]==2){Sleep(2);continue;}}
             else n=hid_read_timeout(h,b.data(),b.size(),40);
@@ -435,7 +457,11 @@ bool Admit(Candidate& c)
         else if(p=="keychron_status")valid=c.input==64&&c.feature==64&&Only(c,Report::Input,0xb4,64)&&Only(c,Report::Feature,0xb3,64);
         else if(p=="nzxt_telemetry")valid=Io(c,0x4e,64);
         else if(p=="rapoo_office")
-        {auto output=c.layout.bytes.find({Report::Output,0xba});valid=c.output>=3&&c.output<=65&&output!=c.layout.bytes.end()&&output->second>=3&&output->second<=c.output;}
+        {
+            if(PassiveRapoo(c))return false;
+            auto output=c.layout.bytes.find({Report::Output,0xba});
+            valid=c.output>=3&&c.output<=65&&output!=c.layout.bytes.end()&&output->second>=3&&output->second<=c.output;
+        }
         else if(p=="aula_sc525")valid=c.input==32&&c.output==16&&Only(c,Report::Input,0x0e,32)&&Only(c,Report::Output,0x0e,16);
         else if(p=="xiberia_x7"||p=="vgn_dragonfly3_se"||p=="corsair_bragi")valid=ZeroIo(c,64);
         else if(p=="vgn_dragonfly3_master"||p=="x23_compx")valid=Io(c,8,17);
@@ -454,6 +480,7 @@ bool Admit(Candidate& c)
         }
         else if(p=="aula_v9"||p=="delux_m700"||p=="wlmouse_cube")valid=Io(c,4,64);
         if(!valid)continue;
+        if((GloriousModelO(c)||Ajazz8KReceiver(c))&&(c.input||c.output||c.layout.bytes.size()!=1))continue;
         if(chosen&&(std::string(chosen->protocol)!=p||chosen->route!=t.route))return false;
         chosen=&t;
     }
@@ -583,6 +610,7 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
         }
         unsigned command=p=="aula_x5"?0x81:p=="x23_freq_m8"?0x30:p=="atk_hechi"||p=="ausdom_g03"?0x13:p=="ajazz_159pro"?0xf7:p=="vaxee"?0x0b:p=="vgn_kc2"?6:p=="waizowl_8k"?0x41:p=="hecate_g3m"?0x1a:p=="aula_sc525"?0x20:p=="vgn_dragonfly3_se"?0x30:p=="vgn_dragonfly3_master"||p=="x23_compx"?4:0;
         auto b=s.Exchange(command,round+1);if(!b)return {};auto next=Battery(c,*b);if(!next)return {};
+        if(GloriousModelO(c)&&next->state=="sleeping")return next;
         if(p=="vaxee"){auto charge=s.Exchange(0x10);if(charge&&(*charge)[5]<=1)next->charging=(*charge)[5]==1;}
         if(p=="x23_compx")for(const auto& known:compxModels)if(known.vid==c.vid&&known.pid==c.pid&&known.ignoreCharge)next->charging.reset();
         if(result&&result->peer!=next->peer)return {};result=std::move(next);
@@ -594,6 +622,56 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
 void OfflineSelfTests()
 {
     auto check=[](bool value,const char* message){if(!value)throw std::runtime_error(message);};
+    for(unsigned pid:{0x1870,0x1871,0x1872,0x1874,0x1876,0x186c})
+    {
+        Candidate mouse;mouse.vid=0x24ae;mouse.pid=pid;mouse.mi=1;mouse.page=0xff00;mouse.usage=0x0e;
+        mouse.output=8;mouse.layout.valid=true;mouse.layout.bytes[{Report::Output,0xba}]=8;
+        mouse.layout.bytes[{Report::Feature,0xbb}]=7;mouse.feature=7;
+        auto query=Packet(8,{0xba,0xa5,0xaa});
+        check(Admit(mouse)&&mouse.adapter=="rapoo_office"&&Request(mouse,0)==query,"Rapoo BA without BB input");
+        for(unsigned length:{6,7,16,32,33})
+        {
+            mouse.input=length;mouse.layout.bytes[{Report::Input,0xbb}]=length;
+            bool passive=pid!=0x186c&&length>=7&&length<=32;
+            check(Admit(mouse)==!passive,"Rapoo passive BB channel ownership");
+            check(Request(mouse,0)==(passive?Bytes{}:query),"Rapoo no BA fallback on passive BB");
+        }
+    }
+    auto decode=[](const Candidate& mouse,const Bytes& frame)->std::optional<Reading>
+    {
+        auto data=Payload(mouse,frame,0);if(!data)return {};return Battery(mouse,*data);
+    };
+    Candidate gl;gl.vid=0x258a;gl.pid=0x2022;gl.mi=1;gl.page=0xffff;gl.feature=65;
+    gl.layout.valid=true;gl.layout.bytes[{Report::Feature,0}]=64;
+    check(Admit(gl)&&gl.adapter=="feature83"&&Transfer(gl)==Mode::Feature&&
+        Request(gl,0)==Packet(65,{0,0,0,2,2,0,0x83}),"Glorious Model O fixed Feature query");
+    auto frame=Packet(65,{0,0xa1,0,2,2,0,0x83,1,72});
+    auto reading=decode(gl,frame);
+    check(reading&&reading->percentage==72&&reading->charging==true,"Glorious Model O charging");
+    for(unsigned i=0;i<7;++i)
+    {auto bad=frame;bad[i]^=0x80;check(!decode(gl,bad),"Glorious wrong Feature header");}
+    frame[1]=0xa4;reading=decode(gl,frame);
+    check(reading&&reading->state=="sleeping"&&!reading->percentage&&!reading->charging,"Glorious A4 ignores stale level");
+    frame[1]=0xa2;check(!decode(gl,frame),"Glorious waking");
+    frame[1]=0xa1;frame[7]=2;check(!decode(gl,frame),"Glorious invalid charge");
+    frame[7]=0;frame[8]=101;check(!decode(gl,frame),"Glorious invalid percentage");
+    frame[8]=41;frame.pop_back();check(!decode(gl,frame)&&!decode(gl,Request(gl,0)),"Glorious short frame or echo");
+    auto other=gl;other.mi=2;check(!Admit(other),"Glorious wrong interface");
+    other=gl;other.usage=1;check(!Admit(other),"Glorious wrong usage");
+    other=gl;other.layout.bytes[{Report::Feature,1}]=64;check(!Admit(other),"Glorious ambiguous Feature");
+    other=gl;other.output=65;check(!Admit(other),"Glorious unexpected Output");
+    Candidate aj;aj.vid=0x3151;aj.pid=0x402d;aj.page=0xffff;aj.usage=2;aj.usbProduct="AJAZZ 2.4G 8K";
+    aj.feature=65;aj.layout=gl.layout;
+    check(Admit(aj)&&aj.adapter=="royuan_mouse"&&Transfer(aj)==Mode::Feature&&
+        Request(aj,0)==Packet(65,{0,0xf7}),"AJAZZ 8K status only");
+    frame=Packet(65,{0,0,0,100,1,0,1,2});reading=decode(aj,frame);
+    check(reading&&reading->percentage==100&&!reading->charging,"AJAZZ 8K online mouse slot");
+    frame[5]=1;check(!decode(aj,frame),"AJAZZ 8K cached level");
+    frame[5]=0;frame[3]=0;check(!decode(aj,frame),"AJAZZ 8K no reading");
+    frame[3]=55;frame[2]=80;check(!decode(aj,frame),"AJAZZ 8K unexpected keyboard slot");
+    other=aj;other.usbProduct="2.4G Wireless Mouse";check(!Admit(other),"AJAZZ shared PID wrong product");
+    other=aj;other.feature=64;check(!Admit(other),"AJAZZ wrong Feature size");
+    other=aj;other.usage=1;check(!Admit(other),"AJAZZ wrong collection");
     Candidate c;c.adapter="ajazz_159p";auto b=Packet(32,{0x10,0,1,0x0b,'M','1','8','3'});b[13]=55;b[14]=1;
     auto p=Payload(c,b,0);check(p&&Battery(c,*p)->percentage==55,"AJAZZ M183 framed battery");b[14]=0;p=Payload(c,b,0);check(p&&!Battery(c,*p),"AJAZZ M183 asleep rejects cached battery");
     c.adapter="aula_v9";b=Packet(64,{4,0,0,0x1a});b[8]=50;check(bool(Payload(c,b,0)),"AULA V9 reply header");b[3]=0;check(!Payload(c,b,0),"AULA V9 wrong command");

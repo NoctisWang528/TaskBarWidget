@@ -15,6 +15,8 @@ This consolidated notice covers the MIT-licensed components listed below. Each c
 - Newtonsoft.Json 13.0.3: Copyright (c) 2007 James Newton-King. https://github.com/JamesNK/Newtonsoft.Json
 - OpenCC 0.1.0: Copyright (c) 2026 Will 保哥. https://github.com/doggy8088/OpenCC
 - SharpZipLib 1.4.2: Copyright © 2000-2022 SharpZipLib Contributors. https://github.com/icsharpcode/SharpZipLib
+- jige-battery (Glorious Model O battery report): Copyright (c) 2026 几格贡献者. https://github.com/deepfry666/jige-battery/tree/6f54e53162df2b193beb698447705dea37e68823
+- Cheddar (AJAZZ receiver and Glorious report checks): Copyright (c) 2026 Wachitugo. https://github.com/Wachitugo/cheddar/tree/82391fc45ea50d9e470e22cbfd037376c61e25b6
 - taskbar-battery (Beats single-battery product ID mapping): Copyright (c) 2026 Daniele Chiminelli. https://github.com/DaniChimi/taskbar-battery/tree/f2adfaf0c5358c5980ee3503655964a94693c6cc
 - VigilWatt (peripheral HID protocols): Copyright (c) 2026 evren. https://github.com/evren-oct/vigil-watt, pinned revision `4df830043296760f5d5c273f4cdc0ea9456c4bc7`
 

@@ -10,6 +10,8 @@
 {0x373b, 0x1155, Protocol::Nordic, -1, 0xff05, 1, 0, false, "ATK Nordic54 mouse"},
 {0x373b, 0x124f, Protocol::Nordic, -1, 0xff05, 1, 0, false, "ATK Nordic54 mouse"},
 {0x373b, 0x1154, Protocol::Nordic, -1, 0xff05, 1, 0, true, "ATK Nordic54 mouse"},
+{0x373b, 0x1223, Protocol::Nordic, 2, 0xff05, 1, 0, true, "ATK A9 2.0 NK"},
+{0x373b, 0x1216, Protocol::Nordic, 2, 0xff05, 1, 0, false, "ATK NK NANO receiver"},
 {0x3554, 0xf58a, Protocol::Compx, -1, 0xff02, 2, 0, false, "COMPX mouse"},
 {0x3554, 0xf58c, Protocol::Compx, -1, 0xff02, 2, 0, true, "COMPX mouse"},
 {0x3554, 0xf58e, Protocol::Compx, -1, 0xff02, 2, 0, false, "COMPX mouse"},

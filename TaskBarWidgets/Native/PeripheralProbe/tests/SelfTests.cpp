@@ -22,8 +22,66 @@ Candidate Mouse(Protocol protocol)
     c.layout.valid = true; c.layout.bytes[{Report::Input,8}] = 17; c.layout.bytes[{Report::Output,8}] = 17;
     return c;
 }
+void AtkNkFf05Tests()
+{
+    auto c = Mouse(Protocol::None);
+    c.vid = 0x373b; c.mi = 2; c.page = 0xff05; c.usage = 1;
+    c.input = c.output = 64;
+    c.layout.bytes[{Report::Input,8}] = c.layout.bytes[{Report::Output,8}] = 64;
+    for (bool wired : {false, true})
+    {
+        c.pid = wired ? 0x1223 : 0x1216;
+        c.path = wired ? R"(\\?\hid#vid_373b&pid_1223&mi_02&col02#test)" :
+            R"(\\?\hid#vid_373b&pid_1216&mi_02&col04#test)";
+        Check(KnownIdentity(c.vid,c.pid) && NeedsDescriptor(c.vid,c.pid) &&
+            Classify(c) == Protocol::Nordic && c.wired == wired, "NK FF05 exact endpoint");
+        auto bad = c;
+        bad.path.replace(bad.path.find("col0"), 5, wired ? "col04" : "col02");
+        Check(Classify(bad) == Protocol::None, "NK FF05 swapped collection");
+        bad = c; bad.mi = 1; Check(Classify(bad) == Protocol::None, "NK FF05 wrong MI");
+        bad = c; bad.pid = 0xffff; Check(Classify(bad) == Protocol::None, "NK FF05 unknown PID");
+        bad = c; bad.page = 0xff02; bad.usage = 2; Check(Classify(bad) == Protocol::None, "NK excludes COMPX");
+        bad = c; bad.usage = 2; Check(Classify(bad) == Protocol::None, "NK FF05 wrong usage");
+        bad = c; bad.pointer = false; Check(Classify(bad) == Protocol::None, "NK requires physical mouse");
+        bad = c; bad.output = 63; Check(Classify(bad) == Protocol::None, "NK FF05 short output");
+        bad = c; bad.layout.bytes.erase({Report::Output,8});
+        Check(Classify(bad) == Protocol::None, "NK FF05 missing output report");
+        bad = c; bad.layout.bytes[{Report::Input,8}] = 63;
+        Check(Classify(bad) == Protocol::None, "NK FF05 input descriptor mismatch");
+
+        const auto query = BatteryQuery(c);
+        Bytes expected = wired ? Bytes{8,0x7d,0x72,0,0,0,7,1} : Bytes{8,0x7d,0x72,2,0,1,7,1};
+        expected.resize(64);
+        Check(query.transport == Transport::Output && query.samples == 1 && query.replyLength == 64 &&
+            query.packet == expected && !Decode(c,expected), "NK single 0107 read rejects echo");
+        Bytes reply = wired ? Bytes{8,0x72,0,0x3b,0,7,1,77,0xa0,0x0f} : Bytes{8,0x72,0,5,0,7,1,53,0xd9,0x0e};
+        reply.resize(64);
+        auto reading = Decode(c,reply);
+        Check(reading && reading->percentage == (wired ? 77 : 53) && !reading->charging, "NK FF05 battery only");
+        for (int value : {0,1,2,100,101})
+        {
+            reply[7] = static_cast<unsigned char>(value);
+            reading = Decode(c,reply);
+            if (value == 2 || value == 100)
+                Check(reading && reading->percentage == value && !reading->charging, "NK FF05 valid limits");
+            else Check(!reading, "NK FF05 placeholder or invalid level");
+        }
+        reply[7] = 80;
+        for (unsigned pos : {0u,1u,2u,4u,5u,6u})
+        {
+            auto invalid = reply; invalid[pos] ^= 8;
+            Check(!Decode(c,invalid), "NK FF05 wrong report, status or register");
+        }
+        reply.pop_back(); Check(!Decode(c,reply), "NK FF05 truncated input");
+    }
+    c.pid = 0x1154; c.path = "legacy-wired";
+    Check(Classify(c) == Protocol::Nordic && c.wired, "legacy Nordic wired admission");
+    Bytes expected{8,0x7d,0x72,2,0,0,7,1}; expected.resize(64);
+    Check(BatteryQuery(c).packet == expected, "legacy Nordic wired route preserved");
+}
 void Tests()
 {
+    AtkNkFf05Tests();
     Check(!RequiresInputDrain(Transport::Feature), "feature-only controls never read a nonexistent Input queue");
     Check(!RequiresInputDrain(Transport::Passive) && !RequiresInputDrain(Transport::Standard), "passive and standard transports do not drain input");
     Check(RequiresInputDrain(Transport::Output) && RequiresInputDrain(Transport::ControlOutput) &&

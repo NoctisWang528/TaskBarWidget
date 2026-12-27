@@ -103,6 +103,10 @@ static bool Io(const Candidate& c, unsigned id, unsigned length)
     return c.input == length && c.output == length &&
         c.layout.Has(Report::Input, id, length) && c.layout.Has(Report::Output, id, length);
 }
+static bool IsAtkNkFf05(const Candidate& c)
+{
+    return c.vid == 0x373b && (c.pid == 0x1223 || c.pid == 0x1216);
+}
 static bool Feature(const Candidate& c, unsigned id, unsigned descriptorLength, unsigned nativeLength)
 {
     return c.feature == nativeLength && c.layout.Has(Report::Feature, id, descriptorLength);
@@ -144,7 +148,12 @@ Protocol Classify(Candidate& c)
         switch (p.protocol)
         {
         case Protocol::Compx: accept = c.pointer && Io(c, 8, 17); break;
-        case Protocol::Nordic: accept = c.pointer && Io(c, 8, 64); break;
+        case Protocol::Nordic:
+            accept = c.pointer && Io(c, 8, 64);
+            if (accept && IsAtkNkFf05(c))
+                accept = c.path.rfind(p.wired ? R"(\\?\hid#vid_373b&pid_1223&mi_02&col02#)" :
+                    R"(\\?\hid#vid_373b&pid_1216&mi_02&col04#)", 0) == 0;
+            break;
         case Protocol::Hidpp:
             accept = ((c.layout.Has(Report::Input, 0x10, 7) && c.layout.Has(Report::Output, 0x10, 7)) ||
                 (c.vid == 0x046d && c.mi == 2 &&
@@ -353,7 +362,15 @@ Query BatteryQuery(const Candidate& c, unsigned field)
     switch (c.protocol)
     {
     case Protocol::Compx: packet(17, {8, 4}); q.packet[16] = 0x49; break;
-    case Protocol::Nordic: packet(64, {8, 0x7d, 0x72, 2, 0, static_cast<unsigned char>(c.wired ? 0 : 1), 7, 1}); break;
+    case Protocol::Nordic:
+        packet(64, {8, 0x7d, 0x72, 2, 0, static_cast<unsigned char>(c.wired ? 0 : 1), 7, 1});
+        if (IsAtkNkFf05(c))
+        {
+            if (c.wired) q.packet[3] = 0; // 1223 clears both route bytes, unlike 1154.
+            q.samples = 1;
+            q.waitMs = 1000;
+        }
+        break;
     case Protocol::Razer:
         q.transport = Transport::Feature; packet(91, {});
         q.packet[2] = static_cast<unsigned char>(c.transaction); q.packet[6] = 2; q.packet[7] = 7; q.packet[8] = 0x80;
@@ -426,6 +443,7 @@ std::optional<Reading> Decode(const Candidate& c, const Bytes& raw, unsigned fie
         r.charging = (b[7] & 1) != 0; return percentage(b[6]);
     case Protocol::Nordic:
         if (b.size() != 64 || !Prefix(b, {8, 0x72}) || b[5] != 7 || b[6] != 1) return {};
+        if (IsAtkNkFf05(c) && (b[2] != 0 || b[4] != 0 || b[7] < 2)) return {};
         if (b[2] != 0) return Sleep(); return percentage(b[7]);
     case Protocol::Razer:
     {

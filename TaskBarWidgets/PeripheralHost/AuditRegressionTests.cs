@@ -16,11 +16,76 @@ internal static class AuditRegressionTests
         AsusOptionalCharging();
         AtkIndependentEndpoints();
         HidppFrames();
+        RapooPassiveReports();
+        static HidDeviceInfo Receiver(string name) => new() { DevicePath = "fixture:shared", VendorId = 0x3151,
+            ProductId = 0x402d, Product = name, UsagePage = 0xffff, Usage = 2, FeatureReportLength = 65 };
+        Check(HostEngine.NativeAjazzReceiver(Receiver("AJAZZ 2.4G 8K")), "ajazz_native_owner");
+        Check(!HostEngine.NativeAjazzReceiver(Receiver("M5 PRO MAX")) &&
+              !HostEngine.NativeAjazzReceiver(Receiver("AJAZZ 2.4G 8K Plus")), "ajazz_exact_product");
     }
 
     private static void Check(bool condition, string code)
     {
         if (!condition) throw new InvalidOperationException("audit_" + code);
+    }
+
+    private static void RapooPassiveReports()
+    {
+        static HidDeviceInfo Info(ushort pid, ushort usage, ushort bytes, ushort page = 0xff00, ushort vid = 0x24ae) =>
+            new() { VendorId = vid, ProductId = pid, DevicePath = "audit:rapoo", UsagePage = page,
+                Usage = usage, InputReportLength = bytes };
+        static int? Level(HidDeviceInfo info, string hex) => RapooReports.Decode(info, Convert.FromHexString(hex))?.Percent;
+        var plugin = new VigilWatt.Core.Plugins.Rapoo.RapooPlugin();
+        var vt = Info(0x1412, 2, 19);
+        var cable = Info(0x4612, 2, 19);
+        var status = Convert.FromHexString("071004800C800C015E000301001246010202C8");
+        Check(plugin.HostIsCandidate(vt) && !plugin.HostIsCandidate(Info(0x1412, 2, 19, 0xff01)), "rapoo_interface");
+        Check(RapooReports.Match(vt) is { Receiver: 0x1412, Wired: false } &&
+            RapooReports.Match(cable) is { Receiver: 0x1412, Wired: true }, "rapoo_pair_scope");
+        Check(RapooReports.Match(Info(0x1464, 2, 19)) is { Receiver: null }, "rapoo_ambiguous_pair");
+        static HidDeviceInfo Mouse(string path) => new() { VendorId = 0x24ae, ProductId = 0x1412,
+            DevicePath = path, SerialNumber = "TEST-1234", UsagePage = 0xff00, Usage = 2, InputReportLength = 19 };
+        var radio = Mouse("radio");
+        Check(RapooReports.HasUniqueSerial(radio, "test-1234", [radio, cable]) &&
+            !RapooReports.HasUniqueSerial(radio, "OTHER-1234", [radio]) &&
+            !RapooReports.HasUniqueSerial(radio, "TEST-1234", [radio, Mouse("second")]) &&
+            !RapooReports.HasUniqueSerial(vt, "TEST-1234", [vt]), "rapoo_serial_evidence");
+        Check(RapooReports.Decode(vt, status) is { Percent: 94, Charging: ChargingState.Discharging }, "rapoo_vt");
+        status[0] = 8; status[7] = 2;
+        Check(RapooReports.Decode(vt, status) is { Percent: 94, Charging: ChargingState.Charging }, "rapoo_vt8");
+        Check(RapooReports.Decode(Info(0xfffa, 2, 19), status) == null, "rapoo_no_broad_8");
+        status[0] = 7;
+        Check(RapooReports.Decode(Info(0xfffa, 2, 19), status)?.Percent == 94, "rapoo_original_report7");
+        Check(RapooReports.Decode(Info(0x1412, 2, 20), [0, ..status])?.Percent == 94, "rapoo_windows_prefix");
+        status[18] = 0x7f;
+        Check(RapooReports.Decode(vt, status) == null, "rapoo_link_down");
+        status[1] = 2;
+        Check(RapooReports.Decode(cable, status)?.Percent == 94, "rapoo_cable_no_rf");
+        status[8] = 0;
+        Check(RapooReports.Decode(cable, status) == null, "rapoo_sleep_sentinel");
+
+        Check(Level(Info(0x1874, 0xff00, 32, 14), "BBB0004006014F") == 79, "rapoo_reversed_short_status");
+        Check(Level(Info(0x1874, 14, 32), "BBB000400601") == null, "rapoo_unsized_truncation");
+        Check(Level(Info(0x4805, 14, 10), "000110050403FF024F") == 79, "rapoo_key7_short_status");
+        Check(RapooReports.Decode(Info(0x4832, 0, 6, 1), [0xfa, 0xfb, 7, 0, 1, 100])?.Charging == ChargingState.Full,
+            "rapoo_full_does_not_indicate_charging");
+        var mt = Info(0x1874, 14, 7);
+        Check(RapooReports.Decode(mt, Convert.FromHexString("BBB0004006014F"))
+            is { Percent: 79, Charging: ChargingState.Unknown }, "rapoo_telink_mouse");
+        Check(Level(mt, "BBB0004006004F") == null && Level(mt, "BBB000400601FF") == null, "rapoo_telink_invalid");
+        Check(Level(Info(0x4814, 14, 10), "000110050403FF06014F") == 79, "rapoo_key8");
+        Check(Level(Info(0x4805, 14, 10), "000110050403FF024F00") == 79, "rapoo_key7");
+        Check(Level(Info(0x482a, 2, 11), "000110050403FF0601024F") == 79, "rapoo_key9");
+        Check(Level(Info(0x482a, 2, 11), "000210050403FF0601024F") == null, "rapoo_bad_header");
+        Check(Level(Info(0x4832, 0, 6, 1), "FAFB0700014F") == 79, "rapoo_vt68");
+        Check(!plugin.HostIsCandidate(Info(0x4832, 0, 6, 1, 0x3837)), "rapoo_no_cross_vendor");
+        Check(!plugin.HostIsCandidate(Info(0x4827, 14, 12)), "rapoo_no_base");
+        foreach (var info in new[] { vt, mt, Info(0x4814, 14, 10), Info(0x4805, 14, 10), Info(0x482a, 2, 11), Info(0x4832, 0, 6, 1) })
+        {
+            for (int n = 0; n < info.InputReportLength; n++)
+                Check(RapooReports.Decode(info, new byte[n]) == null, "rapoo_truncated");
+            Check(RapooReports.Decode(info, new byte[info.InputReportLength]) == null, "rapoo_empty");
+        }
     }
 
     private static void DeluxDockReadings()

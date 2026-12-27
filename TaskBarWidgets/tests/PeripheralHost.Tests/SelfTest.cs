@@ -26,6 +26,7 @@ internal static class SelfTest
             IdentityReplay();
             ParseReplay();
             await RoutingReplayAsync().ConfigureAwait(false);
+            await ChangedCapabilitiesRetirePreviousRoute().ConfigureAwait(false);
             await VerifiedLogitechRestartReplayAsync().ConfigureAwait(false);
             await CompanionReplayAsync().ConfigureAwait(false);
             await EofReplayAsync().ConfigureAwait(false);
@@ -150,6 +151,20 @@ internal static class SelfTest
             Require(failed, "reject_invalid_request");
         }
         Require(JsonSerializer.SerializeToUtf8Bytes(Response.Failure(9, "invalid_request"), Wire.Json).Length < Wire.MaximumLineBytes, "bounded_error_response");
+    }
+
+    private static async Task ChangedCapabilitiesRetirePreviousRoute()
+    {
+        var current = new HidDeviceInfo { DevicePath = "fixture:reused", VendorId = 0x046d, ProductId = 0xc548 };
+        var engine = new HostEngine(() => [current], () => [new FixturePlugin()], _ => "");
+        var initial = await engine.ExecuteAsync(new Request(120, "discover", [], [], []));
+        Require(initial.Devices.Length == 2, "observed_fixture");
+        FixturePlugin.Activity.Clear();
+        current = new HidDeviceInfo { DevicePath = current.DevicePath, VendorId = 0x046d, ProductId = 0xffff };
+        var changed = await engine.ExecuteAsync(new Request(121, "discover", [], [], []));
+        var read = await engine.ExecuteAsync(new Request(122, "read", [initial.Devices[0].Identity], [], []));
+        Require(changed.Devices.Length == 0 && changed.ClaimedPaths.Length == 0 &&
+            read.Devices.Length == 0 && FixturePlugin.Activity.Count == 0, "unsupported_path_retired");
     }
 
     private static async Task RoutingReplayAsync()
@@ -316,7 +331,7 @@ internal static class SelfTest
         public override string DisplayName => "Fixture";
         public override string DisplayNameEn => "Fixture";
         public override DeviceKind Kind => DeviceKind.Keyboard;
-        protected override bool IsCandidate(HidDeviceInfo info) => true;
+        protected override bool IsCandidate(HidDeviceInfo info) => info.ProductId != 0xffff;
         protected override (int? Percent, ChargingState Charging)? PollDevice(TrackedDevice device) => null;
         protected override (string Protocol, int? Percent, ChargingState Charging)? Probe(HidDeviceHandle handle) => throw new InvalidOperationException("unexpected_hardware_access");
         public override Task<IReadOnlyList<DeviceStatus>> AttachAsync(IReadOnlyList<HidDeviceInfo> devices, DeviceClaimRegistry claims)

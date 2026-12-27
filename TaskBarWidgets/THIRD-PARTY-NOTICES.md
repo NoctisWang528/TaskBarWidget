@@ -122,13 +122,26 @@ WinUI 3 settings and cards use the Microsoft.WindowsAppSDK.WinUI 2.3.9, Interact
 
 Peripheral battery ROG / Republic of Gamers, Razer, Xiaomi and Apple marks (`Native/Cards/BrandLogos.h`) are unmodified SVG artwork from [Simple Icons 15.0.0](https://github.com/simple-icons/simple-icons/tree/15.0.0), under CC0 1.0 Universal. The Logitech G HUB mark is separately redrawn from the installed G HUB Windows icon resource and is **not CC0**. Source records, modification notes, the CC0 text and the proprietary Logitech notice are in [licenses/Brand-Artwork.txt](licenses/Brand-Artwork.txt). These marks identify devices and do not imply affiliation or endorsement. No runtime network assets or icon font are required.
 
+### Mouse receiver reports
+
+The Glorious 258A:2022 and shared AJAZZ 3151:402D battery rules use the
+[MIT-licensed](licenses/MIT.txt) report layouts in
+[jige-battery](https://github.com/deepfry666/jige-battery/tree/6f54e53162df2b193beb698447705dea37e68823/src/Jige.Core/Adapters)
+and [Cheddar](https://github.com/Wachitugo/cheddar/blob/82391fc45ea50d9e470e22cbfd037376c61e25b6/docs/PROTOCOL.md).
+TaskBarWidgets checks the HID collection, restricts requests to battery queries
+and discards stale slot data, echoes and invalid levels.
+
 ## VigilWatt peripheral protocols
 
-Additional passive keyboard rules are adapted from
+Additional passive keyboard, Rapoo status report and ATK FF05 battery rules are adapted from
 [VigilWatt 6be06a1](https://github.com/evren-oct/vigil-watt/tree/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins)
 under [MIT](licenses/MIT.txt), Copyright (c) 2026 evren. Thanks to YyingnLL
 and Raven3000 for the LANGTU T98 and ilovbee B98 observations. These integrations
-use only existing status reports. The pinned base import remains unchanged.
+for keyboards and Rapoo listen only for input reports. The ATK channels issue a
+fixed 0107 battery query. The pinned base import remains unchanged.
+The Rapoo mapping is a filtered adaptation of the [device table and report specs](https://github.com/evren-oct/vigil-watt/tree/6be06a18510b8741f160e384764a107b79103273/src/VigilWatt.Core/Plugins/Rapoo).
+It omits bases and entries without an applicable decoder. The host uses its
+own bounded reader and the original audited status codec.
 
 
 Peripheral acquisition reuses reviewed components from [evren-oct/vigil-watt](https://github.com/evren-oct/vigil-watt/tree/4df830043296760f5d5c273f4cdc0ea9456c4bc7), MIT, Copyright (c) 2026 evren. The license notice and pinned source are recorded in [licenses/MIT.txt](licenses/MIT.txt). Original snapshots, contributor acknowledgments and adaptation patches remain separately auditable in the source tree under `Dependencies/VigilWatt/`. The peripheral battery settings page links to the project in appreciation of its open-source contributors.
