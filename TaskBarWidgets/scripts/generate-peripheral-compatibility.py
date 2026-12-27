@@ -116,18 +116,15 @@ LIMITS = {
     "sony_dualsense": "只接收匹配传输类型的输入。蓝牙需 78 字节的 31 报告，未切换模式。",
 }
 
-HARDWARE_EVIDENCE = {
-    ("blackshark_v2_hs", "1532:0565"): "2026-11-10/11 BlackShark V2 HS 2.4：MI3 FF14:1，实读76%→74%；0020明确区分耳机关机/开机，接收器保留；充电状态未知。",
-    ("rog_azoth_x", "0B05:1A85"): "2026-11-10 ROG AZOTH接收器：实际100%、正在充电；稳定USB父设备序列号通过重复发现验证。",
-}
-
 HARDWARE_CHECKS = [
+    dict(name="Razer BlackShark V2 HS 2.4（旋风黑鲨 V2 极速版）", identity="1532:0565", source="blackshark_v2_hs",
+         hardwareValidated=True, evidence="2026-11-10/11 BlackShark V2 HS 2.4：MI3 FF14:1，实读76%→74%；0020明确区分耳机关机/开机，接收器保留；充电状态未知。"),
     dict(name="Razer Basilisk V4 Pro via Mouse Dock V2 Pro", identity="1532:00F1", source="razer-dock",
          hardwareValidated=True, evidence="曾在单鼠标配对场景读到 58% 和 57%。未验证其他型号、多设备配对或充电状态。"),
     dict(name="AirPods Pro 2 USB-C", identity="Bluetooth 004C:2024", source="apple-ble-proximity", hardwareValidated=True,
          evidence="2026-11-11：已配对经典蓝牙身份及型号匹配，单一邻近广播候选；左右耳约80%，盒未知。免驱估算按10%档位，不能验证广播归属；双耳非对称、充电及其他型号尚未实机验证。"),
     dict(name="ROG AZOTH wired + receiver", identity="0B05:1A83 / 0B05:1A85", source="rog_azoth_x", hardwareValidated=True,
-         evidence="2026-11-10：用户切到有线模式并保留接收器；唯一USB父序列号相同，仅呈现一把键盘，保留相同稳定ID；有线100%、正在充电。"),
+         evidence="2026-11-10 接收器和有线均为 100%、正在充电。切到有线模式并保留接收器时，经重复发现确认 USB 父设备序列号相同且唯一，只呈现一把键盘，保留相同稳定 ID。"),
     dict(name="Logitech G502 X", identity="046D:C547", source="hidpp20", hardwareValidated=True,
          evidence="2026-11-10：HID++4.2、1004电量特性，实际27%、未充电；首个唤醒探测等待2500ms。"),
     dict(name="Xiaomi 耳夹式耳机", source="windows-pnp", hardwareValidated=True,
@@ -208,12 +205,11 @@ def advanced_routes():
             yield protocol, identity, target
 
 
-def row(section, protocol, identity, name, adapter, status="implemented", limit="", evidence=""):
+def row(section, protocol, identity, name, adapter, status="implemented", limit=""):
     # A check applies to one named setup on the corresponding route. A receiver
     # used with another child, another adapter or a similar name is not tested.
-    if not evidence:
-        evidence = next((r["evidence"] for r in HARDWARE_CHECKS if r["source"] == protocol and
-                         identity in r.get("identity", "").split(" / ")), "")
+    evidence = next((r["evidence"] for r in HARDWARE_CHECKS if r["source"] == protocol and
+                     identity in r.get("identity", "").split(" / ")), "")
     if evidence and not limit and protocol not in LIMITS:
         limit = "实测仅限记录中的设备和连接方式，不能外推到同号产品。"
     return dict(section=section, sourceProtocol=protocol, identity=identity, name=name,
@@ -249,8 +245,7 @@ def native_rows(db, headsets):
             yield row(item["section"], protocol, identity, item["name"], "HeadsetControl 4.1.0", "extension")
         elif adapter:
             status = "extension" if adapter == "Special::OHub" else "implemented"
-            yield row(item["section"], protocol, identity, item["name"], adapter, status,
-                      evidence=HARDWARE_EVIDENCE.get(key, ""))
+            yield row(item["section"], protocol, identity, item["name"], adapter, status)
         else:
             yield row(item["section"], protocol, identity, item["name"], "", "identityOnly",
                       "仅识别，未发现相应的已实现协议。")
@@ -268,7 +263,7 @@ def native_rows(db, headsets):
         if key in DEVICE_LIMITS:
             detail = DEVICE_LIMITS[key]
         yield row("native_catalog" if catalog else "native_targets", protocol, identity, label, module,
-                  limit=detail, evidence=HARDWARE_EVIDENCE.get(key, ""))
+                  limit=detail)
     if hints:
         raise ValueError(f"Model labels have no corresponding native route: {sorted(hints)}")
 

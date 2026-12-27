@@ -119,6 +119,22 @@ class InventoryTests(unittest.TestCase):
                          {r["sourceProtocol"] for r in self.rows})
         self.assertEqual(len(self.data["vigilWatt"]["rules"]), len(self.data["vigilWatt"]["plugins"]))
 
+    def test_evidence_covers_each_verified_route_with_the_same_connection_limits(self):
+        checks = {}
+        for case in self.data["hardwareChecks"]:
+            self.assertTrue(case["hardwareValidated"] and case["evidence"].strip())
+            if "identity" not in case:
+                continue  # System properties can lack a USB identifier.
+            for identity in case["identity"].split(" / "):
+                key = case["source"], identity
+                self.assertNotIn(key, checks)
+                checks[key] = case["evidence"]
+        verified = {(row["sourceProtocol"], row["identity"]): row["hardwareEvidence"]
+                    for row in self.rows if row["hardwareValidated"]}
+        self.assertEqual(verified, checks)
+        self.assertIn(("blackshark_v2_hs", "1532:0565"), verified)
+        self.assertEqual(checks["rog_azoth_x", "0B05:1A83"], checks["rog_azoth_x", "0B05:1A85"])
+
     def test_generated_tables_cover_admitted_profiles(self):
         by_adapter = {(r["nativeAdapter"], r["identity"]) for r in self.rows}
         for module, protocol, identity in GEN["native_routes"]():

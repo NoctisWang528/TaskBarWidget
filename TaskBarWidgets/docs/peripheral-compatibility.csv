@@ -108,7 +108,7 @@ wireless_receivers,aula_f87pro_input,3554:FA09,无线键盘（FA09）,Protocol::
 wireless_receivers,aula_nova75,05AC:024F,NOVA75 / F75 Max 协议键盘,ExtraKeyboard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,aula_nova75,05AC:024F,狼蛛 F98 Pro V3,ExtraKeyboard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,aula_nova75,05AC:024F,狼途 LT75 Pro,ExtraKeyboard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
-wireless_receivers,rog_azoth_x,0B05:1A85,ROG 夜魔 / Azoth,ExtraKeyboard,implemented,True,2026-11-10 ROG AZOTH接收器：实际100%、正在充电；稳定USB父设备序列号通过重复发现验证。,实测仅限记录中的设备和连接方式，不能外推到同号产品。
+wireless_receivers,rog_azoth_x,0B05:1A85,ROG 夜魔 / Azoth,ExtraKeyboard,implemented,True,2026-11-10 接收器和有线均为 100%、正在充电。切到有线模式并保留接收器时，经重复发现确认 USB 父设备序列号相同且唯一，只呈现一把键盘，保留相同稳定 ID。,实测仅限记录中的设备和连接方式，不能外推到同号产品。
 wireless_receivers,rog_azoth_x,0B05:1C24,ROG Azoth X,ExtraKeyboard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,rog_azoth_x,0B05:1C25,ROG Azoth X,ExtraKeyboard,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 wireless_receivers,leadjoy_zhiwan,4131:3519,LEADJOY 兼容手柄,HeadsetController,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
@@ -265,7 +265,7 @@ wireless_usb,misiom,39A5:3D21,觅声 白羊座Pro,Special::OHub,extension,False,
 wireless_usb,misiom,3A95:3EE3,觅声 天蝎底座版,Special::OHub,extension,False,,须用户启用厂商扩展，且对应厂商驱动已安装；不安装或启动厂商软件。
 wireless_usb,misiom,39A5:3FF1,觅声 阿尔法Pro,Special::OHub,extension,False,,须用户启用厂商扩展，且对应厂商驱动已安装；不安装或启动厂商软件。
 wireless_usb,misiom,3206:7015,觅声 天蝎座,Special::OHub,extension,False,,须用户启用厂商扩展，且对应厂商驱动已安装；不安装或启动厂商软件。
-native_targets,rog_azoth_x,0B05:1A83,ROG AZOTH (USB),ExtraKeyboard,implemented,True,2026-11-10：用户切到有线模式并保留接收器；唯一USB父序列号相同，仅呈现一把键盘，保留相同稳定ID；有线100%、正在充电。,实测仅限记录中的设备和连接方式，不能外推到同号产品。
+native_targets,rog_azoth_x,0B05:1A83,ROG AZOTH (USB),ExtraKeyboard,implemented,True,2026-11-10 接收器和有线均为 100%、正在充电。切到有线模式并保留接收器时，经重复发现确认 USB 父设备序列号相同且唯一，只呈现一把键盘，保留相同稳定 ID。,实测仅限记录中的设备和连接方式，不能外推到同号产品。
 native_targets,ajazz_159p_feature,248A:5C2F,ajazz 159p feature,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 native_targets,ajazz_159p_feature,249A:5C2F,ajazz 159p feature,ExtraMouse,implemented,False,,同时匹配接口、Usage、报告格式及适用的子设备身份；协议已实现，待实机验证。
 native_targets,atk_hechi,373B:1196,ATK A9 PRO MAX,ExtraMouse,implemented,False,,型号是检索提示，仍须核对接口、目标和有效回复。

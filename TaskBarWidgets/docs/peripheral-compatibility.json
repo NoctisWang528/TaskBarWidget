@@ -5399,7 +5399,7 @@
       "nativeAdapter": "ExtraKeyboard",
       "status": "implemented",
       "hardwareValidated": true,
-      "hardwareEvidence": "2026-11-10 ROG AZOTH接收器：实际100%、正在充电；稳定USB父设备序列号通过重复发现验证。",
+      "hardwareEvidence": "2026-11-10 接收器和有线均为 100%、正在充电。切到有线模式并保留接收器时，经重复发现确认 USB 父设备序列号相同且唯一，只呈现一把键盘，保留相同稳定 ID。",
       "limit": "实测仅限记录中的设备和连接方式，不能外推到同号产品。"
     },
     {
@@ -7126,7 +7126,7 @@
       "nativeAdapter": "ExtraKeyboard",
       "status": "implemented",
       "hardwareValidated": true,
-      "hardwareEvidence": "2026-11-10：用户切到有线模式并保留接收器；唯一USB父序列号相同，仅呈现一把键盘，保留相同稳定ID；有线100%、正在充电。",
+      "hardwareEvidence": "2026-11-10 接收器和有线均为 100%、正在充电。切到有线模式并保留接收器时，经重复发现确认 USB 父设备序列号相同且唯一，只呈现一把键盘，保留相同稳定 ID。",
       "limit": "实测仅限记录中的设备和连接方式，不能外推到同号产品。"
     },
     {
@@ -14194,6 +14194,13 @@
   ],
   "hardwareChecks": [
     {
+      "name": "Razer BlackShark V2 HS 2.4（旋风黑鲨 V2 极速版）",
+      "identity": "1532:0565",
+      "source": "blackshark_v2_hs",
+      "hardwareValidated": true,
+      "evidence": "2026-11-10/11 BlackShark V2 HS 2.4：MI3 FF14:1，实读76%→74%；0020明确区分耳机关机/开机，接收器保留；充电状态未知。"
+    },
+    {
       "name": "Razer Basilisk V4 Pro via Mouse Dock V2 Pro",
       "identity": "1532:00F1",
       "source": "razer-dock",
@@ -14212,7 +14219,7 @@
       "identity": "0B05:1A83 / 0B05:1A85",
       "source": "rog_azoth_x",
       "hardwareValidated": true,
-      "evidence": "2026-11-10：用户切到有线模式并保留接收器；唯一USB父序列号相同，仅呈现一把键盘，保留相同稳定ID；有线100%、正在充电。"
+      "evidence": "2026-11-10 接收器和有线均为 100%、正在充电。切到有线模式并保留接收器时，经重复发现确认 USB 父设备序列号相同且唯一，只呈现一把键盘，保留相同稳定 ID。"
     },
     {
       "name": "Logitech G502 X",

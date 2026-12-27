@@ -251,7 +251,7 @@ function filter() {
       const text = indexes[key][i];
       // A pasted path must match the actual ID, not a similar product mentioned in a note.
       const found = identity
-        ? (key === "rules" ? text.includes(identity) : row.identity?.toLowerCase() === identity)
+        ? (key === "rules" ? text.includes(identity) : (row.identity ?? "").toLowerCase().split(" / ").includes(identity))
         : groups.every(group => group.some(part => text.includes(part)));
       const matches = found &&
         (key !== "devices" || (
