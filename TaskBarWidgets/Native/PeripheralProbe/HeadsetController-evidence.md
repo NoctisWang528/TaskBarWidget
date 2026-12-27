@@ -211,3 +211,9 @@ paths. USB vendor channels and initialization requests are excluded. Standard
 HID battery fields remain available on eligible collections. The offline fixtures
 exercise complete synthetic paths, invalid source/vendor pairs, unexpected
 interface markers, mismatched report IDs and a USB-only receiver collision.
+
+On Windows, [hidapi](../../Dependencies/hidapi/windows/hid.c) assigns interface
+zero to single-interface USB hardware without an MI token. The probe keeps -1
+in its saved identity. On input-only profiles it accepts that conversion only
+if the handle points to the same USB path and the path has no MI token.
+Composite interfaces and command-based adapters retain exact checks.

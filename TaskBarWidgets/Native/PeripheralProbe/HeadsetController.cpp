@@ -48,6 +48,21 @@ unsigned Crc8(const Bytes& b)
 uint32_t Crc32(const Bytes& b)
 { uint32_t crc=~0u;for(auto v:b){crc^=v;for(unsigned i=0;i<8;++i)crc=(crc>>1)^((crc&1)?0xedb88320u:0);}return ~crc; }
 std::string Lower(std::string s){for(auto& c:s)if(c>='A'&&c<='Z')c+='a'-'A';return s;}
+bool InputOnly(std::string_view adapter)
+{
+    return adapter=="sony_b0"||adapter=="sony_ds4"||adapter=="sony_dualsense"||adapter=="eightbitdo_input"||
+        adapter=="amazon_luna"||adapter=="hori_steam"||adapter=="hhl_sinput"||adapter=="jbl910"||adapter=="aula_g9";
+}
+bool InterfaceMatches(const Candidate& c,const hid_device_info& info)
+{
+    if(c.bluetoothVendor!=BluetoothVendor::None&&info.bus_type!=HID_API_BUS_BLUETOOTH)return false;
+    if(info.interface_number==c.mi)return true;
+    // hidapi on Windows reports 0 for a single USB interface with no MI token.
+    // Accept that equivalence only on the exact original path for input-only profiles.
+    return c.mi==-1&&info.interface_number==0&&info.bus_type==HID_API_BUS_USB&&
+        InputOnly(c.adapter)&&c.path.rfind(R"(\\?\hid#vid_)",0)==0&&c.path.find("&mi_")==c.path.npos&&
+        info.path&&Lower(info.path)==c.path;
+}
 bool Bluetooth(const Candidate& c)
 { auto p=Lower(c.path);return p.find("vid&")!=p.npos||p.find("bth")!=p.npos||p.find("{00001124-0000-1000-8000-00805f9b34fb}")!=p.npos; }
 bool Collection(const std::string& path,const char* number)
@@ -633,8 +648,7 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
     // Re-read the already-open handle's metadata/descriptor before any write.
     auto info=hid_get_device_info(device.h);
     if(!info||info->vendor_id!=c.vid||info->product_id!=c.pid||info->usage_page!=c.page||info->usage!=c.usage||
-        info->release_number!=c.revision||info->interface_number!=c.mi||
-        (c.bluetoothVendor!=BluetoothVendor::None&&info->bus_type!=HID_API_BUS_BLUETOOTH)||
+        info->release_number!=c.revision||!InterfaceMatches(c,*info)||
         (c.adapter=="mchose_v9pro"&&Utf8(info->product_string)!="V9 PRO"))return {};
     Candidate live=c;if(!Caps(live,device.h)||!Admit(live)||live.adapter!=c.adapter||live.layout.bytes!=c.layout.bytes||
         live.input!=c.input||live.output!=c.output||live.feature!=c.feature||c.physical.empty()||Container(c.path)!=c.physical)return {};
@@ -650,8 +664,7 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
             return io.Exchange(command);
         });
     }
-    if(p=="sony_b0"||p=="sony_ds4"||p=="sony_dualsense"||p=="eightbitdo_input"||p=="amazon_luna"||
-        p=="hori_steam"||p=="hhl_sinput"||p=="jbl910"||p=="aula_g9"||p=="nintendo_bt")
+    if(InputOnly(p)||p=="nintendo_bt")
     {
         auto decode=[&](const Bytes& b){return DecodeBattery(c,b);};
         // B0 is change-driven. Some receivers also expose the current status
@@ -975,6 +988,31 @@ void OfflineSelfTests()
     badUsb[0]=0x07;badUsb[24]=0x0b;check(!DecodeBattery(c,badUsb),"HORI USB out-of-range band accepted");
     auto unnumbered=c;inputOnly(unnumbered,0,44);check(Admit(unnumbered),"HORI unnumbered USB geometry");b=Packet(44,{0x07});b[24]=6;hori=DecodeBattery(unnumbered,b);check(hori&&hori->percentage==60&&hori->charging==false,"HORI unnumbered USB band");
     c=candidate("hhl_sinput");
+    {
+        auto single=c;
+        single.mi=-1;
+        single.path=R"(\\?\hid#vid_2e8a&pid_10df#synthetic)";
+        hid_device_info info{};
+        info.bus_type=HID_API_BUS_USB;info.interface_number=0;info.path=single.path.data();
+        check(InterfaceMatches(single,info),"single-interface USB input rejected");
+        auto active=single;active.adapter="cloud3";
+        check(!InterfaceMatches(active,info),"single-interface mapping enabled an output adapter");
+        auto different=single;different.path+="-other";
+        check(!InterfaceMatches(different,info),"wrong single-interface path accepted");
+        info.interface_number=1;
+        check(!InterfaceMatches(single,info),"numbered interface substituted for single input");
+        info.interface_number=0;info.bus_type=HID_API_BUS_BLUETOOTH;
+        check(!InterfaceMatches(single,info),"wrong single-interface bus accepted");
+        info.bus_type=HID_API_BUS_USB;
+        single.path=R"(\\?\hid#vid_2e8a&pid_10df&mi_01#synthetic)";info.path=single.path.data();
+        check(!InterfaceMatches(single,info),"composite path admitted as a single interface");
+        single.mi=1;
+        check(!InterfaceMatches(single,info),"explicit interface number ignored");
+        single.mi=-1;single.bluetoothVendor=BluetoothVendor::Usb;info.interface_number=-1;
+        check(!InterfaceMatches(single,info),"USB interface accepted as Bluetooth");
+        info.bus_type=HID_API_BUS_BLUETOOTH;
+        check(InterfaceMatches(single,info),"Bluetooth input rejected");
+    }
     for(unsigned pid:{0x10dfu,0x10ddu})
     {
         c.pid=pid;
