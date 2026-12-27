@@ -1,4 +1,5 @@
 #include "../TrafficMonitor/TaskbarStatusRing.h"
+#include "../TrafficMonitor/TaskbarRingSources.h"
 
 #include <winrt/Windows.Foundation.h>
 
@@ -393,6 +394,69 @@ namespace
         Require(Resolve(d, sample, hc).left.color == colors.text, "User colors must not override high contrast.");
     }
 
+    void TestMetricIconDemand()
+    {
+        Dashboard layout;
+        auto& d = layout.items.front();
+        d.layout = 0;
+        d.left = Cpu;
+        d.footer = 5;
+        const auto resolve = [&] {
+            Frame frame;
+            frame.values[Cpu] = 37;
+            // Mirror SampleFrame's gate so a prefilled fixture cannot mask missing demand.
+            if (RequiredSources(layout).devices)
+                frame.devices = {{L"mouse", L"Mouse", 80, true, L"mouse"},
+                    {L"keyboard", L"Keyboard", 60, true, L"keyboard"}};
+            return Resolve(d, frame, Colors(false));
+        };
+
+        d.center = 9;
+        d.centerMetric = Peripheral;
+        d.device = L"keyboard";
+        Require(resolve().center.text == L"\ue765", "Center icon alone must sample the selected keyboard.");
+        d.center = 1; // Network unavailable in this frame.
+        d.fallback = 9;
+        Require(resolve().center.text == L"\ue765", "The fallback metric icon also needs device kind.");
+        d.center = 10;
+        Require(RequiredSources(layout) == Demand{}, "A hidden center must ignore its fallback.");
+
+        d.device.clear();
+        d.centerMetric = Cpu;
+        d.fallback = 10;
+        d.topMetric = Peripheral;
+        d.top = 1;
+        Require(RequiredSources(layout) == Demand{}, "Automatic top follows the CPU arc, not topMetric.");
+        d.top = 2;
+        Require(resolve().top.text == L"\ue962", "Top icon alone must sample the first available mouse.");
+        d.enabled = false;
+        Require(RequiredSources(layout) == Demand{}, "A disabled ring must not request devices.");
+        d.enabled = true;
+        d.center = 0;
+        d.outer = 3;
+        Require(RequiredSources(layout) == Demand{}, "A hidden outer ring ignores its hardware marker.");
+        d.outer = 1;
+        Require(!RequiredSources(layout).devices, "The battery ring replaces the hardware marker.");
+
+        d.outer = 2;
+        d.deviceFallback = 1;
+        d.topMetric = Volume;
+        Require(!RequiredSources(layout).audio, "Hardware fallback needs no volume sample for an icon.");
+        d.top = 3;
+        Require(RequiredSources(layout).audio, "Hardware fallback still needs the volume value.");
+        d.deviceFallback = 2;
+        Require(!RequiredSources(layout).audio, "Hidden fallback must ignore the hardware value.");
+
+        d.outer = 0;
+        d.center = 9;
+        d.top = 2;
+        for (int metric : {Volume, Wifi, CpuTemp, Fan, BatteryTemp, Battery, Power})
+        {
+            d.centerMetric = d.topMetric = metric;
+            Require(RequiredSources(layout) == Demand{}, "Static metric icons must not poll their values.");
+        }
+    }
+
     void TestNetworkCenter()
     {
         Design design;
@@ -591,6 +655,7 @@ int wmain(int argc, wchar_t** argv)
         TestParseInvalid();
         TestResolve();
         TestSourceChanges();
+        TestMetricIconDemand();
         TestNetworkCenter();
 
         const std::filesystem::path output = argc == 2 ? std::filesystem::path(argv[1]) : std::filesystem::path{};

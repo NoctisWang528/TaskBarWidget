@@ -38,6 +38,8 @@ namespace TaskbarStatusRing
             {
                 MetricSource(d.left);
                 if (d.layout) MetricSource(d.right);
+                // Only the peripheral metric glyph depends on a live device kind.
+                devices |= d.top == 2 && d.topMetric == Peripheral;
                 if (d.top == 3) MetricSource(d.topMetric);
                 power |= d.top == 4 || d.top == 5;
             }
@@ -55,7 +57,7 @@ namespace TaskbarStatusRing
                 audio |= source == 2 || (source == 1 && d.audioOverride);
                 input |= source == 3;
                 power |= source >= 4 && source <= 6;
-                devices |= source == 7;
+                devices |= source == 7 || (source == 9 && d.centerMetric == Peripheral);
             }
         }
     };
