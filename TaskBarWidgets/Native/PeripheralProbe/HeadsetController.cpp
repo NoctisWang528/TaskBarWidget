@@ -22,7 +22,7 @@
 // MouseDock DB179 dis_wireless_{hid,halo,controller_hid,...}.txt. No upstream
 // HeadsetControl code is linked or copied. Sony H5 stays in its audited extension.
 // Modified gamepad report rules from SDL 3.4.22 (zlib, see licenses/Other.txt).
-// Only input reports are consumed for 8BitDo, Luna and HORI.
+// Only input reports are consumed for 8BitDo, Luna, HORI and HHL SInput.
 namespace peripheral::headset_controller
 {
 namespace
@@ -84,6 +84,10 @@ bool Geometry(const Candidate& c,const std::string& p)
     if(p=="sony_ds4"||p=="sony_dualsense")
         return c.page==1&&(c.usage==4||c.usage==5)&&c.input==(Bluetooth(c)?78u:64u)&&
             c.layout.Has(Report::Input,Bluetooth(c)?(p=="sony_ds4"?0x11:0x31):1,c.input);
+    // SDL_hidapi_sinput.c: identify the command pair by descriptor only.
+    // Never request features or use a command reply as a joystick sample.
+    if(p=="hhl_sinput")return c.input==64&&c.output==48&&c.layout.Has(Report::Input,1,64)&&
+        c.layout.Has(Report::Input,2,64)&&c.layout.Has(Report::Output,3,48);
     if(p=="eightbitdo_input"||p=="amazon_luna"||p=="hori_steam")
     {
         if(c.page!=1||(c.usage!=4&&c.usage!=5))return false;
@@ -248,6 +252,14 @@ std::optional<Reading> DecodeBattery(const Candidate& c,Bytes b,unsigned command
         const unsigned level=b[14]&127;
         if(!level||level>100)return {};
         return Value(level,(b[14]&128)!=0&&level<100);
+    }
+    if(p=="hhl_sinput")
+    {
+        if(b.size()!=64||b[0]!=1||b[2]>100)return {};
+        // No battery (1) and unknown states have no usable percentage.
+        if(b[1]==3)return Value(100,false);
+        if(b[1]==2||b[1]==4)return Value(b[2],b[1]==2);
+        return {};
     }
     if(p=="amazon_luna")
     {
@@ -556,7 +568,7 @@ bool Admit(Candidate& c)
     c.protocol=Protocol::HeadsetController;c.adapter=found->adapter;c.identityOnly=false;
     const bool controller=c.adapter=="sony_ds4"||c.adapter=="sony_dualsense"||c.adapter=="eightbitdo_input"||
         c.adapter=="amazon_luna"||c.adapter=="hori_steam"||c.adapter=="nintendo_bt"||c.adapter=="flydigi_apex5"||
-        c.adapter=="flydigi_vader5"||c.adapter=="leadjoy_zhiwan";
+        c.adapter=="flydigi_vader5"||c.adapter=="leadjoy_zhiwan"||c.adapter=="hhl_sinput";
     c.kind=controller?"gamepad":c.adapter=="hecate_gx03"?"earbuds":"headset";
     if(!c.usbProduct.empty())c.name=c.usbProduct;
     else if(found->model)c.name=found->model;
@@ -582,7 +594,7 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
     Session io{device.h,split?split->device->h:device.h,c,progress,deadline};if(!io.Alive())return {};const auto& p=c.adapter;
     if(p=="ikf")return IkfRead(io);
     if(p=="sony_ds4"||p=="sony_dualsense"||p=="eightbitdo_input"||p=="amazon_luna"||
-        p=="hori_steam"||p=="jbl910"||p=="aula_g9"||p=="nintendo_bt")
+        p=="hori_steam"||p=="hhl_sinput"||p=="jbl910"||p=="aula_g9"||p=="nintendo_bt")
     {
         auto decode=[&](const Bytes& b){return DecodeBattery(c,b);};
         auto result=io.Wait(decode,p=="nintendo_bt"?150:1400);
@@ -651,6 +663,8 @@ void OfflineSelfTests()
         if(p=="sony_ds4"||p=="sony_dualsense"){c.page=1;c.usage=5;c.input=64;report(Report::Input,1,64);}
         else if(p=="eightbitdo_input"){c.page=1;c.usage=5;c.input=64;report(Report::Input,4,64);}
         else if(p=="amazon_luna"){c.page=1;c.usage=5;c.path="bth#vid&1949";c.input=64;report(Report::Input,0x04,2);}
+        else if(p=="hhl_sinput")
+        {c.input=64;c.output=48;report(Report::Input,1,64);report(Report::Input,2,64);report(Report::Output,3,48);}
         else if(p=="hori_steam")
         {
             c.page=1;c.usage=5;
@@ -702,7 +716,7 @@ void OfflineSelfTests()
         auto request=Request(c,c.adapter=="cloud3s"?6:c.adapter=="blackshark_v3_pro"||c.adapter=="blackshark_v2_hs"?0x21:0);
         if(!request.empty())check(!DecodeBattery(c,request,c.adapter=="cloud3s"?6:0),"query echo accepted");
     }
-    check(families.size()==35,"family fixture coverage changed");
+    check(families.size()==36,"family fixture coverage changed");
     for(auto id:{0x0ebfu,0x0e53u})check(!KnownIdentity(0x054c,id),"Sony extension/existing serial duplicated");
     for(auto id:{0x057au})check(!KnownIdentity(0x1532,id),"existing passive BlackShark duplicated");
     check(!KnownIdentity(0x0b05,0x1b84)&&!KnownIdentity(0x0b05,0x1afa),"existing ROG duplicated");
@@ -832,6 +846,32 @@ void OfflineSelfTests()
     auto badUsb=Packet(44,{0x01});badUsb[24]=8;check(!DecodeBattery(c,badUsb),"HORI USB wrong header accepted");
     badUsb[0]=0x07;badUsb[24]=0x0b;check(!DecodeBattery(c,badUsb),"HORI USB out-of-range band accepted");
     auto unnumbered=c;inputOnly(unnumbered,0,44);check(Admit(unnumbered),"HORI unnumbered USB geometry");b=Packet(44,{0x07});b[24]=6;hori=DecodeBattery(unnumbered,b);check(hori&&hori->percentage==60&&hori->charging==false,"HORI unnumbered USB band");
+    c=candidate("hhl_sinput");
+    for(unsigned pid:{0x10dfu,0x10ddu})
+    {
+        c.pid=pid;
+        check(Admit(c)&&c.name==(pid==0x10df?"HHL ProGCC":"HHL GC Ultimate")&&Request(c,2).empty(),"HHL SInput identity");
+        auto power=DecodeBattery(c,Packet(64,{1,2,37}));
+        check(power&&power->percentage==37&&power->charging==true&&!power->estimated,"SInput charging");
+        power=DecodeBattery(c,Packet(64,{1,4,0}));
+        check(power&&power->percentage==0&&power->charging==false,"SInput depleted");
+        power=DecodeBattery(c,Packet(64,{1,3,0}));
+        check(power&&power->percentage==100&&power->charging==false,"SInput charged");
+    }
+    checkValue(c,Packet(64,{1,2,0}),0);
+    for(const auto& invalid:{Packet(63,{1,4,50}),Packet(65,{1,4,50}),Packet(64,{2,2,50}),Packet(64,{3,4,50}),
+        Packet(64,{1,0,50}),Packet(64,{1,1,0}),Packet(64,{1,5,50}),Packet(64,{1,255,50}),
+        Packet(64,{1,2,101}),Packet(64,{1,3,255}),Packet(64,{1,4,255})})
+        check(!DecodeBattery(c,invalid),"invalid SInput sample accepted");
+    auto foreign=c;foreign.pid=0x10c6;check(!Admit(foreign),"generic SInput admitted as HHL");
+    foreign=c;foreign.vid=0x28de;check(!Admit(foreign),"foreign SInput vendor admitted");
+    foreign=c;foreign.usage=4;check(!Admit(foreign),"SInput joystick collection admitted");
+    foreign=c;foreign.output=64;check(!Admit(foreign),"SInput command size mismatch");
+    foreign=c;foreign.input=65;check(!Admit(foreign),"SInput caps mismatch");
+    foreign=c;foreign.layout.bytes[{Report::Input,1}]=63;check(!Admit(foreign),"short SInput descriptor");
+    foreign=c;foreign.layout.bytes.erase({Report::Input,2});check(!Admit(foreign),"missing SInput command channel");
+    foreign=c;foreign.layout.bytes.erase({Report::Output,3});foreign.layout.bytes[{Report::Feature,3}]=48;
+    check(!Admit(foreign),"SInput command direction mismatch");
     c=candidate("nintendo_bt");b=Packet(49,{0x30,0,0x50});checkValue(c,b,50);b[2]=0xe0;check(!DecodeBattery(c,b),"Nintendo reserved band accepted");
     c.path="usb#vid_057e";check(!Admit(c),"Nintendo USB admitted");
     c=candidate("flydigi_apex5");b=Packet(32,{4,0x5a,0xa5,1});b[6]=128;b[12]=2;auto bands=DecodeBattery(c,b);check(bands&&bands->levelText=="3/5"&&!bands->percentage,"Apex band semantics");b[6]=130;check(!DecodeBattery(c,b),"Vader model accepted as Apex");

@@ -15,9 +15,9 @@ The single-battery Beats product ID list is adapted from
 Copyright (c) 2026 Daniele Chiminelli, under [MIT](licenses/MIT.txt).
 TaskBarWidgets retains its own paired-device filter, packet validation and observation window.
 
-The 8BitDo Ultimate 2/3, Amazon Luna and HORI Steam input handling adapts
+The 8BitDo Ultimate 2/3, Amazon Luna, HORI Steam and HHL ProGCC / GC Ultimate input handling adapts
 [SDL 3.4.22 joystick report rules](https://github.com/libsdl-org/SDL/tree/4efb4a0d95e8187a77f2574d197e6843e483c5bf/src/joystick/hidapi),
-Copyright (C) 1997–2026 Sam Lantinga. See the [zlib notice](licenses/Other.txt).
+Copyright (C) 1997–2026 Sam Lantinga and (C) 2025 Mitchell Cairns ([SInput](https://github.com/libsdl-org/SDL/blob/4efb4a0d95e8187a77f2574d197e6843e483c5bf/src/joystick/hidapi/SDL_hidapi_sinput.c)). See the [zlib notice](licenses/Other.txt).
 These modified adapters only read reports already emitted by the device.
 
 Peripheral battery acquisition uses [HIDAPI 0.15.0](https://github.com/libusb/hidapi/tree/hidapi-0.15.0), under its permitted BSD license option; see [licenses/BSD.txt](licenses/BSD.txt). The native acquisition helper links this pinned source and does not load arbitrary external plugins.
