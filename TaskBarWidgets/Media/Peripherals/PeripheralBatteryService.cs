@@ -207,11 +207,27 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         return attempt.At + interval;
     }
 
+    // A provider's own timeout must not cancel unrelated providers.
+    private static bool IsProviderFailure(Exception error, CancellationToken token) =>
+        error is not (OutOfMemoryException or StackOverflowException or AccessViolationException or AppDomainUnloadedException) &&
+        (error is not OperationCanceledException || !token.IsCancellationRequested);
+
+    private static async Task SetDemandAsync(IPeripheralBatteryNotifications notifications, IReadOnlySet<string> wanted,
+        HashSet<string> errors, CancellationToken token)
+    {
+        try { await notifications.SetDemandAsync(wanted, token).ConfigureAwait(false); }
+        catch (Exception error) when (IsProviderFailure(error, token))
+        { errors.Add("部分设备通知设置失败（" + error.GetType().Name + "）"); }
+        // A failed subscription still allows polling unless demand was withdrawn.
+        token.ThrowIfCancellationRequested();
+    }
+
     private async Task RunAsync()
     {
         try
         {
             await LoadCacheAsync(_stop.Token).ConfigureAwait(false);
+            var errors = new HashSet<string>(StringComparer.Ordinal);
             while (!_stop.IsCancellationRequested)
             {
                 bool discover, force, demand;
@@ -225,24 +241,32 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                 }
                 if (demand)
                 {
+                    errors.Clear();
                     using var cycle = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
                     lock (_gate) { _cycleStop = cycle; if (!HasDemandLocked) cycle.Cancel(); }
-                    try { await RefreshCycleAsync(discover, force, cycle.Token).ConfigureAwait(false); }
+                    try { await RefreshCycleAsync(discover, force, errors, cycle.Token).ConfigureAwait(false); }
                     catch (OperationCanceledException) when (!_stop.IsCancellationRequested && cycle.IsCancellationRequested)
                     { lock (_gate) _discoverPending = true; }
-                    finally { lock (_gate) { _cycleStop = null; PublishLocked(false, Snapshot.Error); } }
+                    finally { lock (_gate) _cycleStop = null; }
                 }
+                var beforeCleanup = errors.Count;
                 if (!demand)
                     foreach (var notifications in _providers.OfType<IPeripheralBatteryNotifications>())
-                        await notifications.SetDemandAsync(new HashSet<string>(), _stop.Token).ConfigureAwait(false);
+                        await SetDemandAsync(notifications, new HashSet<string>(), errors, _stop.Token).ConfigureAwait(false);
                 for (var index = 0; index < _providers.Length; index++)
                 {
                     if (_providers[index] is not IPeripheralBatteryIdle idle) continue;
+                    _stop.Token.ThrowIfCancellationRequested();
                     bool active;
-                    lock (_gate) active = HasDemandLocked && _endpoints.Any(p => p.Key.Provider == index && p.Value.CanRead &&
+                    lock (_gate) active = HasDemandLocked && _endpoints.Any(p => p.Key.Provider == index && CanPoll(p.Value) &&
                         _routes.TryGetValue(p.Key, out var id) && WantedLocked(id));
-                    if (!active) await idle.SuspendAsync().ConfigureAwait(false);
+                    if (active) continue;
+                    try { await idle.SuspendAsync().ConfigureAwait(false); }
+                    catch (Exception error) when (IsProviderFailure(error, _stop.Token))
+                    { errors.Add("部分设备挂起失败（" + error.GetType().Name + "）"); }
                 }
+                if (demand || errors.Count != beforeCleanup)
+                    lock (_gate) PublishLocked(false, string.Join("；", errors));
                 await SaveCacheAsync(false, _stop.Token).ConfigureAwait(false);
                 TimeSpan wait;
                 lock (_gate)
@@ -265,9 +289,8 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
     }
 
-    private async Task RefreshCycleAsync(bool discover, bool force, CancellationToken token)
+    private async Task RefreshCycleAsync(bool discover, bool force, HashSet<string> errors, CancellationToken token)
     {
-        var errors = new List<string>();
         if (discover)
         {
             lock (_gate) PublishLocked(true, "");
@@ -285,7 +308,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                     if (_providers[index] is IPeripheralBatteryRetirements retirements)
                         retiredBatch[index] = retirements.RetiredDeviceIds.Where(PeripheralIdentity.IsValid).Take(256).ToArray();
                 }
-                catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
+                catch (Exception error) when (IsProviderFailure(error, token))
                 { errors.Add("部分设备发现失败（" + error.GetType().Name + "）"); }
             }
             token.ThrowIfCancellationRequested();
@@ -346,6 +369,7 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
         }
         for (var index = 0; index < _providers.Length; index++)
         {
+            token.ThrowIfCancellationRequested();
             HashSet<string> ids, wanted; PeripheralBatterySettings settings; long readVersion;
             lock (_gate)
             {
@@ -360,15 +384,11 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                 if (ids.Count != 0) PublishLocked(true, "");
             }
             if (_providers[index] is IPeripheralBatteryNotifications notifications)
-                await notifications.SetDemandAsync(wanted, token).ConfigureAwait(false);
-            if (ids.Count == 0)
-            {
-                if (wanted.Count == 0 && _providers[index] is IPeripheralBatteryIdle idle) await idle.SuspendAsync().ConfigureAwait(false);
-                continue;
-            }
+                await SetDemandAsync(notifications, wanted, errors, token).ConfigureAwait(false);
+            if (ids.Count == 0) continue;
             IReadOnlyList<PeripheralDeviceSnapshot> results = [];
             try { results = await _providers[index].ReadAsync(ids, settings, token).ConfigureAwait(false); }
-            catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
+            catch (Exception error) when (IsProviderFailure(error, token))
             { errors.Add("部分设备电量暂不可读（" + error.GetType().Name + "）"); }
             token.ThrowIfCancellationRequested();
             lock (_gate)
@@ -403,7 +423,6 @@ internal sealed class PeripheralBatteryService : IAsyncDisposable
                 PublishLocked(true, "");
             }
         }
-        lock (_gate) PublishLocked(false, string.Join("；", errors.Distinct()));
     }
 
     private static bool SupportsBattery(PeripheralDeviceSnapshot device) =>
