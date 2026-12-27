@@ -110,7 +110,7 @@ void Event(yyjson_val* id, const char* event, const std::string& identity)
 struct Channel
 {
     Candidate c;
-    std::vector<std::pair<HIDP_REPORT_TYPE, HIDP_VALUE_CAPS>> batteries;
+    std::vector<StandardBattery> batteries;
     bool hasBattery = false;
 };
 std::vector<HIDP_VALUE_CAPS> Values(PHIDP_PREPARSED_DATA data, const HIDP_CAPS& caps, HIDP_REPORT_TYPE type)
@@ -206,11 +206,8 @@ bool Metadata(Channel& ch, bool descriptor)
             if (!length || length > 4096) continue;
             for (const auto& f : Values(data, caps, type)) if (IsBattery(f))
             {
-                // Prefer a Feature view of the same link collection when both exist.
-                if (type == HidP_Input && std::any_of(ch.batteries.begin(), ch.batteries.end(), [&](const auto& old) {
-                    return old.first == HidP_Feature && old.second.LinkCollection == f.LinkCollection && old.second.UsagePage == f.UsagePage;
-                })) continue;
-                ch.batteries.emplace_back(type, f);
+                AddStandardBattery(ch.batteries, type == HidP_Feature ? Report::Feature : Report::Input,
+                    f.UsagePage, f.LinkCollection, f.ReportID, f.BitSize);
             }
         }
         ch.hasBattery = !ch.batteries.empty() && ch.batteries.size() <= 8;
@@ -420,11 +417,7 @@ bool Revalidate(const Channel& channel)
     return fresh.c.protocol == channel.c.protocol && fresh.c.adapter == channel.c.adapter && fresh.c.mi == channel.c.mi && fresh.c.page == channel.c.page &&
         fresh.c.usage == channel.c.usage && fresh.c.serial == channel.c.serial && fresh.c.revision == channel.c.revision && fresh.c.input == channel.c.input &&
         fresh.c.output == channel.c.output && fresh.c.feature == channel.c.feature && fresh.c.layout.bytes == channel.c.layout.bytes &&
-        (channel.c.protocol != Protocol::Standard || (fresh.hasBattery && fresh.batteries.size() == channel.batteries.size() &&
-         std::equal(fresh.batteries.begin(), fresh.batteries.end(), channel.batteries.begin(), [](const auto& a, const auto& b) {
-             return a.first == b.first && a.second.ReportID == b.second.ReportID && a.second.UsagePage == b.second.UsagePage &&
-                 a.second.LinkCollection == b.second.LinkCollection && a.second.BitSize == b.second.BitSize;
-         })));
+        (channel.c.protocol != Protocol::Standard || (fresh.hasBattery && fresh.batteries == channel.batteries));
 }
 std::optional<Reading> ReadStandard(const Channel& channel)
 {
@@ -433,24 +426,24 @@ std::optional<Reading> ReadStandard(const Channel& channel)
     if (handle.value == INVALID_HANDLE_VALUE) return {};
     PHIDP_PREPARSED_DATA data = nullptr;
     if (!HidD_GetPreparsedData(handle.value, &data)) return {};
-    Reading result; bool success = false;
-    for (const auto& [type, battery] : channel.batteries)
+    const std::unique_ptr<_HIDP_PREPARSED_DATA, decltype(&HidD_FreePreparsedData)> descriptors(data, HidD_FreePreparsedData);
+    return StandardSample(channel.batteries, [&](Report type, unsigned reportId)
     {
-        Bytes bytes(type == HidP_Feature ? channel.c.feature : channel.c.input, 0); bytes[0] = battery.ReportID;
-        ULONG value = 0;
-        USAGE usage = battery.UsagePage == 6 ? 0x20 : 0x64;
-        bool read = type == HidP_Feature ? HidD_GetFeature(handle.value, bytes.data(), ULONG(bytes.size())) :
+        Bytes bytes(type == Report::Feature ? channel.c.feature : channel.c.input, 0);
+        if (bytes.empty()) return bytes;
+        bytes[0] = static_cast<unsigned char>(reportId);
+        const auto received = type == Report::Feature ? HidD_GetFeature(handle.value, bytes.data(), ULONG(bytes.size())) :
             HidD_GetInputReport(handle.value, bytes.data(), ULONG(bytes.size()));
-        Reading component;
-        component.role = channel.batteries.size() == 1 ? "main" : "battery " + std::to_string(result.components.size() + 1);
-        if (read && bytes[0] == battery.ReportID && HidP_GetUsageValue(type, battery.UsagePage,
-            battery.LinkCollection, usage, &value, data, reinterpret_cast<PCHAR>(bytes.data()), ULONG(bytes.size())) == HIDP_STATUS_SUCCESS && value <= 100)
-        { component.percentage = int(value); success = true; }
-        result.components.push_back(std::move(component));
-    }
-    HidD_FreePreparsedData(data);
-    if (!success) return {};
-    return result.components.size() == 1 ? result.components.front() : result;
+        if (!received) bytes.clear();
+        return bytes;
+    }, [&](Report type, unsigned page, unsigned link, Bytes& bytes) -> std::optional<unsigned>
+    {
+        ULONG value = 0;
+        const auto view = type == Report::Feature ? HidP_Feature : HidP_Input;
+        if (HidP_GetUsageValue(view, USAGE(page), USHORT(link), page == 6 ? 0x20 : 0x64, &value,
+            descriptors.get(), reinterpret_cast<PCHAR>(bytes.data()), ULONG(bytes.size())) != HIDP_STATUS_SUCCESS) return {};
+        return value;
+    });
 }
 bool Drain(hid_device* handle, unsigned length)
 {
@@ -640,11 +633,7 @@ std::optional<Reading> Read(Channel& channel, yyjson_val* id, std::set<std::stri
         });
     if (c.protocol == Protocol::ExtraMouse)
         return extra_mouse::Read(c, [&] { Event(id, "progress", "hid-path:v1|" + c.path); });
-    if (c.protocol == Protocol::Standard)
-    {
-        auto first = ReadStandard(channel);
-        return first ? ReadStandard(channel) : std::nullopt;
-    }
+    if (c.protocol == Protocol::Standard) return ReadStandard(channel);
     HidHandle hid(c.path); if (!hid.value) return fail("endpoint-open-failed");
     if (c.protocol == Protocol::Hidpp) return {}; // Routed separately: one receiver can return multiple units.
     bool once = OnceOnly(c.protocol), send = true;

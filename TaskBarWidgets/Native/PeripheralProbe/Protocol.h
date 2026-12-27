@@ -47,6 +47,28 @@ struct Reading
     std::string role = "main";
     std::vector<Reading> components;
 };
+// Each standard battery usage may have a Feature view and an Input view.
+// Report ID 0 is a valid unnumbered report.
+struct StandardBattery
+{
+    using View = std::pair<unsigned, unsigned>; // report ID and field width
+    unsigned page, link;
+    std::optional<View> feature, input;
+    bool ambiguousInput = false;
+    bool operator==(const StandardBattery& b) const
+    {
+        return page == b.page && link == b.link && feature == b.feature && input == b.input &&
+            ambiguousInput == b.ambiguousInput;
+    }
+};
+// Add declared Feature fields first, followed by Input. A second view of the
+// same link is a fallback only when that correspondence is unambiguous.
+void AddStandardBattery(std::vector<StandardBattery>& fields, Report type,
+    unsigned page, unsigned link, unsigned id, unsigned bits);
+std::optional<Reading> StandardSample(const std::vector<StandardBattery>& fields,
+    const std::function<Bytes(Report, unsigned)>& fetch,
+    const std::function<std::optional<unsigned>(Report, unsigned, unsigned, Bytes&)>& extract);
+
 enum class Transport { Output, Feature, Passive, ControlOutput, Standard, Hidpp };
 bool RequiresInputDrain(Transport transport);
 struct Query

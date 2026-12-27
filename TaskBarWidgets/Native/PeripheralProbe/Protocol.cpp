@@ -63,6 +63,65 @@ Layout ParseDescriptor(const Bytes& descriptor)
     return result;
 }
 
+void AddStandardBattery(std::vector<StandardBattery>& fields, Report type,
+    unsigned page, unsigned link, unsigned id, unsigned bits)
+{
+    if (fields.size() > 8 || type == Report::Output) return;
+    const StandardBattery::View view{id, bits};
+    if (type == Report::Input)
+    {
+        StandardBattery* peer = nullptr;
+        for (auto& row : fields) if (row.feature && row.page == page && row.link == link)
+        {
+            if (peer) return; // Multiple Feature fields cannot share a fallback.
+            peer = &row;
+        }
+        if (peer)
+        {
+            if (peer->input && *peer->input != view) peer->ambiguousInput = true;
+            peer->input = view;
+            return;
+        }
+    }
+    StandardBattery row{page, link, {}, {}};
+    (type == Report::Feature ? row.feature : row.input) = view;
+    fields.push_back(row);
+}
+
+std::optional<Reading> StandardSample(const std::vector<StandardBattery>& fields,
+    const std::function<Bytes(Report, unsigned)>& fetch,
+    const std::function<std::optional<unsigned>(Report, unsigned, unsigned, Bytes&)>& extract)
+{
+    if (fields.empty() || fields.size() > 8) return {};
+    // One current snapshot per report, including failed requests. Several
+    // independent battery collections can share different fields in one packet.
+    std::map<std::pair<Report, unsigned>, Bytes> packets;
+    Reading result;
+    bool success = false;
+    for (const auto& field : fields)
+    {
+        Reading part;
+        part.role = fields.size() == 1 ? "main" : "battery " + std::to_string(result.components.size() + 1);
+        for (auto type : {Report::Feature, Report::Input})
+        {
+            const auto& view = type == Report::Feature ? field.feature : field.input;
+            if (!view || (type == Report::Input && field.ambiguousInput)) continue;
+            auto [entry, first] = packets.try_emplace({type, view->first});
+            if (first) entry->second = fetch(type, view->first);
+            auto& bytes = entry->second;
+            if (bytes.empty() || bytes.front() != view->first) continue;
+            auto value = extract(type, field.page, field.link, bytes);
+            if (!value || *value > 100) continue;
+            part.percentage = static_cast<int>(*value);
+            success = true;
+            break;
+        }
+        result.components.push_back(std::move(part));
+    }
+    if (!success) return {};
+    return result.components.size() == 1 ? result.components.front() : result;
+}
+
 struct Profile
 {
     unsigned vid, pid;

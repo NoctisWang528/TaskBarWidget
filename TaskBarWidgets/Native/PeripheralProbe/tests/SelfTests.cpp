@@ -79,6 +79,56 @@ void AtkNkFf05Tests()
     Bytes expected{8,0x7d,0x72,2,0,0,7,1}; expected.resize(64);
     Check(BatteryQuery(c).packet == expected, "legacy Nordic wired route preserved");
 }
+void StandardReportTests()
+{
+    std::vector<StandardBattery> fields;
+    for (unsigned link : {1u, 2u})
+    {
+        AddStandardBattery(fields, Report::Feature, 6, link, 3, 8);
+        AddStandardBattery(fields, Report::Input, 6, link, 3, 8);
+    }
+    unsigned features = 0, inputs = 0;
+    Bytes primary{3, 0, 68};
+    auto sample = [&]()
+    {
+        features = inputs = 0;
+        return StandardSample(fields, [&](Report type, unsigned id)
+        {
+            Check(id == 3, "only declared report IDs may be requested");
+            if (type == Report::Feature) { ++features; return primary; }
+            ++inputs;
+            return Bytes{3, 31, 92};
+        }, [](Report, unsigned page, unsigned link, Bytes& packet) -> std::optional<unsigned>
+        {
+            Check(page == 6 && link < packet.size(), "standard usage");
+            return packet[link];
+        });
+    };
+    auto result = sample();
+    Check(result && result->components.size() == 2 && features == 1 && inputs == 0 &&
+        result->components[0].percentage == 0 && result->components[1].percentage == 68,
+        "one standard Feature read, zero is valid");
+    primary[2] = 255;
+    result = sample();
+    Check(result && features == 1 && inputs == 1 && result->components[0].percentage == 0 &&
+        result->components[1].percentage == 92, "only invalid fields fall back");
+    primary[0] = 4;
+    result = sample();
+    Check(result && features == 1 && inputs == 1 && result->components[0].percentage == 31,
+        "reject mismatched report ID, one shared Input read");
+    primary.clear();
+    AddStandardBattery(fields, Report::Input, 6, 1, 7, 8);
+    result = sample();
+    Check(result && features == 1 && inputs == 1 && !result->components[0].percentage &&
+        result->components[1].percentage == 92, "ambiguous fallback must remain unknown");
+    AddStandardBattery(fields, Report::Input, 6, 2, 6, 8);
+    Check(!sample() && features == 1 && inputs == 0, "missing reports do not invent percentages");
+    fields.clear();
+    AddStandardBattery(fields, Report::Input, 0x85, 0, 0, 8);
+    result = StandardSample(fields, [](Report, unsigned id) { return Bytes{static_cast<unsigned char>(id), 100}; },
+        [](Report, unsigned, unsigned, Bytes& p) -> std::optional<unsigned> { return p[1]; });
+    Check(result && result->role == "main" && result->percentage == 100, "unnumbered standard battery usage");
+}
 void IndependentChargeTests()
 {
     for (const auto protocol : {Protocol::Sonix, Protocol::Pelta})
@@ -192,6 +242,7 @@ void Tests()
     AtkNkFf05Tests();
     PassiveReceiverTests();
     IndependentChargeTests();
+    StandardReportTests();
     Check(!RequiresInputDrain(Transport::Feature), "feature-only controls never read a nonexistent Input queue");
     Check(!RequiresInputDrain(Transport::Passive) && !RequiresInputDrain(Transport::Standard), "passive and standard transports do not drain input");
     Check(RequiresInputDrain(Transport::Output) && RequiresInputDrain(Transport::ControlOutput) &&
