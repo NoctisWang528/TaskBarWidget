@@ -1680,11 +1680,12 @@ struct NativeMediaHost::Impl
         }
     }
 
+    static constexpr int RingOpensPanel = 1;
     void RunRingAction(int action, unsigned long long gesture = 0)
     {
         switch (action)
         {
-        case 1: Panel(gesture); break;
+        case RingOpensPanel: Panel(gesture); break;
         case 2: NativeMediaHost::OpenSettings(L"statusRing"); break;
         case 3: ExecuteDoubleClick(DoubleClickAction::TASK_MANAGER); break;
         case 4: case 5: case 6: case 8: case 9:
@@ -1696,6 +1697,15 @@ struct NativeMediaHost::Impl
         }
         default: break; // Explicit "do nothing" consumes only the matching ring.
         }
+    }
+
+    NativeMedia::HitAction ClickTarget(POINT point)
+    {
+        NativeMedia::HitAction action{};
+        if (mediaPresented && pointerMediaPresented && pointerSource == state.source &&
+            renderer.HitTest(static_cast<float>(point.x), static_cast<float>(point.y), action))
+            return action;
+        return NativeMedia::HitAction::Panel;
     }
 
     bool MouseInput(UINT message, WPARAM keys, LPARAM position)
@@ -1754,6 +1764,11 @@ struct NativeMediaHost::Impl
             if (clickLogs++ < 192)
                 Log(L"Panel gesture=" + std::to_wstring(gestureSerial) + L" down");
             ::SetCapture(owner);
+            // Only an intentional panel press may warm an expired group. Keep
+            // capture, movement, source and double-click checks on release.
+            if (cards && !pointerDoubleClick && !cards->Visible() && ::GetCapture() == owner &&
+                (pointerRingAction ? pointerRingAction == RingOpensPanel : ClickTarget(point) == NativeMedia::HitAction::Panel))
+                cards->PrepareOpen();
             return true;
         }
         if (message == WM_LBUTTONUP)
@@ -1780,18 +1795,14 @@ struct NativeMediaHost::Impl
                     ExecuteDoubleClick(pointerSpecialAction);
                     return true;
                 }
-                NativeMedia::HitAction action{ NativeMedia::HitAction::Panel };
-                const bool hit = mediaPresented && pointerMediaPresented && pointerSource == state.source &&
-                    renderer.HitTest(static_cast<float>(point.x),
-                    static_cast<float>(point.y), action);
-                if (hit && action == NativeMedia::HitAction::None)
+                const auto action = ClickTarget(point);
+                if (action == NativeMedia::HitAction::None)
                 {
                     // A disabled browser control consumes the gesture without opening the card.
                     if (clickLogs++ < 192) Log(L"Panel gesture=" + std::to_wstring(gestureSerial) + L" disabled media control");
                 }
                 // Even a disabled media control participates in double-click
                 // recognition, but it still has no single-click command.
-                if (!hit) action = NativeMedia::HitAction::Panel;
                 PendingClick click{ action, pointerSource, gestureSerial,
                     pointerOrigin, pointerTime, pointerSpecialAction, pointerRingAction };
                 if (pointerSpecialAction == DoubleClickAction::NONE)

@@ -49,6 +49,10 @@ namespace Cards
         bool Start(HWND owner, HINSTANCE instance, Mode mode = Mode::Desktop);
         void Stop();
 
+        // An actual entry press can overlap a cold rebuild with click recognition.
+        // This never opens the panel, acquires input or subscribes to live data.
+        void PrepareOpen();
+
         // Opens or closes the card group at the taskbar click point. Thread-safe:
         // the request is marshalled to the card thread.
         void Toggle(POINT anchor);

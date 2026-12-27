@@ -86,6 +86,7 @@ namespace Cards
         constexpr UINT COMMAND_OWNER = 13;
         constexpr UINT COMMAND_TOGGLE = 14;
         constexpr UINT COMMAND_RECOVER = 15;
+        constexpr UINT COMMAND_PREPARE = 16;
 
         struct Command
         {
@@ -416,7 +417,7 @@ namespace Cards
         void ScheduleWarmup();
         void CancelWarmup();
         void WarmHiddenCards();
-        void UpdateIdleTimer();
+        void UpdateIdleTimer(UINT timeout = IdleMilliseconds);
         void UpdateBackdropIdleTimer();
         void RequestInitialState();
         std::wstring RequestTraffic(bool browse = false);
@@ -1356,7 +1357,7 @@ namespace Cards
         }
     }
 
-    void CardHost::Impl::UpdateIdleTimer()
+    void CardHost::Impl::UpdateIdleTimer(UINT timeout)
     {
         if (!window) return;
         UpdateBackdropIdleTimer();
@@ -1367,7 +1368,7 @@ namespace Cards
         const bool shouldRelease = !visible && config.OnDemand() && !startupWarmup &&
             (device || popup || !cards.empty());
         if (shouldRelease && !idleArmed)
-            idleArmed = SetTimer(window, IdleTimer, IdleMilliseconds, nullptr) != 0;
+            idleArmed = SetTimer(window, IdleTimer, timeout, nullptr) != 0;
         else if (!shouldRelease && idleArmed)
         {
             KillTimer(window, IdleTimer);
@@ -1716,6 +1717,18 @@ namespace Cards
                 else ScheduleWarmup();
                 break;
             }
+            case COMMAND_PREPARE:
+                // A cancelled press must not buy a fresh ten-minute lease. Leave
+                // both a warm group and its current expiry entirely untouched.
+                if (!device && !visible && !startupWarmup && !shuttingDown && config.OnDemand() &&
+                    std::any_of(std::begin(AllKinds), std::end(AllKinds), [&](Kind k) { return snapshot.CanDisplay(k); }) &&
+                    EnsureGraphics())
+                {
+                    CreateCards();
+                    UpdateIdleTimer(2000);
+                    if (!idleArmed) DestroyIdleCards();
+                }
+                break;
             case COMMAND_TOGGLE:
                 if (visible) HideAll(L"toggle", true);
                 else { anchor = command->anchor; ShowCards(); }
@@ -2475,6 +2488,13 @@ namespace Cards
     }
 
     void CardHost::Stop() { impl->Stop(); }
+
+    void CardHost::PrepareOpen()
+    {
+        auto command = std::make_unique<Command>();
+        command->kind = COMMAND_PREPARE;
+        impl->Post(std::move(command));
+    }
 
     void CardHost::Toggle(POINT anchor)
     {

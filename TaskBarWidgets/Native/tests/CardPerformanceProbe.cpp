@@ -405,6 +405,34 @@ void MeasureCardHost(const wchar_t* outputPath, bool resident, bool naturalExpir
     output << ",\"idleWindowCount\":" << cards.size() << ",\"reopen\":";
     open();
     hide();
+    if (!resident && !naturalExpiry)
+    {
+        // Keep the original unassisted reopen above. These are separate input
+        // scenarios measured from release after a known synthetic press delay.
+        output << ",\"presses\":[";
+        for (const int delay : {80, 250})
+        {
+            Require(PostMessageW(hosts.front(), WM_TIMER, 0xCD03, 0), "Dispatch press test expiry");
+            const auto retiring = Clock::now();
+            do
+            {
+                Pump(10);
+                cards = windows();
+                Require(Milliseconds(retiring) < 5000, "Retiring press fixture timed out");
+            } while (!cards.empty());
+            Pump(250);
+            const auto pressed = Clock::now();
+            host.PrepareOpen();
+            while (Milliseconds(pressed) < delay) sampleDelay();
+            Require(!host.Visible(), "Unconfirmed press showed the group");
+            if (delay != 80) output << ',';
+            output << "{\"pressMs\":" << Milliseconds(pressed) << ",\"release\":";
+            open();
+            hide();
+            output << '}';
+        }
+        output << ']';
+    }
     host.Stop();
     Pump(1000);
     output << ",\"stopped\":";

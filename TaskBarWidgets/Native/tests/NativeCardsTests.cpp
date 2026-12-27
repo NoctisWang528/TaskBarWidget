@@ -2025,6 +2025,25 @@ int wmain(int argc, wchar_t** argv)
             PumpFor(400);
             WaitForHiddenCards(0);
             Require(!host.Visible(), "on-demand must not repeat startup preload after idle release");
+            host.PrepareOpen();
+            WaitForHiddenCards(4);
+            Require(!host.Visible(), "cancelled press never opens the group");
+            host.ApplyConfig(config);
+            host.PrepareOpen();
+            WaitForHiddenCards(0); // The short preparation expiry survives a duplicate press and config.
+            host.PrepareOpen();
+            WaitForHiddenCards(4);
+            auto pressed = ProbeWindows(L"TaskBarWidgetsCardWindow");
+            host.Toggle(firstAnchor);
+            WaitForCards(host, 4);
+            auto confirmed = ProbeWindows(L"TaskBarWidgetsCardWindow");
+            std::sort(pressed.begin(), pressed.end());
+            std::sort(confirmed.begin(), confirmed.end());
+            Require(pressed == confirmed, "a confirmed click reuses prepared windows");
+            host.Hide(L"confirmed-press");
+            WaitForCards(host, 0);
+            PumpFor(2150);
+            WaitForHiddenCards(4); // A real open switched back to the normal retention period.
             config.resourceMode = L"Resident";
             host.ApplyConfig(config);
             WaitForHiddenCards(4);
