@@ -202,7 +202,8 @@ namespace Cards::Paint
 
         // A single blur pass stays below the grid and never changes the value
         // encoded by the interior of a cell.
-        if (auto* mask = environment.highContrast ? nullptr : graphics.BeginMask(context))
+        if (auto* mask = environment.highContrast ? nullptr : graphics.BeginMask(context,
+            Draw::Rect(gridLeft, GridTop, gridLeft + weeks * Slot, GridTop + 7 * Slot)))
         {
             const Color halo = colors.halo;
             for (const auto& day : traffic.days)

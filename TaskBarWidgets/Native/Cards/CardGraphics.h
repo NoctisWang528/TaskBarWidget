@@ -107,9 +107,9 @@ namespace Cards
             float left, float top, float size);
 
         // A tinted mask rendered offscreen and blurred once, so a glow is one
-        // composite pass instead of one shadow object per element. The mask uses
-        // the caller's DIP coordinates and its own target-sized bitmap.
-        ID2D1DeviceContext* BeginMask(ID2D1DeviceContext* target);
+        // composite pass instead of one shadow object per element. Only the
+        // source bounds (in card DIPs) need storage, even on a large atlas.
+        ID2D1DeviceContext* BeginMask(ID2D1DeviceContext* target, D2D1_RECT_F bounds);
         void EndMask(ID2D1DeviceContext* target, float blurDip);
         void ReleaseMask();
 
@@ -147,6 +147,7 @@ namespace Cards
         Microsoft::WRL::ComPtr<ID2D1Bitmap1> mask;
         Microsoft::WRL::ComPtr<ID2D1DeviceContext> maskContext;
         D2D1_MATRIX_3X2_F maskTransform{};
+        D2D1_POINT_2F maskOrigin{};
         Microsoft::WRL::ComPtr<ID2D1Effect> maskBlur;
         std::wstring diagnostic;
         bool ready{ false };

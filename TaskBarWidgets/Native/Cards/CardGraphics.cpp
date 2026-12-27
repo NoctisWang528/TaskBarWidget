@@ -528,16 +528,21 @@ namespace Cards
     // The glow is the plan's "one transparent mask + central blur": every glowing
     // cell writes into an offscreen bitmap, the bitmap is blurred once, and the
     // result is composited in a single pass.
-    ID2D1DeviceContext* Graphics::BeginMask(ID2D1DeviceContext* target)
+    ID2D1DeviceContext* Graphics::BeginMask(ID2D1DeviceContext* target, D2D1_RECT_F bounds)
     {
         if (!target || !d2dDevice) return nullptr;
         if (!maskContext && FAILED(d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
             maskContext.GetAddressOf()))) return nullptr;
-        const auto size = target->GetPixelSize();
+        // DrawScope uses a positive DIP scale followed by an integer atlas offset.
+        // Round outward before translating so moving an HWND never shifts the halo.
+        target->GetTransform(&maskTransform);
+        const float sx = maskTransform._11, sy = maskTransform._22;
+        if (sx <= 0 || sy <= 0 || bounds.right <= bounds.left || bounds.bottom <= bounds.top) return nullptr;
+        maskOrigin = {std::floor(bounds.left * sx), std::floor(bounds.top * sy)};
+        const UINT width = static_cast<UINT>(std::ceil(bounds.right * sx) - maskOrigin.x);
+        const UINT height = static_cast<UINT>(std::ceil(bounds.bottom * sy) - maskOrigin.y);
         float dpiX = 96.0f, dpiY = 96.0f;
         target->GetDpi(&dpiX, &dpiY);
-        const UINT width = (std::max)(1u, size.width);
-        const UINT height = (std::max)(1u, size.height);
         float maskDpiX{}, maskDpiY{};
         if (mask) mask->GetDpi(&maskDpiX, &maskDpiY);
         if (!mask || mask->GetPixelSize().width != width || mask->GetPixelSize().height != height ||
@@ -551,7 +556,6 @@ namespace Cards
             if (FAILED(target->CreateBitmap(D2D1::SizeU(width, height), nullptr, 0, properties,
                 mask.GetAddressOf()))) return nullptr;
         }
-        target->GetTransform(&maskTransform);
         // BeginDraw lends us Composition's atlas context for this update only.
         // Keep its target and update clipping intact. A shared mask
         // context renders the offscreen glow without touching that context.
@@ -563,7 +567,8 @@ namespace Cards
         // Blur in surface-local pixels. Including the atlas translation here
         // changes the effect's sampling phase when Composition relocates a frame.
         auto local = maskTransform;
-        local.dx = local.dy = 0.0f;
+        local.dx = -maskOrigin.x;
+        local.dy = -maskOrigin.y;
         maskContext->SetTransform(local);
         maskContext->Clear(D2D1::ColorF(0, 0.0f));
         return maskContext.Get();
@@ -581,12 +586,13 @@ namespace Cards
             return;
         }
         maskBlur->SetInput(0, mask.Get());
-        // The mask already contains the scaled content. Apply only the original
-        // translation when compositing, with the blur radius in target coordinates.
+        // Soft borders let the blur extend outside the cropped source.
+        // Composite at 1:1 in physical pixels and restore the borrowed transform.
         maskBlur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION,
             (std::max)(0.1f, blurDip * 0.6f * std::abs(maskTransform._11)));
         maskBlur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_SOFT);
-        target->SetTransform(D2D1::Matrix3x2F::Translation(maskTransform.dx, maskTransform.dy));
+        target->SetTransform(D2D1::Matrix3x2F::Translation(
+            maskTransform.dx + maskOrigin.x, maskTransform.dy + maskOrigin.y));
         target->DrawImage(maskBlur.Get(), D2D1_INTERPOLATION_MODE_LINEAR);
         target->SetTransform(maskTransform);
     }

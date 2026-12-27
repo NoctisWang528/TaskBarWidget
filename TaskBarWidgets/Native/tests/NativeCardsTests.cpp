@@ -1597,8 +1597,12 @@ int wmain(int argc, wchar_t** argv)
                 scope->GetTarget(before.GetAddressOf());
                 const auto transform = D2D1::Matrix3x2F::Translation(3, 7);
                 scope->SetTransform(transform);
-                auto* maskContext = graphics.BeginMask(scope.Get());
+                auto* maskContext = graphics.BeginMask(scope.Get(), D2D1::RectF(9.5f, 8.5f, 30.5f, 31.5f));
                 Require(maskContext != nullptr, "mask creation");
+                const auto maskSize = maskContext->GetPixelSize();
+                Require(maskSize.width == 22 && maskSize.height == 24, "crop mask to pixel-aligned painted bounds");
+                D2D1_MATRIX_3X2_F local{}; maskContext->GetTransform(&local);
+                Require(local.dx == -9 && local.dy == -8, "mask coordinates are independent of the atlas");
                 scope->GetTarget(after.GetAddressOf());
                 Require(before.Get() == after.Get(), "glow must leave the borrowed composition target untouched");
                 after.Reset();

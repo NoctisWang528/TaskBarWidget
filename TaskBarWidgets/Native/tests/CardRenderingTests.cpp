@@ -273,14 +273,15 @@ namespace
             ++changed;
             allDiff.Add(before, after, x, y);
             if (Inside((x + 0.5f) / scale, (y + 0.5f) / scale, allowed)) continue;
-            if (!staticDiff.count) { firstX = x; firstY = y; }
+            const int previousMax = staticDiff.maxChannelDelta;
             staticDiff.Add(before, after, x, y);
+            if (staticDiff.maxChannelDelta > previousMax) { firstX = x; firstY = y; }
             categories[PixelRegion(before, (x + 0.5f) / scale, (y + 0.5f) / scale)].Add(before, after, x, y);
         }
         if (staticDiff.maxChannelDelta > channelTolerance || staticDiff.alpha)
         {
             std::ostringstream error;
-            error << label << ": static pixel changed; first=(" << firstX << ',' << firstY << ") BGRA=";
+            error << label << ": static pixel changed; peak=(" << firstX << ',' << firstY << ") BGRA=";
             for (int channel = 0; channel < 4; ++channel)
                 error << int(before.Pixel(firstX, firstY)[channel]) << "->" << int(after.Pixel(firstX, firstY)[channel]) << ' ';
             error << "\nall differences: "; allDiff.Describe(error);

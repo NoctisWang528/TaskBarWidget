@@ -285,7 +285,8 @@ namespace Cards::Paint
             cells.push_back({ Draw::Rect(x, y, x + CellSize, y + CellSize), key, tokens, level, known, future, date == today });
         }
         // Restrained halo under busy days, one shared mask and blur pass like the traffic card.
-        if (auto* mask = environment.highContrast ? nullptr : graphics.BeginMask(context))
+        if (auto* mask = environment.highContrast ? nullptr : graphics.BeginMask(context,
+            Draw::Rect(gridLeft + WeekdayGutter, gridTop, gridLeft + gridWidth, gridTop + 7 * SlotSize)))
         {
             const Color halo = colors.halo;
             for (const auto& cell : cells)
