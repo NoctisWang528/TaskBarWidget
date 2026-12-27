@@ -15,7 +15,7 @@ internal sealed class HidPeripheralBatteryProvider(string applicationRoot) : IPe
     private string[] _ownedPaths = [];
     internal string[] OwnedPaths => Volatile.Read(ref _ownedPaths);
     private JsonElement[] _diagnostics = [];
-    public event Action? DevicesChanged;
+    public event Action? DevicesChanged { add { } remove { } }
     public IReadOnlySet<string> RetiredDeviceIds => _native.RetiredDeviceIds;
 
     internal JsonElement[] Diagnostics => Volatile.Read(ref _diagnostics);
@@ -63,32 +63,50 @@ internal sealed class HidPeripheralBatteryProvider(string applicationRoot) : IPe
         await _gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            var result = new List<PeripheralDeviceSnapshot>();
             var upstream = ids.Where(_vigilIds.Contains).ToHashSet(StringComparer.Ordinal);
             var fallback = ids.Where(_nativeIds.Contains).ToHashSet(StringComparer.Ordinal);
-            string? failure = null;
-            if (upstream.Count != 0)
-            {
-                try { result.AddRange(await _vigil.ReadAsync(upstream, settings, token).ConfigureAwait(false)); }
-                catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
-                { failure = ex.GetType().Name; DevicesChanged?.Invoke(); }
-                // Claims remain excluded on a failed read, including while a
-                // driver is slow to release a terminated process's handles.
-                _native.ExcludePaths(_vigil.ClaimedPaths);
-            }
-            else await _vigil.SuspendAsync().ConfigureAwait(false);
-            if (fallback.Count != 0)
-                result.AddRange(await _native.ReadAsync(fallback, settings, token).ConfigureAwait(false));
-            CaptureDiagnostics(failure);
-            return result;
+            if (upstream.Count == 0) await _vigil.SuspendAsync().ConfigureAwait(false);
+            var batch = await ReadAssignedAsync((_vigil, upstream), (_native, fallback),
+                () => _native.ExcludePaths(_vigil.ClaimedPaths), settings, token).ConfigureAwait(false);
+            CaptureDiagnostics(batch.VigilFailure, batch.NativeFailure);
+            return batch.Devices;
         }
         finally { _gate.Release(); }
     }
 
-    private void CaptureDiagnostics(string? failure)
+    // Missing IDs are marked stale and backed off by PeripheralBatteryService.
+    // A read failure neither transfers ownership nor requests rediscovery.
+    internal static async Task<(IReadOnlyList<PeripheralDeviceSnapshot> Devices, string? VigilFailure, string? NativeFailure)>
+        ReadAssignedAsync((IPeripheralBatteryProvider Provider, IReadOnlySet<string> Ids) vigil,
+            (IPeripheralBatteryProvider Provider, IReadOnlySet<string> Ids) native,
+            Action excludeClaims, PeripheralBatterySettings settings, CancellationToken token)
+    {
+        var result = new List<PeripheralDeviceSnapshot>();
+        string? vigilFailure = null, nativeFailure = null;
+        if (vigil.Ids.Count != 0)
+        {
+            try { result.AddRange(await vigil.Provider.ReadAsync(vigil.Ids, settings, token).ConfigureAwait(false)); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            { vigilFailure = ex.GetType().Name; }
+            // Keep claims excluded even while a failed helper is releasing handles.
+            excludeClaims();
+        }
+        token.ThrowIfCancellationRequested();
+        if (native.Ids.Count != 0)
+        {
+            try { result.AddRange(await native.Provider.ReadAsync(native.Ids, settings, token).ConfigureAwait(false)); }
+            catch (Exception ex) when (ex is not OperationCanceledException && result.Count != 0)
+            { nativeFailure = ex.GetType().Name; }
+        }
+        token.ThrowIfCancellationRequested();
+        return (result, vigilFailure, nativeFailure);
+    }
+
+    private void CaptureDiagnostics(string? failure, string? nativeFailure = null)
     {
         var entries = _vigil.Diagnostics.Concat(_native.Diagnostics).Take(512).ToList();
         if (failure is not null) entries.Add(JsonSerializer.SerializeToElement(new { protocol = "vigil-watt", state = "failed", reason = failure }));
+        if (nativeFailure is not null) entries.Add(JsonSerializer.SerializeToElement(new { protocol = "native", state = "failed", reason = nativeFailure }));
         Volatile.Write(ref _diagnostics, entries.ToArray());
     }
 
