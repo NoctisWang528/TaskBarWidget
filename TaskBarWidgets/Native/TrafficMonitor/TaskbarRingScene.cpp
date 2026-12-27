@@ -260,6 +260,18 @@ namespace
         return nullptr;
     }
 
+    // An automatic left arc should not occupy the explicitly chosen right
+    // battery when another reading is available. Use the same choice for the
+    // value, metric and device glyphs, even if enumeration order changes.
+    const Device* PrimaryDevice(const Frame& frame, const Design& design)
+    {
+        const auto* first = SelectDevice(frame, design.device, 1);
+        if (first && design.outer == OuterPeripheral && design.deviceLayout == 1 &&
+            design.device.empty() && !design.deviceRight.empty() && first->id == design.deviceRight)
+            if (const auto* alternate = SelectDevice(frame, L"", 2)) return alternate;
+        return first;
+    }
+
     std::uint32_t NetworkGlyph(const Frame& frame, const Design& design)
     {
         switch (frame.network)
@@ -304,7 +316,7 @@ namespace
         case Wifi: return G_Wifi;
         case Battery: return G_Battery;
         case Peripheral:
-            if (const auto* device = SelectDevice(frame, design.device, 1))
+            if (const auto* device = PrimaryDevice(frame, design))
                 return PeripheralTaskbar::GlyphFor(device->kind);
             return PeripheralTaskbar::GlyphFor(L"");
         case Cpu: case CpuTemp: return 0xEEA1;
@@ -471,7 +483,7 @@ namespace
         int source = d.outer;
         if (source == OuterPeripheral)
         {
-            if (const auto* first = SelectDevice(frame, d.device, 1))
+            if (const auto* first = PrimaryDevice(frame, d))
             {
                 scene.dual = d.deviceLayout == 1;
                 scene.left = {FillFromPercent(first->percent), Adaptive(
@@ -581,7 +593,7 @@ namespace
         }
         case CoPeripheral:
         {
-            const Device* device = SelectDevice(frame, design.device, 1);
+            const Device* device = PrimaryDevice(frame, design);
             if (!device) break;
             choice.available = true;
             choice.mark.text = device->percent >= 0 ? std::to_wstring(device->percent) : std::wstring(Dash);
@@ -787,7 +799,7 @@ Scene Resolve(const Design& design, const Frame& sample, Palette palette)
     scene.footer = design.footer != FooterHidden;
     // Hardware slots may also bind to the selected peripheral. This is per
     // instance, never a mutation of the shared sample.
-    const auto* chosen = SelectDevice(sample, design.device, 1);
+    const auto* chosen = PrimaryDevice(sample, design);
     const bool needsDevice = design.left == Peripheral || design.right == Peripheral ||
         design.centerMetric == Peripheral || design.footerMetric == Peripheral || design.topMetric == Peripheral;
     Frame selected;

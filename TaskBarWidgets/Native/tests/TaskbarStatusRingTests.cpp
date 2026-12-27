@@ -374,6 +374,30 @@ namespace
             symbols.deviceTop = false;
             Require(Resolve(symbols, mouse, colors).top.text.empty(), "Disabled peripheral glyph.");
         }
+        {
+            auto cells = d;
+            cells.deviceLayout = 1;
+            cells.device.clear();
+            cells.deviceRight = L"pad:battery2";
+            cells.center = 7;
+            cells.deviceTop = true;
+            Frame frame;
+            frame.devices = {{L"pad:battery2", L"Pad", 30, true, L"mouse"},
+                             {L"pad:battery1", L"Pad", 35, true, L"keyboard"}};
+            const auto checkPair = [&] {
+                const auto scene = Resolve(cells, frame, colors);
+                Require(scene.dual && scene.left.fill == 350 && scene.right.fill == 300,
+                    "Automatic left selection must reserve the pinned right battery.");
+                Require(scene.top.text == L"\ue765" && scene.center.text == L"35",
+                    "Device readout and icon must match the actual first battery.");
+            };
+            checkPair();
+            std::swap(frame.devices[0], frame.devices[1]);
+            checkPair();
+            cells.device = L"pad:battery1";
+            cells.deviceRight.clear();
+            checkPair();
+        }
         d.device = L"missing";
         auto fallback = Resolve(d, headset, colors);
         Require(fallback.left.fill == 370 && fallback.top.text == L"72", "Disconnected device lost hardware fallback.");
