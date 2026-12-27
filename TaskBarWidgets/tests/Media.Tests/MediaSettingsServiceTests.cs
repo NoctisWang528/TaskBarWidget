@@ -85,6 +85,34 @@ public sealed class MediaSettingsServiceTests
     }
 
     [Fact]
+    public async Task ResettingLyricsKeepsPeripheralPresentationAndConsent()
+    {
+        const string mouse = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const string keyboard = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        var initial = new AppSettings
+        {
+            CoverSize = 80,
+            PeripheralBattery = new()
+            {
+                Order = [keyboard, mouse], Mode = "detailed", HideDisconnected = true,
+                HeadsetControlEnabled = true, VendorExtensionsEnabled = true, AirPodsAdvertisementEnabled = false,
+                IconOverrides = { [mouse] = "touchpad" }, CardVisibility = { [keyboard] = false }
+            }
+        };
+        AppSettings? saved = null;
+        using var service = MediaSettingsServiceTestFactory.Create(
+            saveSettings: settings => { saved = settings; return true; },
+            getDisplays: () => [], getPrimaryDpiScale: () => 1, getWorkAreaWidth: () => 1920);
+        var reply = await service.ExecuteServiceCommandAsync(initial, "resetDefaults", null);
+        Assert.NotNull(saved);
+        Assert.Equal(AppSettings.DefaultCoverSize, saved.CoverSize);
+        Assert.Equal(JsonSerializer.Serialize(initial.PeripheralBattery), JsonSerializer.Serialize(saved.PeripheralBattery));
+        Assert.Equal("touchpad", reply.GetProperty("settings").GetProperty("peripheralBattery")
+            .GetProperty("iconOverrides").GetProperty(mouse).GetString());
+        Assert.NotSame(initial.PeripheralBattery.IconOverrides, saved.PeripheralBattery.IconOverrides);
+    }
+
+    [Fact]
     public async Task SourceReorderSpectrumAuthorizationAndTuningUseStructuredEvents()
     {
         AppSettings? saved = null;
