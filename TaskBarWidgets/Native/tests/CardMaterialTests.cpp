@@ -545,6 +545,76 @@ namespace
         }
     }
 
+    void CheckGlassReadingContrast(Graphics& graphics, const Compositor& compositor,
+        const CompositionGraphicsDevice& device)
+    {
+        static constexpr int width = 512, height = 160;
+        // Seven grays and a blue patch. Keep the samples well outside the bevel.
+        constexpr uint32_t colors[]{0xff000000, 0xff202020, 0xff404040, 0xff808080,
+                                    0xffc0c0c0, 0xffe0e0e0, 0xffffffff, 0xff3072cb};
+        constexpr uint32_t translucent[]{0, 0x40404040, 0x80808080, 0xc8c8c8c8,
+                                         0x40000000, 0x80000000, 0xc8000000, 0x80184870};
+        std::vector<uint32_t> pixels(width * height);
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+                pixels[y * width + x] = (y >= 105 && y < 135 ? translucent : colors)[x / 64];
+
+        auto* context = graphics.ResourceContext();
+        BackdropFrame frame;
+        frame.screenBounds = {0, 0, width, height};
+        frame.serial = 1;
+        winrt::check_hresult(context->CreateBitmap(D2D1::SizeU(width, height), pixels.data(), width * 4,
+            D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96),
+            &frame.bitmap));
+        LiquidGlassBrush glass;
+        // Reuse the same frame serial. A theme switch alone must invalidate the result.
+        for (bool dark : {true, false})
+        {
+            RequireMaterial(glass.Update(graphics, compositor, device, width, height, 1.f, 0., dark) &&
+                glass.RenderBackdrop(graphics, compositor, device, frame, frame.screenBounds),
+                "render contrasting themes on a static source");
+            const auto scene = ReadCellPixels(context, glass.Scene());
+            const auto sample = [&](int patch, int y = height / 2) {
+                return scene.data() + (width * y + patch * 64 + 32) * 4;
+            };
+            for (int i = 0; i < 7; ++i)
+            {
+                const auto p = sample(i);
+                RequireMaterial(p[3] == 255 && std::abs(int(p[0]) - p[1]) <= 1 && std::abs(int(p[2]) - p[1]) <= 1,
+                    "neutral backdrop stays neutral and opaque");
+                if (i) RequireMaterial(p[1] > sample(i - 1)[1], "reading contrast preserves gray level order");
+            }
+            const auto blue = sample(7);
+            RequireMaterial(blue[0] > blue[1] + 20 && blue[1] > blue[2] + 12, "a blue scene retains its hue");
+            const int low = sample(0)[1], high = sample(6)[1];
+            RequireMaterial(dark ? low <= 1 && high >= 80 && high <= 100 : low >= 165 && low <= 185 && high >= 254,
+                "protect text from the opposite backdrop extreme without flattening both ends");
+            RequireMaterial(dark ? sample(6, 1)[1] > high + 10 : sample(0, 1)[1] < low - 10,
+                "preserve reflections along the narrow bevel outside the reading area");
+            for (int i = 0; i < 8; ++i)
+            {
+                const auto p = sample(i, 120);
+                RequireMaterial(p[3] == (translucent[i] >> 24) && p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3],
+                    "contrast adjustment preserves alpha and premultiplication, even for transparent input");
+                if (i < 7)
+                    RequireMaterial(std::abs(int(p[1]) - (i < 4 ? high : low) * p[3] / 255) <= 1,
+                        "a translucent backdrop uses the same shoulder as an opaque one");
+            }
+
+            // A lens over a uniform patch may add only the normal glass tint.
+            const float x = dark ? 406.f : 22.f;
+            CellLensGrid grid{20, 20, 4.f, 1.f, dark, {{x, 70.f}}};
+            RefractionSurface atlas;
+            RequireMaterial(atlas.RenderCells(graphics, device, glass.Scene(), grid), "render a nested lens");
+            const auto nested = ReadCellPixels(context, atlas.Scene());
+            const int center = nested[(11 * 22 + 11) * 4 + 1];
+            const int parent = dark ? high : low;
+            RequireMaterial(std::abs(center - (parent + (255 - parent) * GlassTint(dark).a)) <= 1.5f,
+                "nested glass must not apply the reading adjustment twice");
+        }
+    }
+
     void CheckGlassRefraction(Graphics& graphics, const Compositor& compositor, const CompositionGraphicsDevice& device)
     {
         constexpr int width = 384;
@@ -767,6 +837,7 @@ void TestCardMaterials(Cards::CardEnvironment environment, const Cards::Snapshot
         CheckMaterialProtocol();
         CheckGlassGraph(*environment.graphics, environment.compositor, environment.device);
         CheckGlassControlGraph(*environment.graphics, environment.compositor, environment.device);
+        CheckGlassReadingContrast(*environment.graphics, environment.compositor, environment.device);
         CheckGlassRefraction(*environment.graphics, environment.compositor, environment.device);
         CheckCroppedRefraction(*environment.graphics, environment.compositor, environment.device);
         CheckCellAtlas(*environment.graphics, environment.compositor, environment.device);

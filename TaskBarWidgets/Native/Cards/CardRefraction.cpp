@@ -41,10 +41,11 @@ namespace Cards
             float chromaticAberration{};
             float tilePadding{};
             int columns{}, rows{};
+            int backdropTheme{}; // -1 dark, +1 light, 0 already adjusted by the parent
 
             bool operator==(const LensParams&) const = default;
         };
-        static_assert(sizeof(LensParams) == 48);
+        static_assert(sizeof(LensParams) == 64);
 
         constexpr wchar_t kLensEffectXml[] = LR"(<?xml version='1.0'?>
 <Effect>
@@ -75,6 +76,7 @@ cbuffer constants : register(b0)
     float chromaticAberration;
     float tilePadding;
     int2 tileCount;
+    int backdropTheme;
 };
 
 float2 safeNormalize(float2 v, float2 fallback)
@@ -117,11 +119,9 @@ float4 sampleAt(float4 scenePos, float4 uv0, float2 p)
     return InputTexture0.SampleLevel(InputSampler0, texCoord, 0.0);
 }
 
-float4 main(
-    float4 pos : SV_POSITION,
-    float4 scenePos : SCENE_POSITION,
-    float4 uv0 : TEXCOORD0) : SV_TARGET
+float4 refractScene(float4 scenePos, float4 uv0, out float inset)
 {
+    inset = 0.0;
     float2 coord = scenePos.xy;
     float2 halfSize = max(size * 0.5, float2(1.0, 1.0));
     float2 origin = offset;
@@ -141,6 +141,7 @@ float4 main(
     float clampedRadius = clamp(cornerRadius, 0.0, min(halfSize.x, halfSize.y));
 
     float sd = sdRoundedRect(centeredCoord, halfSize, clampedRadius);
+    inset = -sd;
     if (sd >= 0.0 || refractionHeight <= 0.01 || abs(refractionAmount) <= 0.001)
     {
         return InputTexture0.SampleLevel(InputSampler0, uv0.xy, 0.0);
@@ -192,6 +193,32 @@ float4 main(
     color.r += purple.r / 7.0; color.b += purple.b / 3.0; color.a += purple.a / 7.0;
     color = saturate(color);
     color.rgb = min(color.rgb, color.a);
+    return color;
+}
+
+float4 main(
+    float4 pos : SV_POSITION,
+    float4 scenePos : SCENE_POSITION,
+    float4 uv0 : TEXCOORD0) : SV_TARGET
+{
+    float inset;
+    float4 color = refractScene(scenePos, uv0, inset);
+    // Controls and the calendar sample their parent's adjusted scene. Applying
+    // this twice would introduce visible seams at the edges of each control.
+    [branch] if (backdropTheme == 0) return color;
+
+    // Compress only the bright end behind white type (the dark end behind
+    // black type). Keep premultiplied alpha and preserve hue along the ray
+    // towards black or white. The shoulder is continuous with unit slope.
+    bool dark = backdropTheme < 0;
+    float3 delta = dark ? color.rgb : color.a - color.rgb;
+    float level = sqrt(dot(delta * delta, float3(0.2126, 0.7152, 0.0722)));
+    float excess = max(0.0, level - (dark ? 0.20 : 0.17) * color.a);
+    float shoulder = (dark ? 0.225 : 0.205) * color.a;
+    float amount = excess * excess / max(1e-6, level * (shoulder + excess));
+    // Leave a narrow, luminous bevel outside the reading area.
+    amount *= lerp(0.68, 1.0, smoothstep(0.0, max(1.0, refractionHeight * 0.30), inset));
+    color.rgb += (dark ? -amount : amount) * delta;
     return color;
 }
 )";
@@ -764,6 +791,7 @@ float4 main(
             params.refractionAmount = lensAmount;
             params.depthEffect = depthEffect;
             params.chromaticAberration = chromaticAberration;
+            params.backdropTheme = control ? 0 : (dark ? -1 : 1);
             DrawLens(context, lens.Get(), params, scene, width, height, stage);
             Upload(device, width, height);
             result = S_OK;
