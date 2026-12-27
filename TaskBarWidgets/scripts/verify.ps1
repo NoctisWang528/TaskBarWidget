@@ -46,6 +46,9 @@ try {
     Invoke-Regression 'taskbar-double-click-tests' { & ./Native/tests/run-taskbar-double-click-tests.ps1 }
     Invoke-Regression 'startup-definition-tests' { & ./Native/tests/run-startup-registration-tests.ps1 }
 
+    # Keep VSTest and its managed host on the same installed dotnet runtime.
+    # A generated testhost.exe may not have permission to monitor the SDK process.
+    $dotnet = (Get-Command dotnet.exe -CommandType Application | Select-Object -First 1).Source
     # dotnet test silently succeeds after just restoring an executable project.
     # Run each executable's real scenario, rejecting unknown test runners.
     $projects = Get-ChildItem -LiteralPath 'tests', 'UI.Tests' -Recurse -Filter '*.csproj' |
@@ -57,7 +60,7 @@ try {
         $xml = [xml](Get-Content -LiteralPath $project.FullName -Raw)
         if ($xml.Project.PropertyGroup.IsTestProject -contains 'true') {
             Invoke-Regression "$name-tests" {
-                dotnet test $project.FullName -c $Configuration -p:BuildInParallel=false --verbosity minimal
+                & $dotnet test $project.FullName -c $Configuration -p:BuildInParallel=false --verbosity minimal -- "RunConfiguration.DotNetHostPath=$dotnet" "RunConfiguration.TreatNoTestsAsError=true"
             }
         }
         elseif ($name -eq 'TaskBarWidgets.UI.Tests') {

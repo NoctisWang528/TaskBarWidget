@@ -21,6 +21,42 @@ public sealed class NativePipeTransportIntegrationTests
     [Fact]
     public async Task ProductReaderConsumesRealMediaServerTraffic()
     {
+        // The SDK host and locally built programs can run at different integrity
+        // levels. Host both real IPC peers in built executables like the product.
+        var host = Path.ChangeExtension(typeof(NativePipeTransportIntegrationTests).Assembly.Location, ".exe");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(75));
+        using var process = StartPeer(host, "--native-transport-fixture");
+        var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
+        var errors = process.StandardError.ReadToEndAsync(timeout.Token);
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+            Assert.True(process.ExitCode == 0, $"Transport fixture failed ({process.ExitCode}): {await output} {await errors}");
+            Assert.Contains("NATIVE-PIPE-CLIENT OK", await output);
+        }
+        finally
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+        }
+    }
+
+    private static async Task<int> Main(string[] args)
+    {
+        if (args is not ["--native-transport-fixture"]) return 2;
+        try
+        {
+            await RunConversation();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex);
+            return 1;
+        }
+    }
+
+    private static async Task RunConversation()
+    {
         var clientPath = NativeClientPath();
         var name = "TaskBarWidgets.NativeTransport." + Guid.NewGuid().ToString("N");
         var style = NativeMediaPayloadFactory.CreateStyle(new AppSettings(), 1);
@@ -48,10 +84,23 @@ public sealed class NativePipeTransportIntegrationTests
         server.Start();
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        using var process = StartClient(clientPath, name, timeout.Token);
+        using var process = StartPeer(clientPath, "--pipe", name, "--server-pid",
+            Environment.ProcessId.ToString(CultureInfo.InvariantCulture), "--timeout", "30000");
+        var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
+        var errors = process.StandardError.ReadToEndAsync(timeout.Token);
+        var exit = process.WaitForExitAsync(timeout.Token);
+
+        async Task<Inbound> NextCommand()
+        {
+            var command = commands.Reader.ReadAsync(timeout.Token).AsTask();
+            if (await Task.WhenAny(command, exit) == exit && exit.IsCompletedSuccessfully && process.ExitCode != 0)
+                throw new InvalidOperationException($"Native client exited {process.ExitCode}: {await output} {await errors}");
+            return await command;
+        }
+
         try
         {
-            var echo = await ReadCommand(commands.Reader, timeout.Token);
+            var echo = await NextCommand();
             Assert.Equal("pipeTestEcho", echo.Action);
             await server.SendCommandAsync(echo.Generation, new
             {
@@ -62,24 +111,25 @@ public sealed class NativePipeTransportIntegrationTests
                 success = true
             });
 
-            var publish = await ReadCommand(commands.Reader, timeout.Token);
+            var publish = await NextCommand();
             Assert.Equal("pipeTestPublish", publish.Action);
             server.Publish(second);
 
-            var disconnect = await ReadCommand(commands.Reader, timeout.Token);
+            var disconnect = await NextCommand();
             Assert.Equal("pipeTestDisconnect", disconnect.Action);
 
-            var done = await ReadCommand(commands.Reader, timeout.Token);
+            var done = await NextCommand();
             Assert.Equal("pipeTestDone", done.Action);
 
-            var stdout = await process.StandardOutput.ReadToEndAsync(timeout.Token);
-            var stderr = await process.StandardError.ReadToEndAsync(timeout.Token);
-            await process.WaitForExitAsync(timeout.Token);
+            await exit;
+            var stdout = await output;
+            var stderr = await errors;
             Assert.True(process.ExitCode == 0,
                 $"native client exited {process.ExitCode}:{Environment.NewLine}{stdout}{Environment.NewLine}{stderr}");
             Assert.Contains("NATIVE-PIPE-CLIENT OK", stdout);
             Assert.DoesNotContain("FAIL", stdout);
             Assert.DoesNotContain("FAIL", stderr);
+            Console.WriteLine(stdout);
         }
         finally
         {
@@ -90,10 +140,7 @@ public sealed class NativePipeTransportIntegrationTests
             "the server must serve the initial and the rebuilt connection");
     }
 
-    private static async Task<Inbound> ReadCommand(ChannelReader<Inbound> reader, CancellationToken token) =>
-        await reader.ReadAsync(token);
-
-    private static Process StartClient(string path, string name, CancellationToken token)
+    private static Process StartPeer(string path, params string[] arguments)
     {
         var info = new ProcessStartInfo(path)
         {
@@ -103,18 +150,8 @@ public sealed class NativePipeTransportIntegrationTests
             CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(path)!
         };
-        info.ArgumentList.Add("--pipe");
-        info.ArgumentList.Add(name);
-        info.ArgumentList.Add("--server-pid");
-        info.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
-        info.ArgumentList.Add("--timeout");
-        info.ArgumentList.Add("30000");
-        var process = Process.Start(info) ?? throw new InvalidOperationException("Cannot start the native pipe client.");
-        token.Register(() =>
-        {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-        });
-        return process;
+        foreach (var argument in arguments) info.ArgumentList.Add(argument);
+        return Process.Start(info) ?? throw new InvalidOperationException("Cannot start the transport fixture.");
     }
 
     private static string NativeClientPath()
