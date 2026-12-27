@@ -1,5 +1,6 @@
 param([Parameter(Mandatory = $true)][string]$Directory)
 $ErrorActionPreference = 'Stop'
+& (Join-Path $PSScriptRoot 'check-licenses.ps1') -Directory $Directory
 if (Test-Path -LiteralPath (Join-Path $Directory 'Runtime')) { throw 'Lightweight packages must not contain a private Runtime directory.' }
 $languages = @(Get-ChildItem -LiteralPath (Join-Path $Directory 'language') -File | Select-Object -ExpandProperty Name | Sort-Object)
 if (($languages -join ',') -ne 'English.ini,Simplified_Chinese.ini') { throw 'Unexpected native language resources.' }

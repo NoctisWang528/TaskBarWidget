@@ -25,6 +25,7 @@ function Invoke-Regression([string]$Name, [scriptblock]$Run) {
 Push-Location $productRoot
 try {
     & "$PSScriptRoot/check-boundaries.ps1"
+    & "$PSScriptRoot/check-licenses.ps1"
     Invoke-Regression 'architecture-tests' { python -B scripts/check_architecture.tests.py }
     & "$PSScriptRoot/check-factory-defaults.ps1"
     Invoke-Regression 'history-import-tests' { & "$PSScriptRoot/import-traffic-history.tests.ps1" }

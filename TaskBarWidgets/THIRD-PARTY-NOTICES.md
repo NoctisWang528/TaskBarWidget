@@ -1,5 +1,11 @@
 # Source attribution
 
+[MITNC-1.0](LICENSE) applies to NoctisWang528's original work as described in
+[NOTICE](NOTICE). The [frozen MIT + NO CLAUDE text](https://github.com/the-shop/mitnc/blob/8dea197056e82416279401cd7223d6ff8ad0f198/versions/MITNC-1.0/LICENSE)
+is used with the project's copyright holder. Previously distributed versions
+and other contributors' work retain their own terms. The [Anti 996 conditions](licenses/Anti-996.txt)
+on TrafficMonitor and derivative copies continue to apply.
+
 Binary distributions include the product `LICENSE` and `NOTICE`, this file, and the consolidated notices under `licenses/`. License texts are grouped by license family; each affected component, its source and its copyright are identified in the corresponding file.
 
 Quick-card liquid glass adapts the circular lens and rounded-edge highlight profiles from [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass/tree/eb4a0ea2e17542ea28c2e71088f7dd9acf77aad5), Copyright 2025 Kyant, under Apache-2.0. The license text, source and modification notices are in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt). The native Windows renderer does not bundle Compose or Android binaries.

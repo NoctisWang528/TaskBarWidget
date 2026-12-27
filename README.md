@@ -165,7 +165,7 @@ cd TaskBarWidget
 
 ## 许可证
 
-本项目沿用 TrafficMonitor 的 **Anti 996 License 1.0**，见 [LICENSE](LICENSE)。第三方组件继续适用各自许可证，不因整合而变更；完整来源与授权文本见 [THIRD-PARTY-NOTICES.md](TaskBarWidgets/THIRD-PARTY-NOTICES.md)。图标通过 ChatGPT 图像生成工具制作，提示词与资产说明见 [assets/README.md](TaskBarWidgets/assets/README.md)。
+NoctisWang528 有权授权的原创部分采用 [MITNC-1.0](LICENSE)，许可范围见 [NOTICE](NOTICE)。TrafficMonitor 及其衍生部分继续适用 [Anti 996](TaskBarWidgets/licenses/Anti-996.txt)。第三方组件继续适用各自许可证，不因整合而变更；完整来源与授权文本见 [THIRD-PARTY-NOTICES.md](TaskBarWidgets/THIRD-PARTY-NOTICES.md)。图标通过 ChatGPT 图像生成工具制作，提示词与资产说明见 [assets/README.md](TaskBarWidgets/assets/README.md)。
 
 ## 致谢与代码来源
 

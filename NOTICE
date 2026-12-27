@@ -1,10 +1,22 @@
 TaskBarWidgets
 Copyright (c) 2026 NoctisWang528 and contributors.
 
-The TaskBarWidgets integration and original modifications are distributed under
-the Anti 996 License Version 1.0 reproduced in LICENSE. Original authors retain
-their copyrights; third-party material retains its own applicable license.
+License scope
+
+The MIT + NO CLAUDE License (MITNC-1.0) in LICENSE covers original work
+copyrighted by NoctisWang528 in this distribution, to the extent the author
+can grant those rights. See Section 2 for the exclusion and the independent
+user provision. The source is available under terms that restrict recipients.
+
+The MITNC grant does not replace licenses on any other material. In particular,
+TrafficMonitor and its derivatives remain subject to the Anti 996 License
+Version 1.0 (Draft), Copyright (c) <2019> <copyright zhongyang219>. Keep that
+license and notice with copies and derivatives. Earlier contributions from
+other authors, including the work integrated in 75a6388, retain their
+original terms. Earlier releases retain the terms under which they shipped.
 
 This product includes portions of TrafficMonitor, TaskbarLyrics and AF-Media-Bar.
-See TaskBarWidgets/THIRD-PARTY-NOTICES.md in the source tree, or
-THIRD-PARTY-NOTICES.md and licenses/ in the binary distribution.
+The terms for each component continue to apply, including in combined builds.
+See TaskBarWidgets/THIRD-PARTY-NOTICES.md and TaskBarWidgets/licenses/ in the
+source tree, or THIRD-PARTY-NOTICES.md and licenses/ in a distribution.
+The English and Chinese TrafficMonitor texts are in licenses/Anti-996.txt.
