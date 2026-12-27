@@ -52,7 +52,7 @@ public sealed partial class SettingsWindow
         }
         section.Children.Add(actions);
         section.Children.Add(new HyperlinkButton { Content = "打开发布页 / 手动下载", NavigateUri = new Uri("https://github.com/NoctisWang528/TaskBarWidget/releases/latest") });
-        section.Children.Add(new HyperlinkButton { Content = "运行环境要求与下载说明", NavigateUri = new Uri("https://github.com/NoctisWang528/TaskBarWidget#下载与运行") });
+        section.Children.Add(new HyperlinkButton { Content = "运行环境要求与下载说明", NavigateUri = new Uri("https://github.com/NoctisWang528/TaskBarWidget/blob/main/README.zh-CN.md#下载与运行") });
         _updateRuntimeDownloads = new StackPanel { Visibility = Visibility.Collapsed };
         _updateRuntimeDownloads.Children.Add(new HyperlinkButton { Content = "微软下载：.NET 8 Desktop Runtime x64", NavigateUri = new Uri("https://dotnet.microsoft.com/zh-cn/download/dotnet/8.0") });
         _updateRuntimeDownloads.Children.Add(new HyperlinkButton { Content = "微软下载：Windows App Runtime", NavigateUri = new Uri("https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads") });

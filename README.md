@@ -19,6 +19,8 @@ TaskBarWidgets puts live system stats, battery levels and synced lyrics on the *
 
 *The examples use synthetic readings rendered by the app. This page describes the source tree. Check the [release notes](https://github.com/NoctisWang528/TaskBarWidget/releases) for the features in a particular download.*
 
+<a name="下载与运行"></a>
+
 ## Get started
 
 1. Download **`TaskBarWidgets-<version>-win-x64-portable.zip`** from [Releases](https://github.com/NoctisWang528/TaskBarWidget/releases/latest). The ZIP without `-portable` is for the built-in updater.
