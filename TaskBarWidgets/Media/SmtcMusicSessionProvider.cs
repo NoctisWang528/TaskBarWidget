@@ -203,6 +203,64 @@ internal sealed class ProcessFallbackDetectionCache
     }
 }
 
+// Accessed under the provider's event gate. Each read owns its cancellation source until
+// completion, even when a new session publishes the same track identity.
+internal sealed class SmtcCoverCache
+{
+    internal static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(5);
+    private string? _identity;
+    private CancellationTokenSource? _pending;
+    private DateTimeOffset? _retryAfter;
+
+    internal byte[]? Bytes { get; private set; }
+    internal bool IsLoading => _pending is not null;
+    internal bool RetryDue(DateTimeOffset now) => _retryAfter <= now;
+
+    internal void DeferDueRetry(DateTimeOffset now)
+    {
+        if (RetryDue(now)) _retryAfter = now + RetryInterval;
+    }
+
+    internal void Clear()
+    {
+        var pending = _pending;
+        _pending = null;
+        _identity = null;
+        Bytes = null;
+        _retryAfter = null;
+        // Never invoke WinRT cancellation callbacks while holding the provider lock.
+        if (pending is not null) _ = pending.CancelAsync();
+    }
+
+    internal CancellationTokenSource? Begin(string identity, bool hasThumbnail, DateTimeOffset now)
+    {
+        if (_identity != identity) Clear();
+        if (Bytes is not null || IsLoading) return null;
+        if (!hasThumbnail)
+        {
+            // Delay polling, but accept a newly supplied thumbnail immediately.
+            _identity = null;
+            _retryAfter = now + RetryInterval;
+            return null;
+        }
+
+        if (now < _retryAfter) return null;
+        _identity = identity;
+        _retryAfter = null;
+        return _pending = new CancellationTokenSource(ReadTimeout);
+    }
+
+    internal bool Complete(CancellationTokenSource read, byte[]? bytes, DateTimeOffset now)
+    {
+        if (!ReferenceEquals(read, _pending)) return false;
+        _pending = null;
+        Bytes = read.IsCancellationRequested ? null : bytes;
+        _retryAfter = Bytes is null ? now + RetryInterval : null;
+        return true;
+    }
+}
+
 public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlaybackController, IPlayerRecognitionController, IDisposable
 {
     private string? _selectedSourceId;
@@ -218,7 +276,6 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         if (Volatile.Read(ref _isDisposed) != 0) return;
         _selectedSourceId = string.IsNullOrWhiteSpace(sourceId) ? null : sourceId;
         ResetPlaybackTransition();
-        InvalidateCache(metadata: true, sources: true, controls: true);
         Invalidate();
     }
 
@@ -233,8 +290,6 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         var playback = GetSessionPlaybackState(session);
         return (playback.Previous, playback.Next, playback.PlayPause);
     }
-    private static readonly TimeSpan MissingCoverRetryInterval = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan CoverReadTimeout = TimeSpan.FromSeconds(5);
     private static readonly Regex TitleArtistRegex = new(
         @"^(?<title>.+?)\s*[-|—]\s*(?<artist>.+)$",
         RegexOptions.Compiled);
@@ -256,7 +311,8 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         new(ReferenceEqualityComparer.Instance);
     private readonly object _eventGate = new();
     private CachedMediaMetadata? _metadataCache;
-    private volatile bool _metadataCacheValid;
+    private bool _metadataRefreshRequested;
+    private readonly SmtcCoverCache _cover = new();
     private bool _sessionCacheValid;
     private IReadOnlyList<TaskBarWidgets.Media.Integration.MediaSourceChoice> _sourceChoicesCache = [];
     private bool _sourceChoicesCacheValid;
@@ -266,13 +322,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
     private int _currentPlayerLyricOffsetMilliseconds;
     private int _currentTrackLyricOffsetMilliseconds;
     private volatile PlayerRecognition _recognition = new(null, null, null);
-    private string _lastCoverMetadataKey = string.Empty;
     private string _lastQqMetadataDiagnosticsKey = string.Empty;
-    private byte[]? _lastCoverImageBytes;
-    private DateTimeOffset _nextMissingCoverRetryUtc;
-    private readonly object _coverLock = new();
-    private Task? _coverReadTask;
-    private string _coverReadMetadataKey = string.Empty;
     private int _coverReadSequence;
     private string _lastCoverThumbnailDiagnosticsKey = string.Empty;
     private string _lastMediaPropertiesErrorKey = string.Empty;
@@ -292,7 +342,6 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         _recognition = new PlayerRecognition(order, enabledSources, customSources);
         ResetPlaybackTransition();
         _processFallbackDetectionCache.Invalidate();
-        InvalidateCache(metadata: true, sources: true, controls: true);
         Invalidate();
     }
 
@@ -301,14 +350,17 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         _douyinPlayback.Reset();
         _lastRawSnapshot = new(false, TimeSpan.Zero, null);
         _activeSessionCache.Clear();
-        Interlocked.Increment(ref _playbackRevision);
         InvalidateCache(metadata: true, sources: true, controls: true);
     }
 
     internal PlaybackSnapshot CommitPlaybackSnapshot(PlaybackSnapshot raw)
     {
-        _lastRawSnapshot = raw;
-        return _douyinPlayback.Observe(raw, _tickCount());
+        lock (_eventGate)
+        {
+            if (_isDisposed != 0) return new(false, TimeSpan.Zero, null);
+            _lastRawSnapshot = raw;
+            return _douyinPlayback.Observe(raw, _tickCount());
+        }
     }
 
     public SmtcTimelineDiagnostics? GetLastTimelineDiagnostics()
@@ -438,9 +490,10 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
                     await TrySeekAsync(session, TimeSpan.FromSeconds(5), cancellationToken);
                     break;
             }
-            Interlocked.Increment(ref _playbackRevision);
+            var trackChanged = action is MediaControlAction.PreviousTrack or MediaControlAction.NextTrack;
+            if (!trackChanged) Interlocked.Increment(ref _playbackRevision);
             InvalidateCache(
-                metadata: action is MediaControlAction.PreviousTrack or MediaControlAction.NextTrack,
+                metadata: trackChanged,
                 sources: true,
                 controls: true);
             Invalidate();
@@ -514,6 +567,9 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
 
         lock (_eventGate)
         {
+            ClearMetadataLocked();
+            _lastRawSnapshot = null;
+            _douyinPlayback.Reset();
             DetachSessionSubscriptionLocked();
             if (_eventManager is not null)
             {
@@ -526,8 +582,6 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
             _sessionCacheValid = false;
             _sourceChoicesCache = [];
             _sourceChoicesCacheValid = false;
-            Volatile.Write(ref _metadataCache, null);
-            _metadataCacheValid = false;
         }
         _activeSessionCache.Clear();
         _manager = null;
@@ -579,13 +633,11 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         bool forceMetadataRefresh,
         CancellationToken cancellationToken = default)
     {
-        PlaybackSnapshot raw;
-        int revision;
-        do
+        while (true)
         {
-            revision = Volatile.Read(ref _playbackRevision);
-            raw = await SmtcSessionReadBoundary.ReadAsync(
-                token => ReadCurrentSnapshotAsync(forceMetadataRefresh, token),
+            var revision = Volatile.Read(ref _playbackRevision);
+            var raw = await SmtcSessionReadBoundary.ReadAsync(
+                token => ReadCurrentSnapshotAsync(forceMetadataRefresh, revision, token),
                 () =>
                 {
                     _activeSessionCache.Clear();
@@ -595,9 +647,12 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
                 },
                 LogSessionReadUnavailable,
                 cancellationToken);
-            // Explicit selection/pause wins over metadata that was already being read.
-        } while (revision != Volatile.Read(ref _playbackRevision));
-        return CommitPlaybackSnapshot(raw);
+            // Selection, control and metadata events supersede an in-flight snapshot.
+            lock (_eventGate)
+            {
+                if (revision == Volatile.Read(ref _playbackRevision)) return CommitPlaybackSnapshot(raw);
+            }
+        }
     }
 
     private void LogSessionReadUnavailable(Exception? exception)
@@ -612,6 +667,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
 
     private async Task<PlaybackSnapshot?> ReadCurrentSnapshotAsync(
         bool forceMetadataRefresh,
+        int revision,
         CancellationToken cancellationToken)
     {
         var manager = await GetManagerAsync(cancellationToken);
@@ -626,6 +682,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         _activeSessionCache.Remember(session);
         if (session is null)
         {
+            lock (_eventGate) ClearMetadataLocked();
             return BuildProcessFallbackSnapshot();
         }
 
@@ -651,34 +708,38 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         bool isCoverLoading = false;
         string? songId;
 
-        var cached = Volatile.Read(ref _metadataCache);
-        var useCached = !forceMetadataRefresh &&
-            _metadataCacheValid &&
-            cached is not null &&
-            ReferenceEquals(cached.Session, session) &&
-            string.Equals(cached.SourceApp, sourceApp, StringComparison.Ordinal);
+        CachedMediaMetadata? previous;
+        bool useCached;
+        lock (_eventGate)
+        {
+            if (_isDisposed != 0 || revision != Volatile.Read(ref _playbackRevision))
+                return new PlaybackSnapshot(false, TimeSpan.Zero, null);
+
+            if (_metadataCache is { } cached &&
+                (!ReferenceEquals(cached.Session, session) || cached.SourceApp != sourceApp))
+            {
+                ClearMetadataLocked();
+            }
+
+            previous = _metadataCache;
+            // Reacquire a fresh thumbnail on retry instead of pinning the WinRT reference.
+            useCached = !forceMetadataRefresh && !_metadataRefreshRequested &&
+                previous is not null && !_cover.RetryDue(nowUtc);
+            if (useCached)
+            {
+                coverImageBytes = _cover.Bytes;
+                isCoverLoading = _cover.IsLoading;
+            }
+        }
         if (useCached)
         {
-            title = cached!.Title;
-            artist = cached.Artist;
-            album = cached.Album;
-            songId = cached.SongId;
-            (coverImageBytes, isCoverLoading) = GetCoverBytes(
-                sourceApp,
-                title,
-                artist,
-                album,
-                songId,
-                cached.Thumbnail,
-                nowUtc);
+            title = previous!.Title;
+            artist = previous.Artist;
+            album = previous.Album;
+            songId = previous.SongId;
         }
         else
         {
-            var previous = cached is not null &&
-                ReferenceEquals(cached.Session, session) &&
-                string.Equals(cached.SourceApp, sourceApp, StringComparison.Ordinal)
-                    ? cached
-                    : null;
             try
             {
                 var media = await session.TryGetMediaPropertiesAsync().AsTask(cancellationToken);
@@ -703,25 +764,6 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
                     }
                 }
 
-                Volatile.Write(ref _metadataCache, new CachedMediaMetadata(
-                    session,
-                    sourceApp,
-                    title,
-                    artist,
-                    album,
-                    songId,
-                    media?.Thumbnail));
-                _metadataCacheValid = true;
-
-                (coverImageBytes, isCoverLoading) = GetCoverBytes(
-                    sourceApp,
-                    title,
-                    artist,
-                    album,
-                    songId,
-                    media?.Thumbnail,
-                    nowUtc);
-
                 // 从 Genres 流派元数据列表中解析播放器写入的 SongId (例如网易云 NCM-, QQ音乐 QQ-)
                 if (media?.Genres != null && sourceApp.Equals("QQMusic", StringComparison.OrdinalIgnoreCase))
                 {
@@ -733,6 +775,12 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
                         Log.Debug($"SMTC QQMusic metadata: Album='{album}', SongId='{songId ?? string.Empty}', Genres='{genresText}'");
                     }
                 }
+
+                var thumbnail = media?.Thumbnail;
+                cancellationToken.ThrowIfCancellationRequested();
+                (coverImageBytes, isCoverLoading) = UpdateMetadata(
+                    new CachedMediaMetadata(session, sourceApp, title, artist, album, songId),
+                    thumbnail, nowUtc, revision);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -745,14 +793,17 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
                 artist = previous?.Artist ?? string.Empty;
                 album = previous?.Album ?? string.Empty;
                 songId = previous?.SongId;
-                (coverImageBytes, isCoverLoading) = GetCoverBytes(
-                    sourceApp,
-                    title,
-                    artist,
-                    album,
-                    songId,
-                    previous?.Thumbnail,
-                    nowUtc);
+                lock (_eventGate)
+                {
+                    if (previous is not null && ReferenceEquals(previous, _metadataCache) &&
+                        revision == Volatile.Read(ref _playbackRevision))
+                    {
+                        _metadataRefreshRequested = false;
+                        _cover.DeferDueRetry(DateTimeOffset.UtcNow);
+                        coverImageBytes = _cover.Bytes;
+                        isCoverLoading = _cover.IsLoading;
+                    }
+                }
 
                 var errorKey = $"{sourceApp}|{ex.GetType().FullName}|{ex.HResult:X8}|{ex.Message}";
                 if (!string.Equals(errorKey, _lastMediaPropertiesErrorKey, StringComparison.Ordinal) ||
@@ -1069,8 +1120,10 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
     private GlobalSystemMediaTransportControlsSession[] GetSessionsCached(
         GlobalSystemMediaTransportControlsSessionManager manager)
     {
+        long generation;
         lock (_eventGate)
         {
+            generation = _playbackCacheGeneration;
             if (_sessionCacheValid && ReferenceEquals(_sessionCacheManager, manager))
             {
                 return _sessionCache;
@@ -1082,6 +1135,8 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
             .ToArray();
         lock (_eventGate)
         {
+            // A disconnect during GetSessions must not restore the old session on the next read.
+            if (generation != _playbackCacheGeneration || _isDisposed != 0) return sessions;
             _sessionCache = sessions;
             _sessionCacheManager = manager;
             _sessionCacheValid = true;
@@ -1192,6 +1247,9 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
     {
         lock (_eventGate)
         {
+            // This read already owns the fallback. Do not invalidate its playback revision.
+            ClearMetadataLocked();
+            InvalidateCache(metadata: false, sources: true, controls: true);
             DetachSessionSubscriptionLocked();
             if (_eventManager is not null)
             {
@@ -1199,7 +1257,6 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
                 _eventManager = null;
             }
         }
-        InvalidateCache(metadata: true, sources: true, controls: true);
     }
 
     private void EnsureSessionSubscriptions(
@@ -1252,9 +1309,14 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         GlobalSystemMediaTransportControlsSession sender,
         MediaPropertiesChangedEventArgs args)
     {
-        if (Volatile.Read(ref _isDisposed) != 0) return;
-        if (!ReferenceEquals(sender, _activeSessionCache.Current)) return;
-        InvalidateCache(metadata: true, sources: false, controls: true);
+        lock (_eventGate)
+        {
+            if (_isDisposed != 0 || !ReferenceEquals(sender, _activeSessionCache.Current)) return;
+            // The event can describe the same track. Keep its artwork until identity is known.
+            _metadataRefreshRequested = true;
+            Interlocked.Increment(ref _playbackRevision);
+            InvalidateCache(metadata: false, sources: false, controls: true);
+        }
         Invalidate();
     }
 
@@ -1276,14 +1338,22 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         Invalidate();
     }
 
+    private void ClearMetadataLocked()
+    {
+        _metadataCache = null;
+        _metadataRefreshRequested = false;
+        _cover.Clear();
+        _lastCoverThumbnailDiagnosticsKey = string.Empty;
+    }
+
     private void InvalidateCache(bool metadata, bool sources, bool controls)
     {
         lock (_eventGate)
         {
             if (metadata)
             {
-                _metadataCacheValid = false;
-                Volatile.Write(ref _metadataCache, null);
+                Interlocked.Increment(ref _playbackRevision);
+                ClearMetadataLocked();
             }
             if (sources)
             {
@@ -1480,48 +1550,17 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         return false;
     }
 
-    private static async Task<CoverReadResult> ReadCoverBytesAsync(
-        IRandomAccessStreamReference? thumbnail,
+    internal static async Task<CoverReadResult> ReadCoverBytesAsync(
+        IRandomAccessStreamReference thumbnail,
+        Stopwatch stopwatch,
         CancellationToken cancellationToken)
     {
-        if (thumbnail is null)
-        {
-            return new CoverReadResult(null, string.Empty, "Thumbnail reference is null", null, 0, 0);
-        }
-
-        var stopwatch = Stopwatch.StartNew();
         try
         {
-            using var stream = await thumbnail.OpenReadAsync().AsTask(cancellationToken);
-            var contentType = stream.ContentType ?? string.Empty;
-            if (stream.Size == 0)
-            {
-                return new CoverReadResult(null, contentType, "Thumbnail stream is empty", null, 0, stopwatch.ElapsedMilliseconds);
-            }
-
-            if (stream.Size > uint.MaxValue)
-            {
-                return new CoverReadResult(null, contentType, $"Thumbnail stream is too large ({stream.Size} bytes)", null, 0, stopwatch.ElapsedMilliseconds);
-            }
-
-            using var input = stream.GetInputStreamAt(0);
-            using var dataReader = new DataReader(input);
-            var size = (uint)stream.Size;
-            var loadedSize = await dataReader.LoadAsync(size).AsTask(cancellationToken);
-            if (loadedSize != size)
-            {
-                return new CoverReadResult(
-                    null,
-                    contentType,
-                    $"Thumbnail stream was only partially loaded ({loadedSize}/{size} bytes)",
-                    null,
-                    loadedSize,
-                    stopwatch.ElapsedMilliseconds);
-            }
-
-            var bytes = new byte[size];
-            dataReader.ReadBytes(bytes);
-            return new CoverReadResult(bytes, contentType, string.Empty, null, loadedSize, stopwatch.ElapsedMilliseconds);
+            cancellationToken.ThrowIfCancellationRequested();
+            using var stream = await thumbnail.OpenReadAsync().AsTask(cancellationToken).ConfigureAwait(false);
+            return await ReadCoverStreamAsync(stream, stream.ContentType ?? string.Empty, stopwatch, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -1529,56 +1568,67 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         }
     }
 
-    private (byte[]? Bytes, bool IsLoading) GetCoverBytes(
-        string sourceApp,
-        string title,
-        string artist,
-        string album,
-        string? songId,
-        IRandomAccessStreamReference? thumbnail,
-        DateTimeOffset nowUtc)
+    internal static async Task<CoverReadResult> ReadCoverStreamAsync(
+        IRandomAccessStream stream,
+        string contentType,
+        Stopwatch stopwatch,
+        CancellationToken cancellationToken)
     {
-        var metadataKey = CoverIdentity.FromMetadata(sourceApp, songId, title, artist, album);
-        byte[]? cachedCover;
-        var isLoading = false;
-        var thumbnailStateChanged = false;
-        var thumbnailState = thumbnail is null ? "Missing" : "Provided";
-
-        lock (_coverLock)
+        cancellationToken.ThrowIfCancellationRequested();
+        // Snapshot Size once. The player can change the stream between property reads.
+        var length = stream.Size;
+        if (length is 0 or > CoverVisualTransitionState.MaximumImageBytes)
         {
-            var trackChanged = !string.Equals(metadataKey, _lastCoverMetadataKey, StringComparison.Ordinal);
-            if (trackChanged)
-            {
-                _lastCoverMetadataKey = metadataKey;
-                _lastCoverImageBytes = null;
-                _nextMissingCoverRetryUtc = nowUtc;
-            }
+            var reason = length == 0 ? "Thumbnail stream is empty" : $"Thumbnail stream is too large ({length} bytes)";
+            return new CoverReadResult(null, contentType, reason, null, 0, stopwatch.ElapsedMilliseconds);
+        }
 
-            var thumbnailDiagnosticsKey = $"{metadataKey}|{thumbnailState}";
-            if (!string.Equals(thumbnailDiagnosticsKey, _lastCoverThumbnailDiagnosticsKey, StringComparison.Ordinal))
-            {
-                _lastCoverThumbnailDiagnosticsKey = thumbnailDiagnosticsKey;
-                thumbnailStateChanged = true;
-            }
+        var size = (uint)length;
+        using var input = stream.GetInputStreamAt(0);
+        using var dataReader = new DataReader(input);
+        var loadedSize = await dataReader.LoadAsync(size).AsTask(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (loadedSize != size)
+        {
+            return new CoverReadResult(
+                null,
+                contentType,
+                $"Thumbnail stream was only partially loaded ({loadedSize}/{size} bytes)",
+                null,
+                loadedSize,
+                stopwatch.ElapsedMilliseconds);
+        }
 
-            cachedCover = _lastCoverImageBytes;
-            var shouldRetryMissingCover = cachedCover is null && nowUtc >= _nextMissingCoverRetryUtc;
-            var isReadingCurrentCover =
-                _coverReadTask is { IsCompleted: false } &&
-                string.Equals(_coverReadMetadataKey, metadataKey, StringComparison.Ordinal);
+        var bytes = new byte[size];
+        dataReader.ReadBytes(bytes);
+        return new CoverReadResult(bytes, contentType, string.Empty, null, loadedSize, stopwatch.ElapsedMilliseconds);
+    }
 
-            if (thumbnail is not null && shouldRetryMissingCover && !isReadingCurrentCover)
-            {
-                var readSequence = Interlocked.Increment(ref _coverReadSequence);
-                _coverReadMetadataKey = metadataKey;
-                _coverReadTask = ReadCoverBytesInBackgroundAsync(metadataKey, thumbnail, readSequence);
-                _nextMissingCoverRetryUtc = DateTimeOffset.MaxValue;
-                isLoading = true;
-            }
-            else
-            {
-                isLoading = cachedCover is null && isReadingCurrentCover;
-            }
+    private (byte[]? Bytes, bool IsLoading) UpdateMetadata(
+        CachedMediaMetadata metadata,
+        IRandomAccessStreamReference? thumbnail,
+        DateTimeOffset nowUtc,
+        int revision)
+    {
+        var metadataKey = CoverIdentity.FromMetadata(
+            metadata.SourceApp, metadata.SongId, metadata.Title, metadata.Artist, metadata.Album);
+        var thumbnailState = thumbnail is null ? "Missing" : "Provided";
+        var thumbnailDiagnosticsKey = $"{metadataKey}|{thumbnailState}";
+        bool thumbnailStateChanged;
+        CancellationTokenSource? read;
+        byte[]? cachedCover;
+        bool isLoading;
+        lock (_eventGate)
+        {
+            // A selection change, disconnect or metadata event can race TryGetMediaPropertiesAsync.
+            if (_isDisposed != 0 || revision != Volatile.Read(ref _playbackRevision)) return (null, false);
+            _metadataCache = metadata;
+            _metadataRefreshRequested = false;
+            thumbnailStateChanged = _lastCoverThumbnailDiagnosticsKey != thumbnailDiagnosticsKey;
+            _lastCoverThumbnailDiagnosticsKey = thumbnailDiagnosticsKey;
+            read = _cover.Begin(metadataKey, thumbnail is not null, nowUtc);
+            cachedCover = _cover.Bytes;
+            isLoading = _cover.IsLoading;
         }
 
         if (thumbnailStateChanged)
@@ -1588,48 +1638,56 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
                 $"Thumbnail{thumbnailState} Track='{ToLogValue(metadataKey)}'");
         }
 
+        // Publish pending state before starting work, including synchronously failing reads.
+        if (read is not null)
+        {
+            _ = ReadCoverBytesInBackgroundAsync(metadataKey, thumbnail!, read);
+        }
         return (cachedCover, isLoading);
     }
 
     private async Task ReadCoverBytesInBackgroundAsync(
         string metadataKey,
         IRandomAccessStreamReference thumbnail,
-        int readSequence)
+        CancellationTokenSource request)
     {
+        using var read = request;
+        var readSequence = Interlocked.Increment(ref _coverReadSequence);
         Log.Diagnostic(
             "COVER-SMTC",
             $"ReadStarted Sequence={readSequence} Track='{ToLogValue(metadataKey)}'");
 
-        using var timeoutSource = new CancellationTokenSource(CoverReadTimeout);
-        var result = await ReadCoverBytesAsync(thumbnail, timeoutSource.Token);
-        var nowUtc = DateTimeOffset.UtcNow;
-        var isStale = false;
-
-        lock (_coverLock)
+        var stopwatch = Stopwatch.StartNew();
+        CoverReadResult result;
+        try
         {
-            if (!string.Equals(metadataKey, _lastCoverMetadataKey, StringComparison.Ordinal))
-            {
-                isStale = true;
-            }
-            else
-            {
-                _lastCoverImageBytes = result.Bytes;
-                _nextMissingCoverRetryUtc = result.Bytes is null
-                    ? nowUtc + MissingCoverRetryInterval
-                    : DateTimeOffset.MaxValue;
-            }
+            // WinRT cancellation can be advisory. Also bound how long the cache remains pending.
+            result = await ReadCoverBytesAsync(thumbnail, stopwatch, read.Token)
+                .WaitAsync(read.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex)
+        {
+            result = new CoverReadResult(null, string.Empty, ex.Message, ex, 0, stopwatch.ElapsedMilliseconds);
+        }
+
+        bool isStale;
+        byte[]? bytes;
+        lock (_eventGate)
+        {
+            isStale = !_cover.Complete(read, result.Bytes, DateTimeOffset.UtcNow);
+            bytes = _cover.Bytes;
         }
 
         if (isStale)
         {
             Log.Diagnostic(
                 "COVER-SMTC",
-                $"ReadDiscarded Sequence={readSequence} Reason='Track changed' Track='{ToLogValue(metadataKey)}' " +
+                $"ReadDiscarded Sequence={readSequence} Reason='Read superseded' Track='{ToLogValue(metadataKey)}' " +
                 $"ElapsedMs={result.ElapsedMilliseconds}");
             return;
         }
 
-        if (result.Bytes is { Length: > 0 } bytes)
+        if (bytes is { Length: > 0 })
         {
             Log.Diagnostic(
                 "COVER-SMTC",
@@ -1648,7 +1706,7 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
             $"ReadFailed Sequence={readSequence} Track='{ToLogValue(metadataKey)}' " +
             $"ContentType='{ToLogValue(result.ContentType)}' LoadedBytes={result.LoadedBytes} " +
             $"Reason='{ToLogValue(result.FailureReason)}'{exceptionText} ElapsedMs={result.ElapsedMilliseconds} " +
-            $"RetryAfterMs={(int)MissingCoverRetryInterval.TotalMilliseconds}");
+            $"RetryAfterMs={(int)SmtcCoverCache.RetryInterval.TotalMilliseconds}");
         Invalidate();
     }
 
@@ -1681,10 +1739,9 @@ public sealed class SmtcMusicSessionProvider : IMusicSessionProvider, IMediaPlay
         string Title,
         string Artist,
         string Album,
-        string? SongId,
-        IRandomAccessStreamReference? Thumbnail);
+        string? SongId);
 
-    private sealed record CoverReadResult(
+    internal sealed record CoverReadResult(
         byte[]? Bytes,
         string ContentType,
         string FailureReason,
