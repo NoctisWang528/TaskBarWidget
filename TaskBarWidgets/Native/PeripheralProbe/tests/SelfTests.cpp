@@ -164,7 +164,7 @@ void IndependentChargeTests()
         auto collect = [&](const Bytes& secondary)
         {
             calls = 0;
-            return CollectSamples(protocol, 2, failure, [&](unsigned field, unsigned round)
+            return CollectSamples(BatteryQuery(c), failure, [&](unsigned field, unsigned round)
             {
                 ++calls;
                 Check(field == (calls == 3) && round == (calls == 2), "primary validation must precede status");
@@ -183,7 +183,7 @@ void IndependentChargeTests()
         Check(!collect(status) && calls == 1, "charge reply cannot replace missing battery");
     }
     std::string failure;
-    auto crossed = CollectSamples(Protocol::MhubV2, 2, failure, [](unsigned, unsigned round)
+    auto crossed = CollectSamples(BatteryQuery(Mouse(Protocol::MhubV2)), failure, [](unsigned, unsigned round)
     {
         Reading sample; sample.percentage = 45; sample.peer = round ? "other" : "first";
         return std::optional<Reading>(sample);

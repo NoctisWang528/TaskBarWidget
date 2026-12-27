@@ -673,7 +673,7 @@ std::optional<Reading> Read(Channel& channel, yyjson_val* id, std::set<std::stri
     // Feature reports use a control transfer and need no interrupt-input queue.
     // Feature-only collections can reject ReadFile even though GetFeature works.
     if (RequiresInputDrain(query.transport) && !Drain(hid.value, c.input)) return fail("input-drain-failed");
-    return CollectSamples(c.protocol, query.samples, failure, [&](unsigned field, unsigned round)
+    return CollectSamples(query, failure, [&](unsigned field, unsigned round)
     {
         Event(id, "progress", "hid-path:v1|" + c.path);
         return Exchange(hid.value, c, field, send && (!once || !round));

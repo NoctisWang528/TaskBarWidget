@@ -510,6 +510,7 @@ Query BatteryQuery(const Candidate& c, unsigned field)
     case Protocol::MhubV2: packet(64, {0x4d, 1, 1, 0, 0, 9, 0, 0, 8}); break;
     case Protocol::Sonix:
     {
+        q.separateCharging = true;
         q.transport = Transport::Feature; packet(65, {0, 0, 8, static_cast<unsigned char>(field ? 0x83 : 0x81), 1});
         unsigned sum = std::accumulate(q.packet.begin() + 1, q.packet.begin() + 63, 0u);
         q.packet[63] = static_cast<unsigned char>(sum); q.packet[64] = static_cast<unsigned char>(sum >> 8); break;
@@ -547,7 +548,9 @@ Query BatteryQuery(const Candidate& c, unsigned field)
     case Protocol::Rainy75: packet(64,{4,0x20,0,0x1a,6,0,0,0}); break;
     case Protocol::Irok: q.transport = Transport::Feature; packet(65,{0,0xf7}); q.packet[8] = 8; break;
     case Protocol::Langtu: packet(65,{0,0xaa,0x55,0xcc,0x33,0x0e}); break;
-    case Protocol::Pelta: packet(64,{0xcc,0x12,static_cast<unsigned char>(field?8:7)}); break;
+    case Protocol::Pelta:
+        q.separateCharging = true;
+        packet(64,{0xcc,0x12,static_cast<unsigned char>(field?8:7)}); break;
     case Protocol::Hidpp: q.transport = Transport::Hidpp; break;
     case Protocol::Standard: q.transport = Transport::Standard; break;
     default: q.transport = Transport::Passive; break;
@@ -560,11 +563,11 @@ static bool Prefix(const Bytes& b, std::initializer_list<unsigned char> prefix)
 }
 static unsigned U16(const Bytes& b, unsigned offset) { return b[offset] | (unsigned(b[offset + 1]) << 8); }
 static Reading Sleep() { Reading r; r.state = "sleeping"; return r; }
-std::optional<Reading> CollectSamples(Protocol protocol, unsigned samples, std::string& failure,
+std::optional<Reading> CollectSamples(const Query& query, std::string& failure,
     const std::function<std::optional<Reading>(unsigned field, unsigned round)>& exchange)
 {
     std::optional<Reading> result;
-    for (unsigned round = 0; round < samples; ++round)
+    for (unsigned round = 0; round < query.samples; ++round)
     {
         auto next = exchange(0, round);
         if (!next || next->state == "sleeping") return next;
@@ -575,9 +578,8 @@ std::optional<Reading> CollectSamples(Protocol protocol, unsigned samples, std::
         }
         result = std::move(next);
     }
-    // Sonix and Pelta report charging on a separate register. Its reply
-    // cannot supply a percentage or invalidate the primary measurement.
-    if (result && (protocol == Protocol::Sonix || protocol == Protocol::Pelta))
+    // An optional status reply cannot supply the primary measurement or erase it.
+    if (result && query.separateCharging)
         if (auto charge = exchange(1, 0)) result->charging = charge->charging;
     return result;
 }

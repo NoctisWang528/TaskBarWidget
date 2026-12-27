@@ -517,10 +517,12 @@ std::optional<InputCollection> CloudInput(const Candidate& c,const std::function
 template<class Exchange>
 std::optional<Reading> Cloud3sSample(Exchange exchange)
 {
-    auto battery=exchange(6);
-    if(!battery||!battery->percentage)return {};
-    if(auto status=exchange(0x48))battery->charging=status->charging;
-    return battery;
+    Query query;
+    query.separateCharging=true;
+    std::string failure;
+    return CollectSamples(query,failure,[&](unsigned field,unsigned){
+        return exchange(field?0x48u:6u);
+    });
 }
 
 enum class FlightResult { Continue, Complete, Retry, Offline, Invalid };
@@ -641,6 +643,13 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
     {split=CloudInput(c,progress);if(!split)return {};}
     Session io{device.h,split?split->device->h:device.h,c,progress,deadline};if(!io.Alive())return {};const auto& p=c.adapter;
     if(p=="ikf")return IkfRead(io);
+    if(p=="cloud3s")
+    {
+        return Cloud3sSample([&](unsigned command)->std::optional<Reading>{
+            if(!io.Alive()||Container(split->candidate.path)!=c.physical||Container(c.path)!=c.physical)return {};
+            return io.Exchange(command);
+        });
+    }
     if(p=="sony_b0"||p=="sony_ds4"||p=="sony_dualsense"||p=="eightbitdo_input"||p=="amazon_luna"||
         p=="hori_steam"||p=="hhl_sinput"||p=="jbl910"||p=="aula_g9"||p=="nintendo_bt")
     {
@@ -690,11 +699,6 @@ std::optional<Reading> Read(const Candidate& c,const std::function<void()>& prog
         {if(!io.Send(Request(c),true))return {};Sleep(p=="blackshark2020"?100:80);result=io.Wait([&](const Bytes& b){return DecodeBattery(c,b);},500,true,p=="blackshark2020"?255:0,p=="blackshark2020"?64:91);}
         else if(p=="cloud_flight2")
         {auto link=FlightExchange(io,0x52);if(!link||link->state!="online")return link;result=FlightExchange(io,0x50);}
-        else if(p=="cloud3s")
-        {
-            if(Container(split->candidate.path)!=c.physical||Container(c.path)!=c.physical)return {};
-            result=Cloud3sSample([&](unsigned command){return io.Exchange(command);});
-        }
         else if(p=="moondrop_gm"||p=="blackshark_v2_hs"||(p=="blackshark_v3_pro"&&c.pid==0x101b))
         {
             unsigned link=p=="moondrop_gm"?0x31:0x20,battery=p=="moondrop_gm"?0x27:0x21;
@@ -808,19 +812,21 @@ void OfflineSelfTests()
     c=candidate("cloud3s");
     {
         const Bytes level{12,2,3,1,0,6,87},active{12,2,3,1,0,0x48,1};
-        auto replay=[&](const Bytes& primary,const Bytes& secondary)
+        auto replay=[&](const Bytes& primary,const Bytes& secondary,bool loseSecond=false)
         {
             unsigned calls=0;
             auto sample=Cloud3sSample([&](unsigned command)->std::optional<Reading>{
                 ++calls;
-                check(command==(calls==1?6u:0x48u),"Cloud III S query order");
-                const auto& frame=calls==1?primary:secondary;
+                check(command==(calls<=2?6u:0x48u),"Cloud III S query order");
+                if(loseSecond&&calls==2)return {};
+                const auto& frame=calls<=2?primary:secondary;
                 if(frame.empty())return {}; // Exchange timeout
                 return DecodeBattery(c,frame,command);
             });
-            check(calls==(sample?2u:1u),"Cloud III S query count");
+            check(calls==(sample?3u:loseSecond?2u:1u),"Cloud III S query count");
             return sample;
         };
+        check(!replay(level,active,true),"Cloud III S missing confirmation still queried charge");
         auto sample=replay(level,active);
         check(sample&&sample->percentage==87&&sample->charging==true,"Cloud III S charging");
         sample=replay(level,Packet(64,{12,2,3,1,0,0x48,2}));
