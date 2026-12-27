@@ -101,8 +101,17 @@ public sealed partial class SettingsWindow
         window.MicaPreviewChanged += OnPreview;
         T? Find<T>(string id) where T : FrameworkElement => VisualTree.Walk(window._page, includeRoot: false).OfType<T>()
             .SingleOrDefault(element => Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(element) == id);
+        void CheckGlassPercent(int percent)
+        {
+            var slider = Find<Slider>("setting-cardGlassBlur");
+            if (slider is null || slider.Value != percent || !Equals(slider.Header, $"透明 — 模糊 · {percent}%"))
+                throw new InvalidOperationException($"Glass slider and its visible percentage must agree at {percent}%.");
+        }
         try
         {
+            window._media.SetNode("cardGlassBlur", null);
+            window._media.Set("toolWindowTheme", "Light");
+            window.ApplyTheme();
             window.NavigateTo("quickCards");
             foreach (var id in new[] { "LiquidGlass", "Solid", "Mica" })
             {
@@ -115,7 +124,17 @@ public sealed partial class SettingsWindow
                     throw new InvalidOperationException("Material-specific controls were not disclosed correctly.");
                 if (glass is not null && id == "LiquidGlass")
                 {
+                    CheckGlassPercent(35);
+                    foreach (var (value, percent) in new[] { (0d, 0), (1d, 100), (0.456, 46) })
+                    {
+                        window._media.Set("cardGlassBlur", value);
+                        window.RefreshSettingControls();
+                        CheckGlassPercent(percent);
+                        if (window.DraftCardGlassBlur != value)
+                            throw new InvalidOperationException("Slider readback rounded the unedited glass draft.");
+                    }
                     glass.Value = 72;
+                    CheckGlassPercent(72);
                     await window.DrainDispatcherAsync();
                     if (window.DraftCardGlassBlur != 0.72 ||
                         lastPreview?.Preview is not { Material: "LiquidGlass", GlassBlur: 0.72 })
@@ -143,6 +162,7 @@ public sealed partial class SettingsWindow
             }
             var blurInContrast = Find<Slider>("setting-cardGlassBlur")!;
             if (!blurInContrast.IsEnabled) throw new InvalidOperationException("High contrast disabled glass draft editing.");
+            CheckGlassPercent(72);
             blurInContrast.Value = 63;
             await window.DrainDispatcherAsync();
             if (lastPreview?.Preview is not { Material: "LiquidGlass", GlassBlur: 0.63 })
@@ -150,6 +170,7 @@ public sealed partial class SettingsWindow
 
             window._media.Set("toolWindowTheme", "Dark");
             window.ApplyTheme();
+            CheckGlassPercent(63);
             window.OnConnectionChanged(false);
             await window.DrainDispatcherAsync();
             if (!window._notice.IsOpen || window._notice.Message != DisconnectedNotice)
@@ -174,6 +195,7 @@ public sealed partial class SettingsWindow
             if (lastPreview?.Preview is not null || window.ActiveMicaPreview is not null)
                 throw new InvalidOperationException("Reconnect outside card settings activated material preview.");
             window.NavigateTo("quickCards");
+            CheckGlassPercent(63);
             if (window.DraftCardGlassBlur != 0.63)
                 throw new InvalidOperationException("Switching materials lost the glass draft.");
         }
@@ -190,6 +212,7 @@ public sealed partial class SettingsWindow
         }
 
         return new { materialSpecificControls = true, glassAdjustmentPreview = true,
+            glassPercentReadback = true, sharedGlassPercentAcrossThemes = true,
             highContrastDraftPreview = true, highContrastMicaDisabled = true,
             reconnectRestoresDraftAndTheme = true, leaveResetsPreview = true,
             reconnectOutsidePageDoesNotActivate = true, draftPreserved = true,

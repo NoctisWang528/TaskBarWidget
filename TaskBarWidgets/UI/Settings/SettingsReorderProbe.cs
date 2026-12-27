@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using TaskBarWidgets.UI.Settings;
+using VirtualKey = Windows.System.VirtualKey;
 
 namespace TaskBarWidgets.UI;
 
@@ -115,6 +116,18 @@ public sealed partial class SettingsWindow
             await Task.Delay(120);
             await UiLayoutProbe.CaptureAsync(window._root, Path.Combine(AppContext.BaseDirectory, "..", "ui-layout-check",
                 "settings-card-animation.png"));
+            var mode = VisualTree.Walk(window._page).OfType<ComboBox>().Single(control =>
+                AutomationProperties.GetAutomationId(control) == "setting-quickCardResourceMode");
+            mode.SelectedIndex = 1;
+            if (!AutomationProperties.GetHelpText(mode).Contains("10 分钟") ||
+                window._media.Text("quickCardResourceMode") != "OnDemand")
+                throw new InvalidOperationException("The on-demand description did not follow the selected mode.");
+            window.RefreshSettingControls();
+            window._media.Set("quickCardResourceMode", "Resident");
+            window.RefreshSettingControls();
+            if (mode.SelectedIndex != 0 || !AutomationProperties.GetHelpText(mode).Contains("保留卡片窗口") ||
+                AutomationProperties.GetHelpText(mode).Contains("10 分钟"))
+                throw new InvalidOperationException("Resource mode readback left stale window-release guidance.");
             await window.ProbeColumnWidthsAsync();
             var firstCard = window._cardOrderCells[0].Cell.TransformToVisual(window._pageScroll)
                 .TransformPoint(new Windows.Foundation.Point());
@@ -200,8 +213,7 @@ public sealed partial class SettingsWindow
             pointer.StartPreview(sameRow, new Windows.Foundation.Point(first.X + 8, first.Y + 8),
                 new TextBlock { Text = id });
             window.MoveQuickCardDrag(id, new Windows.Foundation.Point(end.X + 5, end.Y + 4));
-            window.MoveQuickCardWithinColumn(id, 1, 1);
-            if (pointer.GhostVisible || pointer.InsertionVisibility == Visibility.Visible ||
+            if (!window.HandleQuickCardKey(id, 1, VirtualKey.Down, true) || pointer.GhostVisible || pointer.InsertionVisibility == Visibility.Visible ||
                 window.QuickCardLayout().Right[1] != id || window.PageRenderCount != beforeDrop)
                 throw new InvalidOperationException("Keyboard moves after a column change must preserve the editor.");
 
@@ -218,7 +230,7 @@ public sealed partial class SettingsWindow
                 stableAnimatedTargets = true, horizontalScroll = true, keyboardInterrupt = true,
                 sourceCommit = true, sourceRollback = true, adaptiveColumns = true,
                 outsideReleaseCanceled = true,
-                animationSettingsDraft = true
+                animationSettingsDraft = true, resourceModeDescription = true, stackedColumnKeyboardMove = true
             };
         }
         finally
@@ -250,6 +262,37 @@ public sealed partial class SettingsWindow
                 if (!separated || a.Width < 258 || b.Width < 258 || PageRenderCount != renders)
                     throw new InvalidOperationException($"Adaptive card columns overlap at {width} DIP.");
             }
+
+            // Columns are stacked at 512 DIP but still represent the left and right card lanes.
+            var (beforeLeft, beforeRight) = QuickCardLayout();
+            var id = beforeLeft[^1];
+            var cell = _cardOrderCells.Single(item => Equals(item.Cell.Tag, id)).Cell;
+            var more = VisualTree.Walk(cell).OfType<Button>().Single(button => button.Flyout is MenuFlyout);
+            var menu = (MenuFlyout)more.Flyout;
+            var across = menu.Items.OfType<MenuFlyoutItem>().Single(item => item.Text == "移到右列末尾");
+            var focused = more.Focus(FocusState.Keyboard);
+            HandleQuickCardKey(beforeLeft[0], 0, VirtualKey.Left, true);
+            if (!QuickCardLayout().Left.SequenceEqual(beforeLeft) || HandleQuickCardKey(id, 0, VirtualKey.Right, false) ||
+                !HandleQuickCardKey(id, 0, VirtualKey.Right, true))
+                throw new InvalidOperationException("Only Alt+Right should move a card to the right.");
+            await DrainDispatcherAsync();
+            _root.UpdateLayout();
+            var (afterLeft, afterRight) = QuickCardLayout();
+            if (!afterRight.SequenceEqual(beforeRight.Append(id)) || !afterLeft.SequenceEqual(beforeLeft.SkipLast(1)))
+                throw new InvalidOperationException("Alt+Right did not append the card to the other column.");
+            if (!_cardOrderCells.Any(item => item.Column == 1 && item.Slot == beforeRight.Count && ReferenceEquals(item.Cell, cell)))
+                throw new InvalidOperationException("Column move replaced the existing row.");
+            if (across.Text != "移到左列末尾")
+                throw new InvalidOperationException("Column move left a stale menu direction.");
+            if (focused && more.FocusState == FocusState.Unfocused)
+                throw new InvalidOperationException($"Column move lost keyboard focus (loaded={more.IsLoaded}, active={Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(_root.XamlRoot)?.GetType().Name}).");
+            if (!HandleQuickCardKey(id, 1, VirtualKey.Left, true))
+                throw new InvalidOperationException("Alt+Left was not handled.");
+            await DrainDispatcherAsync();
+            var restored = QuickCardLayout();
+            if (!restored.Left.SequenceEqual(beforeLeft) || !restored.Right.SequenceEqual(beforeRight) ||
+                across.Text != "移到右列末尾" || PageRenderCount != renders)
+                throw new InvalidOperationException("Moving back to the stacked left column did not preserve the editor.");
         }
         finally
         {

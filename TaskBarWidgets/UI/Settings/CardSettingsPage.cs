@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using TaskBarWidgets.UI.Cards;
 using TaskBarWidgets.UI.Settings;
+using VirtualKey = Windows.System.VirtualKey;
 
 namespace TaskBarWidgets.UI;
 
@@ -146,13 +147,8 @@ public sealed partial class SettingsWindow
         material.Children.Add(ResponsiveFields([font, materialPicker]));
         if (_fontOptions.Count == 0) material.Children.Add(Copy("字体列表不可用，可直接输入已安装的字体名称。"));
         var glass = new StackPanel { Spacing = 10 };
-        var blur = new Slider { Header = "透明 — 模糊", Minimum = 0, Maximum = 100, StepFrequency = 1, Value = DraftCardGlassBlur * 100, HorizontalAlignment = HorizontalAlignment.Stretch };
-        AutomationProperties.SetName(blur, "液态玻璃透明到模糊");
-        AutomationProperties.SetAutomationId(blur, "setting-cardGlassBlur");
-        blur.ValueChanged += (_, _) => { if (_refreshingControls) return; _media.Set("cardGlassBlur", blur.Value / 100); Changed(); PreviewCardMica(DraftCardMicaTuning); };
-        RegisterSettingReadback(blur, _media, "cardGlassBlur", () => blur.Value = DraftCardGlassBlur * 100);
-        glass.Children.Add(blur);
-        glass.Children.Add(Copy("浅色和深色共用模糊度。若截图或录屏中看不到卡片，可改用 Mica 或纯色。"));
+        glass.Children.Add(MaterialSlider("液态玻璃透明到模糊", "cardGlassBlur", "透明 — 模糊"));
+        glass.Children.Add(Copy("浅色和深色共用此值，默认 35%。若截图或录屏中看不到卡片，可改用 Mica 或纯色。"));
         material.Children.Add(glass);
         AutomationProperties.SetAutomationId(material, "section-cardMica");
         if (CanPreviewCardMaterial) ActivateCardMicaPreview(DraftCardMicaTuning);
@@ -164,18 +160,20 @@ public sealed partial class SettingsWindow
         mica.Children.Add(Copy("Mica 从壁纸取色，不透出后方窗口。切换界面主题可预览另一组参数。"));
         var vivid = SettingsToggle.Compact(DraftCardMicaVivid, "自定义 Mica", "setting-cardMicaVivid");
         mica.Children.Add(SettingsToggle.WithLabel("自定义 Mica", "关闭后使用系统默认效果，保留以下参数。", vivid));
-        Slider MicaSlider(string name, string key)
+        Slider MaterialSlider(string name, string key, string label)
         {
+            double ReadPercent() => Math.Round((key == "cardGlassBlur"
+                ? DraftCardGlassBlur : _media.Number(key, DefaultMicaValue(key))) * 100);
             var slider = new Slider
             {
                 Minimum = 0, Maximum = 100, StepFrequency = 1,
                 SnapsTo = SliderSnapsTo.StepValues, IsThumbToolTipEnabled = true,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                Value = Math.Round(_media.Number(key, DefaultMicaValue(key)) * 100)
+                Value = ReadPercent()
             };
             AutomationProperties.SetName(slider, name);
             AutomationProperties.SetAutomationId(slider, "setting-" + key);
-            void UpdateLabel() => slider.Header = $"{(key.Contains("Luminosity") ? "明暗调和" : "中性色遮罩")} · {slider.Value:0}%";
+            void UpdateLabel() => slider.Header = $"{label} · {slider.Value:0}%";
             UpdateLabel();
             slider.ValueChanged += (_, _) => {
                 UpdateLabel();
@@ -184,15 +182,15 @@ public sealed partial class SettingsWindow
                 _media.Set(key, slider.Value / 100); Changed(); PreviewCardMica(DraftCardMicaTuning);
             };
             RegisterSettingReadback(slider, _media, key, () => {
-                slider.Value = Math.Round(_media.Number(key, DefaultMicaValue(key)) * 100);
+                slider.Value = ReadPercent();
                 UpdateLabel();
             });
             return slider;
         }
-        var lightTint = MicaSlider("浅色模式卡片 Mica 中性色遮罩", "cardMicaTintOpacity");
-        var lightLuminosity = MicaSlider("浅色模式卡片 Mica 明暗调和", "cardMicaLuminosityOpacity");
-        var darkTint = MicaSlider("深色模式卡片 Mica 中性色遮罩", "cardMicaDarkTintOpacity");
-        var darkLuminosity = MicaSlider("深色模式卡片 Mica 明暗调和", "cardMicaDarkLuminosityOpacity");
+        var lightTint = MaterialSlider("浅色模式卡片 Mica 中性色遮罩", "cardMicaTintOpacity", "中性色遮罩");
+        var lightLuminosity = MaterialSlider("浅色模式卡片 Mica 明暗调和", "cardMicaLuminosityOpacity", "明暗调和");
+        var darkTint = MaterialSlider("深色模式卡片 Mica 中性色遮罩", "cardMicaDarkTintOpacity", "中性色遮罩");
+        var darkLuminosity = MaterialSlider("深色模式卡片 Mica 明暗调和", "cardMicaDarkLuminosityOpacity", "明暗调和");
         mica.Children.Add(ResponsiveFields([
             CardColumn("浅色模式", lightTint, lightLuminosity),
             CardColumn("深色模式", darkTint, darkLuminosity)
@@ -230,7 +228,7 @@ public sealed partial class SettingsWindow
 
     private void RenderQuickCardOrder()
     {
-        var section = Section("显示与排列", "拖动手柄可排序或换列，Alt + ↑ / ↓ 可在本列排序。关闭卡片后保留位置。");
+        var section = Section("显示与排列", "拖动手柄或按 Alt + 方向键排序、换列。关闭卡片后保留位置。");
         var list = new Grid { ColumnSpacing = 10, Tag = "quick-card-columns" };
         list.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         list.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -262,7 +260,12 @@ public sealed partial class SettingsWindow
         void RefreshOrder()
         {
             var focused = _root.XamlRoot is null ? null : FocusManager.GetFocusedElement(_root.XamlRoot) as Control;
+            // The flyout item owns focus until the menu closes. Follow its row's button across the move.
+            if (focused is MenuFlyoutItem item)
+                focused = cells.Values.Select(cell => cell.More).FirstOrDefault(button =>
+                    button.Flyout is MenuFlyout menu && menu.Items.Contains(item));
             var restoreFocus = focused is not null && _cardOrderCells.Any(cell => cell.Cell.Child is Grid row && row.Children.Contains(focused));
+            var restoreState = focused?.FocusState == FocusState.Keyboard ? FocusState.Keyboard : FocusState.Programmatic;
             _cardOrderCells.Clear();
             var (left, right) = QuickCardLayout();
             foreach (var (columnIds, column) in new[] { (left, 0), (right, 1) })
@@ -282,7 +285,14 @@ public sealed partial class SettingsWindow
                 _cardOrderCells.Add((empty[column], column, columnIds.Count));
             }
             if (restoreFocus)
-                DispatcherQueue.TryEnqueue(() => { if (!_closed && focused!.IsLoaded) focused.Focus(FocusState.Programmatic); });
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_closed || !list.IsLoaded || _currentPage != "quickCards") return;
+                    // The row is detached and inserted in a different panel. Complete
+                    // layout before asking XAML to restore keyboard focus on it.
+                    list.UpdateLayout();
+                    if (focused!.XamlRoot == list.XamlRoot) focused.Focus(restoreState);
+                });
         }
         RefreshOrder();
         RegisterReadback(list, () => new JsonArray(_media.Get("quickCardOrder"), _media.Get("quickCardColumns")).ToJsonString(), RefreshOrder);
@@ -305,7 +315,7 @@ public sealed partial class SettingsWindow
 
     private void RenderQuickCardMotion()
     {
-        var motion = Section("进出动画");
+        var motion = Section("动画与帧率");
         double ReadAnimationSpeed() => Math.Clamp(_media.Number("quickCardAnimationSpeedPercent", QuickCards.DefaultSpeed),
             QuickCards.MinimumSpeed, QuickCards.MaximumSpeed);
         var speed = new Slider
@@ -352,33 +362,40 @@ public sealed partial class SettingsWindow
         speedField.Children.Add(Copy("0.5× 至 3×，默认 1.5×。系统关闭动画时，卡片立即显示或隐藏。", 13));
         var frameRateField = new StackPanel { Spacing = 6 };
         frameRateField.Children.Add(frameRate);
-        frameRateField.Children.Add(Copy("目标帧率也控制实时液态玻璃的背景采样频率。高帧率更流畅，也更耗资源。实际帧率受屏幕和系统负载影响。", 13));
+        frameRateField.Children.Add(Copy("目标帧率也影响液态玻璃的采样频率。帧率越高，画面越流畅，资源占用通常也越高。", 13));
         motion.Children.Add(ResponsiveFields([speedField, frameRateField]));
     }
 
     private void RenderQuickCardResources()
     {
-        var performance = Section("后台资源", "两种模式都会在启动时静默预加载一次卡片。");
+        var performance = Section("后台资源", "启动时预加载卡片。两种模式在收起后都停止采集玻璃背景，持续隐藏 30 秒后释放采集纹理池和跨 GPU 缓存。");
         var modes = new[] { "Resident", "OnDemand" };
         var mode = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0, VerticalAlignment = VerticalAlignment.Top };
         mode.Items.Add("常驻（优先速度）");
         mode.Items.Add("按需（优先内存）");
-        mode.SelectedIndex = Array.IndexOf(modes, _media.Text("quickCardResourceMode", "Resident")) is var selected && selected >= 0 ? selected : 0;
+        int ReadModeIndex() => Math.Max(0, Array.IndexOf(modes, _media.Text("quickCardResourceMode", "Resident")));
+        mode.SelectedIndex = ReadModeIndex();
+        var details = Copy("", 13);
+        details.VerticalAlignment = VerticalAlignment.Center;
+        void UpdateDetails()
+        {
+            details.Text = mode.SelectedIndex == 1
+                ? "收起后停止绘制，持续隐藏 10 分钟后释放绘制资源和窗口。"
+                : "收起后保留卡片窗口，再次打开更快。";
+            AutomationProperties.SetHelpText(mode, details.Text);
+        }
+        UpdateDetails();
         AutomationProperties.SetName(mode, "后台资源模式");
         AutomationProperties.SetAutomationId(mode, "setting-quickCardResourceMode");
         mode.SelectionChanged += (_, _) =>
         {
-            if (_refreshingControls || mode.SelectedIndex < 0) return;
+            if (mode.SelectedIndex < 0) return;
+            UpdateDetails();
+            if (_refreshingControls) return;
             _media.Set("quickCardResourceMode", modes[mode.SelectedIndex]);
             Changed();
         };
-        RegisterSettingReadback(mode, _media, "quickCardResourceMode", () => {
-            var index = Array.IndexOf(modes, _media.Text("quickCardResourceMode", "Resident"));
-            mode.SelectedIndex = index >= 0 ? index : 0;
-        });
-        var details = new StackPanel { Spacing = 4 };
-        details.Children.Add(Copy("常驻模式在卡片隐藏时继续更新画面，不播放动画。", 13));
-        details.Children.Add(Copy("按需模式在隐藏时停止绘制，闲置 10 分钟后释放窗口和绘图缓存，再次打开时重新加载。", 13));
+        RegisterSettingReadback(mode, _media, "quickCardResourceMode", () => mode.SelectedIndex = ReadModeIndex());
         performance.Children.Add(ResponsiveFields([mode, details]));
     }
 
@@ -394,7 +411,7 @@ public sealed partial class SettingsWindow
         RenderWeatherSettings();
     }
 
-    private sealed record QuickCardRow(Border Surface, ToggleSwitch Enabled, Action<int, int, int> UpdatePosition);
+    private sealed record QuickCardRow(Border Surface, ToggleSwitch Enabled, Button More, Action<int, int, int> UpdatePosition);
 
     private QuickCardRow BuildQuickCardCell(string id)
     {
@@ -419,7 +436,7 @@ public sealed partial class SettingsWindow
             Tag = "card:" + id
         };
         AutomationProperties.SetAutomationId(handle, "quick-card-handle-" + id);
-        ToolTipService.SetToolTip(handle, "拖动调整卡片顺序；Alt + ↑ / ↓ 在本列内调整");
+        ToolTipService.SetToolTip(handle, "拖动排序或换列。Alt + ↑ / ↓ 上下移动，Alt + ← / → 换列");
         handle.StartPointerDrag = (source, args) => StartQuickCardPointerDrag(source, id, args, surface);
         AddCardRow(row, handle, 0);
 
@@ -435,36 +452,33 @@ public sealed partial class SettingsWindow
         var position = new TextBlock
         {
             FontSize = 12,
-            Opacity = .72,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1
         };
-        labels.Children.Add(position);
+        labels.Children.Add(UiThemeStyles.Apply(position, "CardTextSecondary"));
         AddCardRow(row, labels, 1);
 
         var enabled = SettingsToggle.Compact(QuickCardEnabled(id), "启用" + definition.Label,
             "quick-card-enabled-" + id, changed: value => ToggleQuickCard(id, value));
-        void MoveWithKeyboard(object sender, KeyRoutedEventArgs args)
+        // Handle Alt+arrows before the focused toggle can consume a direction key.
+        row.PreviewKeyDown += (_, args) =>
         {
-            if ((InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Menu) & Windows.UI.Core.CoreVirtualKeyStates.Down) == 0)
-                return;
-            var direction = args.Key switch { Windows.System.VirtualKey.Up => -1, Windows.System.VirtualKey.Down => 1, _ => 0 };
-            if (direction == 0) return;
-            MoveQuickCardWithinColumn(id, column, direction);
-            args.Handled = true;
-        }
-        handle.KeyDown += MoveWithKeyboard;
-        enabled.KeyDown += MoveWithKeyboard;
+            var alt = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+            if (HandleQuickCardKey(id, column, args.Key, alt)) args.Handled = true;
+        };
         AddCardRow(row, enabled, 2);
 
         var menu = ThemeFlyout(new MenuFlyout());
-        var up = new MenuFlyoutItem { Text = "提高优先级" };
-        var down = new MenuFlyoutItem { Text = "降低优先级" };
+        var up = new MenuFlyoutItem { Text = "上移", KeyboardAcceleratorTextOverride = "Alt + ↑" };
+        var down = new MenuFlyoutItem { Text = "下移", KeyboardAcceleratorTextOverride = "Alt + ↓" };
+        var across = new MenuFlyoutItem();
         up.Click += (_, _) => MoveQuickCardWithinColumn(id, column, -1);
         down.Click += (_, _) => MoveQuickCardWithinColumn(id, column, 1);
+        across.Click += (_, _) => MoveQuickCardToColumnEnd(id, 1 - column);
         menu.Items.Add(up);
         menu.Items.Add(down);
+        menu.Items.Add(across);
         var more = new Button
         {
             Content = new FontIcon { Glyph = "\uE712", FontSize = 16 },
@@ -476,6 +490,7 @@ public sealed partial class SettingsWindow
         };
         AutomationProperties.SetAutomationId(more, "quick-card-more-" + id);
         AutomationProperties.SetName(more, definition.Label + "的更多操作");
+        ToolTipService.SetToolTip(more, "更多操作");
         AddCardRow(row, more, 3);
 
         surface = UiThemeStyles.Apply(new Border
@@ -489,26 +504,27 @@ public sealed partial class SettingsWindow
         }, "SettingsSourceSurface");
         AutomationProperties.SetAutomationId(surface, "quick-card-row-" + id);
         surface.ContextFlyout = menu;
-        return new QuickCardRow(surface, enabled, (lane, slot, count) =>
+        return new QuickCardRow(surface, enabled, more, (lane, slot, count) =>
         {
             column = lane;
             position.Text = $"{(lane == 0 ? "左列" : "右列")} · 第 {slot + 1} 位";
-            AutomationProperties.SetName(handle, $"{definition.Label}，{position.Text}，拖动排序，Alt 加上下方向键调整");
+            AutomationProperties.SetName(handle, $"{definition.Label}，{position.Text}，Alt 加上下键排序，Alt 加左右键移到另一列末尾");
             up.IsEnabled = slot > 0;
             down.IsEnabled = slot + 1 < count;
+            across.Text = lane == 0 ? "移到右列末尾" : "移到左列末尾";
+            across.KeyboardAcceleratorTextOverride = lane == 0 ? "Alt + →" : "Alt + ←";
         });
     }
 
     private Border BuildQuickCardEmptyCell(int column) => UiThemeStyles.Apply(new Border
     {
-        Child = new TextBlock
+        Child = UiThemeStyles.Apply(new TextBlock
         {
-            Text = "拖到这里",
+            Text = column == 0 ? "拖到左列末尾" : "拖到右列末尾",
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Opacity = .55,
             FontSize = 12
-        },
+        }, "CardTextSecondary"),
         MinHeight = 64,
         CornerRadius = new CornerRadius(6),
         BorderThickness = new Thickness(1),
@@ -516,6 +532,32 @@ public sealed partial class SettingsWindow
         HorizontalAlignment = HorizontalAlignment.Stretch,
         Tag = "quick-card-empty:" + column
     }, "SettingsDropPlaceholder");
+
+    private bool HandleQuickCardKey(string id, int column, VirtualKey key, bool alt)
+    {
+        if (!alt) return false;
+        switch (key)
+        {
+            case VirtualKey.Up:
+            case VirtualKey.Down:
+                MoveQuickCardWithinColumn(id, column, key == VirtualKey.Up ? -1 : 1);
+                break;
+            case VirtualKey.Left:
+            case VirtualKey.Right:
+                var target = key == VirtualKey.Left ? 0 : 1;
+                if (target != column) MoveQuickCardToColumnEnd(id, target);
+                break;
+            default:
+                return false;
+        }
+        return true;
+    }
+
+    private void MoveQuickCardToColumnEnd(string id, int column)
+    {
+        CancelReorder();
+        CommitQuickCardMove(id, column, int.MaxValue);
+    }
 
     private void MoveQuickCardWithinColumn(string id, int column, int direction)
     {
@@ -597,6 +639,11 @@ public sealed partial class SettingsWindow
     private void FinishQuickCardDrag(string id, Windows.Foundation.Point point)
     {
         if (_busy || FindQuickCardDropTarget(point) is not { Column: var column, Gap: var gap }) return;
+        CommitQuickCardMove(id, column, gap);
+    }
+
+    private void CommitQuickCardMove(string id, int column, int gap)
+    {
         var (left, right) = QuickCardLayout();
         var moved = MoveQuickCardToGap(left, right, id, column, gap);
         if (moved.Left.SequenceEqual(left) && moved.Right.SequenceEqual(right)) return;
