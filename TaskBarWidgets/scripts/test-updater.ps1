@@ -274,7 +274,7 @@ function New-BridgeCase([string]$CaseName, [string]$LegacyDirectory, [string]$Pr
     New-Item -ItemType Directory -Path $final -Force | Out-Null
     foreach($name in @('TaskBarWidgets.exe','OpenHardwareMonitorApi.dll')) { Copy-Item -LiteralPath (Join-Path $case.stage $name) -Destination (Join-Path $final $name) }
     Copy-Item -LiteralPath $testUpdater -Destination (Join-Path $final 'TaskBarWidgets.Updater.exe')
-    foreach($name in @('TaskBarWidgets.PeripheralProbe.exe','peripheral-compatibility.csv','peripheral-compatibility.json','外设电量.md','Dependencies/HeadsetControl/headsetcontrol.exe')) {
+    foreach($name in @('TaskBarWidgets.PeripheralProbe.exe','peripheral-compatibility.csv','peripheral-compatibility.json','UI/peripheral-compatibility.html','外设电量.md','Dependencies/HeadsetControl/headsetcontrol.exe')) {
         $path=Join-Path $final $name;New-Item -ItemType Directory -Path (Split-Path $path) -Force | Out-Null
         [IO.File]::WriteAllText($path,'isolated fixture payload')
     }
@@ -335,6 +335,7 @@ function Wait-Bridge($Case, [string]$Expected) {
 function Assert-BridgeSuccess($Case) {
     Check ((Get-FileHash -LiteralPath (Join-Path $Case.install 'app-files.json')).Hash -eq (Get-FileHash -LiteralPath (Join-Path $Case.final 'app-files.json')).Hash) 'Installed final inventory differs from the real ROOT payload.'
     Check (Test-Path -LiteralPath (Join-Path $Case.install 'TaskBarWidgets.PeripheralProbe.exe')) 'Peripheral probe is not at installation ROOT.'
+    Check (([IO.File]::ReadAllText((Join-Path $Case.install 'UI/peripheral-compatibility.html'))) -eq 'isolated fixture payload') 'The offline peripheral index was lost during the update.'
     Check (Test-Path -LiteralPath (Join-Path $Case.install 'Dependencies/HeadsetControl/headsetcontrol.exe')) 'Dependencies ROOT layout was not retained.'
     Check (-not @(Get-ChildItem -LiteralPath (Join-Path $Case.install 'Media/UpgradePayload') -File).Count) 'Transport payload files survived final installation.'
     Check (([IO.File]::ReadAllText((Join-Path $Case.work 'backup/program/OpenHardwareMonitorApi.dll'))) -eq 'old program') 'Bridge replaced the ORIGINAL backup with an intermediate version.'

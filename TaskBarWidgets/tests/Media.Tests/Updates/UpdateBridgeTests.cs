@@ -21,6 +21,7 @@ public sealed class UpdateBridgeTests
         Assert.False(File.Exists(Path.Combine(prepared.StageRoot, "TaskBarWidgets.PeripheralProbe.exe")));
         Assert.True(File.Exists(Path.Combine(prepared.StageRoot, "Media/UpgradePayload/manifest.json")));
         Assert.Equal("bridge helper", File.ReadAllText(Path.Combine(prepared.StageRoot, "TaskBarWidgets.exe")));
+        Assert.Equal("offline lookup", File.ReadAllText(Path.Combine(prepared.StageRoot, "UI/peripheral-compatibility.html")));
         Assert.False(Directory.Exists(Path.Combine(package.Root, "installation")));
     }
 
@@ -58,6 +59,7 @@ public sealed class UpdateBridgeTests
     [InlineData("TaskBarWidgets.PeripheralProbe.exe")]
     [InlineData("peripheral-compatibility.csv")]
     [InlineData("peripheral-compatibility.json")]
+    [InlineData("UI/peripheral-compatibility.html")]
     [InlineData("外设电量.md")]
     [InlineData("Dependencies/HeadsetControl/headsetcontrol.exe")]
     [InlineData("Dependencies/HeadsetControl/HeadsetControl-4.1.0-source.zip")]
@@ -69,6 +71,7 @@ public sealed class UpdateBridgeTests
     [InlineData("Dependencies/Other/headsetcontrol.exe")]
     [InlineData("Dependencies/HeadsetControl/subdir/LICENSE")]
     [InlineData("Data/config/peripherals.json")]
+    [InlineData("peripheral-compatibility.html")]
     public void FinalLayoutDoesNotWidenPersonalOrDependencyDirectories(string path) =>
         Assert.Throws<InvalidDataException>(() => UpdatePackage.ValidateRelativePath(path));
 
@@ -97,6 +100,7 @@ public sealed class UpdateBridgeTests
                     _ => "TaskBarWidgets.PeripheralProbe.exe"
                 }] = Encoding.UTF8.GetBytes("probe"),
                 ["Dependencies/HeadsetControl/headsetcontrol.exe"] = Encoding.UTF8.GetBytes("headset probe"),
+                ["UI/peripheral-compatibility.html"] = Encoding.UTF8.GetBytes("offline lookup"),
                 ["外设电量.md"] = Encoding.UTF8.GetBytes("documentation")
             };
             var inner = final.Select(file => new AppFile(file.Key, file.Value.Length + (problem == "inner-size" ? 1 : 0), Hash(file.Value))).ToArray();
@@ -112,7 +116,9 @@ public sealed class UpdateBridgeTests
                 [Prefix + "resume.json"] = Encoding.UTF8.GetBytes("{}")
             };
             foreach (var file in final)
-                if (problem != "missing-blob" || file.Key != "TaskBarWidgets.exe")
+                if (file.Key == "UI/peripheral-compatibility.html")
+                    envelope[file.Key] = file.Value;
+                else if (problem != "missing-blob" || file.Key != "TaskBarWidgets.exe")
                     envelope[Prefix + Hash(file.Value)[..16] + ".bin"] = file.Value;
             var manifestBytes = JsonSerializer.SerializeToUtf8Bytes(new AppFileManifest(1, Version, "win-x64",
                 envelope.Select(file => new AppFile(file.Key, file.Value.Length, Hash(file.Value))).ToArray()), UpdatePackage.Json);
