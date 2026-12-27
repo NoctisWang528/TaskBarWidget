@@ -450,8 +450,6 @@ namespace Cards
             CompositionColorBrush tint{nullptr}, focus{nullptr};
             DrawingSurface iconSurface;
             RefractionSurface refraction;
-            uint64_t sourceRevision{};
-            ID2D1Bitmap1* sourceBitmap{}; // Identity only; source lifetime belongs to the parent.
             bool lensDirty{true};
             int tile{-1};
             CompositionSurfaceBrush tileBrush{nullptr};
@@ -472,8 +470,10 @@ namespace Cards
         bool highlightDark{};
         CellLensGrid grid;
         RefractionSurface atlas, spareCell;
-        ID2D1Bitmap1* atlasSource{}; // Identity only, as for individual controls.
-        uint64_t atlasRevision{};
+        // All lenses commit the same parent scene, or the submission is discarded.
+        ID2D1Bitmap1* sourceBitmap{}; // Identity only; lifetime belongs to the parent.
+        uint64_t sourceRevision{};
+        bool controlsChanged{true};
         bool gridDirty{true}, syncTiles{true};
     };
 
@@ -486,6 +486,7 @@ namespace Cards
         const CompositionGraphicsDevice& device, const std::vector<GlassControl>& descriptions,
         float scale, bool dark, bool reducedMotion)
     {
+        impl->controlsChanged = true;
         const auto color = [](Color c) { return std::make_tuple(c.r, c.g, c.b, c.a); };
         const auto appearance = [&](const GlassControl& c)
         {
@@ -733,7 +734,6 @@ namespace Cards
         {
             impl->atlas.Release();
             impl->spareCell.Release();
-            impl->atlasSource = nullptr;
         }
         std::erase_if(impl->controls, [&](const auto& entry)
         {
@@ -749,11 +749,13 @@ namespace Cards
         if (!source) return false;
         auto& stats = GlassRenderStats();
         stats.lastControlRefresh = 0;
-        const bool rebuild = impl->gridDirty || !impl->atlas.Scene() || impl->atlasSource != source;
+        const bool newScene = impl->sourceBitmap != source || impl->sourceRevision != revision;
+        if (!newScene && !impl->controlsChanged) return true;
+        const bool rebuild = newScene || impl->gridDirty || !impl->atlas.Scene();
         bool surfaceChanged = false;
         // The host budgets background refreshes. Every lens in one submission
         // must sample the same scene, including a cell returning from hover.
-        if (!impl->grid.origins.empty() && (rebuild || impl->atlasRevision != revision))
+        if (!impl->grid.origins.empty() && rebuild)
         {
             RenderMeasure measure(stats.controlUs, stats.controlCount);
             ++stats.lastControlRefresh;
@@ -764,8 +766,6 @@ namespace Cards
                 return false;
             }
             surfaceChanged = oldSurface != impl->atlas.Handle();
-            impl->atlasSource = source;
-            impl->atlasRevision = revision;
         }
         // Detach returning cells before lending their surface to another
         // date, even when the pointer crosses the grid in reverse ID order.
@@ -801,7 +801,6 @@ namespace Cards
                     if (!impl->spareCell.Scene()) std::swap(control.refraction, impl->spareCell);
                     else control.refraction.Release();
                 }
-                control.sourceBitmap = nullptr;
                 control.lensDirty = true;
             }
         }
@@ -810,8 +809,7 @@ namespace Cards
             auto& control = *pointer;
             const auto& d = control.previous;
             if (control.RestingCell()) continue;
-            if (!control.lensDirty && control.sourceBitmap == source && control.sourceRevision == revision &&
-                control.refraction.Scene()) continue;
+            if (!newScene && !control.lensDirty && control.refraction.Scene()) continue;
             RenderMeasure measure(stats.controlUs, stats.controlCount);
             ++stats.lastControlRefresh;
             const float scale = control.scale;
@@ -838,10 +836,11 @@ namespace Cards
             control.lens.Brush(control.refraction.Brush(compositor));
             control.atlasBound = false;
             if (control.sample) control.sample.IsVisible(false);
-            control.sourceRevision = revision;
-            control.sourceBitmap = source;
             control.lensDirty = false;
         }
+        impl->sourceBitmap = source;
+        impl->sourceRevision = revision;
+        impl->controlsChanged = false;
         impl->gridDirty = false;
         impl->syncTiles = false;
         return true;
@@ -859,14 +858,15 @@ namespace Cards
             }
             catch (...) {}
             control.tileBrush = nullptr;
-            control.refraction.Release(); control.sourceRevision = 0;
+            control.refraction.Release();
             control.atlasBound = false;
-            control.sourceBitmap = nullptr; control.lensDirty = true;
+            control.lensDirty = true;
         }
         impl->atlas.Release();
         impl->spareCell.Release();
-        impl->atlasSource = nullptr;
-        impl->atlasRevision = 0;
+        impl->sourceBitmap = nullptr;
+        impl->sourceRevision = 0;
+        impl->controlsChanged = true;
         impl->gridDirty = true;
         impl->syncTiles = true;
     }

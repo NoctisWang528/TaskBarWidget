@@ -490,10 +490,21 @@ void MeasureCalendarLenses(const wchar_t* outputPath)
             return Milliseconds(begin);
         };
         render(1);
+        const auto preparedMs = Milliseconds(start);
+        // Also time an unchanged scene, as when the producer has no new frame.
+        // Batch short calls to avoid charging the clock query to each tick.
+        constexpr int staticPolls = 50000;
+        const auto steady = Clock::now();
+        const auto initialDraws = GlassRenderStats().controlCount;
+        for (int i = 0; i < staticPolls; ++i)
+            Require(lenses.RenderBackdrop(graphics, compositor, device, source.Get(), 1), "reuse unchanged scene");
+        const auto staticPollNs = Milliseconds(steady) * 1e6 / staticPolls;
+        Require(GlassRenderStats().controlCount == initialDraws && !GlassRenderStats().lastControlRefresh,
+            "unchanged scene unexpectedly refreshed a lens");
         if (!first) output << ',';
         first = false;
         output << "{\"scale\":" << scale << ",\"cells\":" << cells.size()
-            << ",\"prepareMs\":" << Milliseconds(start);
+            << ",\"prepareMs\":" << preparedMs << ",\"staticPollNs\":" << staticPollNs;
         Pump(64);
         const Sample before = ReadSample();
         output << ",\"localVideoBytes\":" << graphics.LocalVideoMemoryUsage() << ",\"before\":";

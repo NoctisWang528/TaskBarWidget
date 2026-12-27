@@ -369,6 +369,15 @@ namespace
                 return GlassRenderStats().lastControlRefresh;
             };
             RequireMaterial(render() == 1, "one optical pass and upload for the full resting calendar");
+            RequireMaterial(glass.RenderBackdrop(graphics, compositor, device, source.Get(), revision) &&
+                GlassRenderStats().lastControlRefresh == 0, "unchanged scene reuses every lens without a layout pass");
+            Microsoft::WRL::ComPtr<ID2D1Bitmap1> another;
+            winrt::check_hresult(graphics.ResourceContext()->CreateBitmap(source->GetPixelSize(), pixels.data(), width * 4,
+                D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, source->GetPixelFormat(), 96, 96), &another));
+            RequireMaterial(glass.RenderBackdrop(graphics, compositor, device, another.Get(), revision) &&
+                GlassRenderStats().lastControlRefresh == 1, "new source identity with the same revision refreshes the atlas");
+            RequireMaterial(glass.RenderBackdrop(graphics, compositor, device, source.Get(), revision) &&
+                GlassRenderStats().lastControlRefresh == 1, "returning to the first source refreshes the atlas");
             std::vector<ContainerVisual> panels;
             std::vector<SpriteVisual> lenses;
             std::vector<CompositionSpriteShape> rims;
