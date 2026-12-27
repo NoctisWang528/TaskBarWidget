@@ -168,6 +168,34 @@ public sealed class PeripheralBasFreshnessTests
     }
 
     [Fact]
+    public async Task DriverCancellationIsLocalButDemandCancellationStopsAllChannels()
+    {
+        var lifetime = new WindowsPeripheralLifetime();
+        using var demand = new CancellationTokenSource();
+        var received = new List<int>();
+        try
+        {
+            await WindowsBasBatteryLease.VisitChannelsAsync(lifetime, new[] { 0, 1, 2, 3 }, channel =>
+            {
+                if (channel == 0) return Task.FromCanceled(new CancellationToken(true));
+                if (channel == 2) throw new System.IO.IOException();
+                received.Add(channel);
+                return Task.CompletedTask;
+            }, demand.Token);
+            Assert.Equal(new[] { 1, 3 }, received);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                WindowsBasBatteryLease.VisitChannelsAsync(lifetime, new[] { 4, 5 }, channel =>
+                {
+                    received.Add(channel);
+                    demand.Cancel();
+                    return Task.CompletedTask;
+                }, demand.Token));
+            Assert.Equal(new[] { 1, 3, 4 }, received);
+        }
+        finally { await lifetime.DisposeAsync(() => Task.CompletedTask); }
+    }
+
+    [Fact]
     public async Task ServiceClearsFailedPollWhenSiblingNotificationIsOlder()
     {
         var catalog = new Catalog { Nodes = [Ble] };

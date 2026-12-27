@@ -116,23 +116,35 @@ internal sealed class WindowsBasBatteryLease : IWindowsBasBatteryLease
         }
     }
 
-    public async Task SubscribeAsync(CancellationToken token)
+    // A driver can cancel one channel while the other cells are still readable.
+    // Drain that call (including late CCCD acknowledgement) before touching the
+    // next characteristic. Cancelling the lease still stops the entire pass.
+    internal static async Task VisitChannelsAsync<T>(WindowsPeripheralLifetime lifetime, T[] channels,
+        Func<T, Task> visit, CancellationToken token)
     {
-        foreach (var characteristic in _characteristics)
+        foreach (var channel in channels)
         {
             token.ThrowIfCancellationRequested();
+            await lifetime.WaitNative(token).ConfigureAwait(false);
+            try { await visit(channel).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+            catch (Exception ex) when (WindowsPeripheralBatteryProvider.Recoverable(ex)) { }
+        }
+        token.ThrowIfCancellationRequested();
+    }
+
+    public Task SubscribeAsync(CancellationToken token) =>
+        VisitChannelsAsync(_lifetime, _characteristics, async characteristic =>
+        {
             if (!Connected || _device.ConnectionStatus != BluetoothConnectionStatus.Connected) return;
             var properties = characteristic.CharacteristicProperties;
             var mode = properties.HasFlag(GattCharacteristicProperties.Notify) ? GattClientCharacteristicConfigurationDescriptorValue.Notify
                 : properties.HasFlag(GattCharacteristicProperties.Indicate) ? GattClientCharacteristicConfigurationDescriptorValue.Indicate
                 : GattClientCharacteristicConfigurationDescriptorValue.None;
-            if (mode == GattClientCharacteristicConfigurationDescriptorValue.None) continue;
-            // A cancelled CCCD write may still complete while the driver is
-            // releasing it. Observe its acknowledgement before retrying.
-            await _lifetime.WaitNative(token).ConfigureAwait(false);
+            if (mode == GattClientCharacteristicConfigurationDescriptorValue.None) return;
             lock (_sync)
             {
-                if (_subscribed.Contains(characteristic.AttributeHandle)) continue;
+                if (_subscribed.Contains(characteristic.AttributeHandle)) return;
                 _attempting.Add(characteristic.AttributeHandle);
             }
             try
@@ -149,14 +161,11 @@ internal sealed class WindowsBasBatteryLease : IWindowsBasBatteryLease
                 if (status == GattCommunicationStatus.Success)
                     await SeedAsync(characteristic, token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested) { return; }
-            catch (Exception ex) when (WindowsPeripheralBatteryProvider.Recoverable(ex)) { }
             finally
             {
                 lock (_sync) { _attempting.Remove(characteristic.AttributeHandle); _earlyValues.Remove(characteristic.AttributeHandle); }
             }
-        }
-    }
+        }, token);
 
     private void CompleteSubscription(ushort handle, GattCommunicationStatus status)
     {
@@ -170,27 +179,18 @@ internal sealed class WindowsBasBatteryLease : IWindowsBasBatteryLease
         if (early.HasValue) BatteryChanged?.Invoke(Key(handle), early.Value);
     }
 
-    public async Task PollAsync(Action<string, int> accept, CancellationToken token)
-    {
-        foreach (var characteristic in _characteristics)
+    public Task PollAsync(Action<string, int> accept, CancellationToken token) =>
+        VisitChannelsAsync(_lifetime, _characteristics, async characteristic =>
         {
-            token.ThrowIfCancellationRequested();
-            if (!Connected) break;
-            int? level;
-            try
-            {
-                // A late CCCD acknowledgement can turn a fallback into a subscription.
-                await SeedAsync(characteristic, token).ConfigureAwait(false);
-                lock (_sync) if (_subscribed.Contains(characteristic.AttributeHandle)) continue;
-                if (!characteristic.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Read)) continue;
-                level = await ReadLevelAsync(characteristic, token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested) { break; }
-            catch (Exception ex) when (WindowsPeripheralBatteryProvider.Recoverable(ex)) { continue; }
+            if (!Connected) return;
+            // A late CCCD acknowledgement can turn a fallback into a subscription.
+            await SeedAsync(characteristic, token).ConfigureAwait(false);
+            lock (_sync) if (_subscribed.Contains(characteristic.AttributeHandle)) return;
+            if (!characteristic.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Read)) return;
+            var level = await ReadLevelAsync(characteristic, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (level.HasValue && Connected) accept(Key(characteristic.AttributeHandle), level.Value);
-        }
-    }
+        }, token);
 
     private Task SeedAsync(GattCharacteristic characteristic, CancellationToken token)
     {
