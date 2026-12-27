@@ -163,11 +163,22 @@ internal sealed class PeripheralIdentityResolver
         foreach (var (id, target) in additions) combined[id] = target;
         // An arbitrary hash order must not evict user selections or the very
         // migration this batch is publishing. Build the priority list only on overflow.
-        IEnumerable<string> ActiveAliases() => settings.Order
-            .Concat(taskbar.Order(StringComparer.Ordinal))
-            .Concat(settings.CardVisibility.Keys.Order(StringComparer.Ordinal))
-            .Concat(routes.Keys.Select(e => e.Id).Order(StringComparer.Ordinal))
-            .Concat(additions.Keys.Order(StringComparer.Ordinal));
+        IEnumerable<string> ActiveAliases()
+        {
+            var selected = settings.Order.Concat(taskbar).Concat(settings.CardVisibility.Keys).ToHashSet(StringComparer.Ordinal);
+            var current = routes.Values.ToHashSet(StringComparer.Ordinal);
+            // Selections may have already been normalized, while a draft in
+            // another process still refers to the old key.
+            var protectedKeys = combined.Where(pair => selected.Contains(pair.Value) || current.Contains(pair.Value) ||
+                    additions.ContainsKey(pair.Value))
+                .OrderByDescending(pair => selected.Contains(pair.Value)).ThenBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => pair.Key);
+            return settings.Order.Concat(taskbar.Order(StringComparer.Ordinal))
+                .Concat(settings.CardVisibility.Keys.Order(StringComparer.Ordinal))
+                .Concat(routes.Keys.Select(e => e.Id).Order(StringComparer.Ordinal))
+                .Concat(additions.Keys.Order(StringComparer.Ordinal))
+                .Concat(protectedKeys);
+        }
         LoadAliases(combined, combined.Count > MaximumAliases ? ActiveAliases() : null);
         return routes;
 

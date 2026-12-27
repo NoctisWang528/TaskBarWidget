@@ -857,6 +857,29 @@ public sealed class PeripheralBatteryServiceTests
     }
 
     [Fact]
+    public async Task ExplicitlyMissingEarbudIsNotAnOldValueOrAZero()
+    {
+        var origin = Device() with { Source = "apple-ble-proximity", UpdatedAt = DateTimeOffset.UtcNow,
+            Batteries = [new() { Role = "left", Percentage = 70 }, new() { Role = "right", Percentage = 40, Charging = true },
+                         new() { Role = "case" }] };
+        var provider = new FakeProvider { DiscoveryResult = origin, Result = origin };
+        await using var service = new PeripheralBatteryService([provider], null);
+        service.SetTaskbarDemand([Id]); service.Start();
+        await Until(() => provider.ReadCalls == 1 && !service.Snapshot.Refreshing);
+        var initial = Assert.Single(service.Snapshot.Devices);
+        Assert.Null(Assert.Single(initial.Batteries, b => b.Role == "case").Percentage);
+        provider.Notify(origin with { UpdatedAt = origin.UpdatedAt!.Value.AddSeconds(2),
+            Batteries = [new() { Role = "left", Percentage = 0 }, new() { Role = "right" }, new() { Role = "case" }] });
+        provider.Notify(origin); // a late result must not fill the missing slot
+        var now = Assert.Single(service.Snapshot.Devices);
+        Assert.Equal(0, Assert.Single(now.Batteries, b => b.Role == "left").Percentage);
+        var missing = Assert.Single(now.Batteries, b => b.Role == "right");
+        Assert.Null(missing.Percentage);
+        Assert.Null(missing.Charging);
+        Assert.False(now.Stale);
+    }
+
+    [Fact]
     public async Task NewSettingsWrittenDuringDiscoveryWinAliasMigration()
     {
         var other = PeripheralIdentity.FromKey("late-protocol");
@@ -1099,6 +1122,7 @@ public sealed class PeripheralBatteryServiceTests
             await Until(() => restoredProvider.ReadCalls == 1 && !restored.Snapshot.Refreshing);
             var retained = Assert.Single(Assert.Single(restored.Snapshot.Devices).Batteries);
             Assert.Equal(39, retained.Percentage); Assert.True(retained.Charging);
+            Assert.True(restored.Snapshot.Devices[0].Stale); // charging is still from the cache
             Assert.Equal(at.AddSeconds(7), restored.Snapshot.Devices[0].UpdatedAt);
             restoredProvider.Notify(sample with { UpdatedAt = at.AddSeconds(11), Batteries = [new() { Charging = false }] });
             Assert.False(restored.Snapshot.Devices[0].Batteries[0].Charging);

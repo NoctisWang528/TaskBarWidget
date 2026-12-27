@@ -245,6 +245,24 @@ public sealed class PeripheralIdentityResolverTests
     }
 
     [Fact]
+    public void CapacityPressureProtectsAliasesOfAlreadyNormalizedSelections()
+    {
+        var selected = Id("selected");
+        var legacy = new string('f', 32);
+        var aliases = Enumerable.Range(1, PeripheralIdentityResolver.MaximumAliases - 1)
+            .ToDictionary(HexId, _ => HexId(0x30000));
+        aliases[legacy] = selected;
+        var resolver = new PeripheralIdentityResolver();
+        resolver.LoadAliases(aliases);
+        var settings = resolver.NormalizeSettings(new() { Order = [legacy] });
+        Assert.Equal(selected, Assert.Single(settings.Order));
+        var proof = new PeripheralIdentityEvidence { BluetoothAddress = "123456abcdef" };
+        Resolve(resolver, [EndpointDevice(1, "new-a", proof), EndpointDevice(2, "new-b", proof)], settings, [selected]);
+        Assert.Equal(selected, resolver.ResolveId(legacy));
+        Assert.Equal(PeripheralIdentityResolver.MaximumAliases, resolver.Aliases.Count);
+    }
+
+    [Fact]
     public void FullAliasTableKeepsActiveOldOptionAndSurvivesReload()
     {
         var legacyId = "d" + new string('0', 31);

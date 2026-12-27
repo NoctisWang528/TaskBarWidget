@@ -21,9 +21,15 @@ internal sealed class PeripheralReadings
         internal Endpoint? ValueOwner { get; init; }
         internal Endpoint? ChargingOwner { get; init; }
 
+        internal static bool IsMissingPart(PeripheralDeviceSnapshot item, PeripheralBatteryReading reading) =>
+            reading.Role is "left" or "right" or "case" && !reading.HasValue && !reading.Charging.HasValue &&
+            item is { State: "online", Stale: false, UpdatedAt: not null, HasReading: true };
+
         public static Sample From(PeripheralDeviceSnapshot item, PeripheralBatteryReading reading, Endpoint? owner)
         {
-            var value = reading.HasValue;
+            // An explicit unknown in a complete left/right/case report differs
+            // from a partial update which omits the role entirely.
+            var value = reading.HasValue || IsMissingPart(item, reading);
             var charging = reading.Charging.HasValue;
             return new()
             {
@@ -52,7 +58,7 @@ internal sealed class PeripheralReadings
     internal void Observe(Endpoint endpoint, PeripheralDeviceSnapshot item)
     {
         foreach (var reading in item.Batteries.Take(MaximumRoles))
-            if (reading.HasValue || reading.Charging.HasValue)
+            if (reading.HasValue || reading.Charging.HasValue || Sample.IsMissingPart(item, reading))
                 Merge(Sample.From(item, reading, endpoint));
     }
 
@@ -66,7 +72,10 @@ internal sealed class PeripheralReadings
         }
 
         var merged = old;
-        var freshValue = incoming.Reading.HasValue && Wins(incoming.UpdatedAt, incoming.Source, old.UpdatedAt, old.Source);
+        var clearsPart = incoming.UpdatedAt.HasValue && !incoming.Reading.HasValue &&
+            incoming.Reading.Role is "left" or "right" or "case" && incoming.Source == old.Source;
+        var freshValue = (incoming.Reading.HasValue || clearsPart) &&
+            Wins(incoming.UpdatedAt, incoming.Source, old.UpdatedAt, old.Source);
         if (freshValue)
             merged = merged with { Reading = incoming.Reading with { Charging = old.Reading.Charging },
                 UpdatedAt = incoming.UpdatedAt, Source = incoming.Source, ValueOwner = incoming.ValueOwner };
@@ -117,7 +126,8 @@ internal sealed class PeripheralReadings
         var latest = values.Where(r => r.Reading.HasValue).OrderByDescending(r => r.UpdatedAt)
             .ThenByDescending(r => Priority(r.Source)).ThenBy(r => r.Source, StringComparer.Ordinal).FirstOrDefault();
         return new(values.Select(r => r.Reading).ToArray(), latest?.UpdatedAt, latest?.Source,
-            !fresh || latest is null || values.Any(r => r.Reading.HasValue && r.ValueOwner is null));
+            !fresh || latest is null || values.Any(r => r.Reading.HasValue && r.ValueOwner is null ||
+                r.Reading.Charging.HasValue && r.ChargingOwner is null));
 
         bool Current(Endpoint owner) => endpoints[owner] is { State: "online", Stale: false };
         bool Inactive(Endpoint? owner) => owner is { } endpoint && (!owners.Contains(endpoint) || !Current(endpoint));
