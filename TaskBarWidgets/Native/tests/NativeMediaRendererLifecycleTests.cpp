@@ -42,6 +42,18 @@ namespace NativeMedia
             renderer.HandleDeviceLost(DXGI_ERROR_DEVICE_RESET, FailureOp::Present,
                 L"testing hidden device loss", nullptr);
         }
+        static bool TakeSpectrumPaint(NativeMediaRenderer& renderer)
+        {
+            // PaintLayer sets this after a successful Present. Clear it between
+            // samples to detect a redundant submission on a clean tick.
+            const bool painted = renderer.m_spectrum.hasContent;
+            renderer.m_spectrum.hasContent = false;
+            return painted;
+        }
+        static double FirstBar(const NativeMediaRenderer& renderer)
+        {
+            return renderer.m_spectrumAnimator.Values().at(0);
+        }
         static bool ActiveCoverWasPainted(NativeMediaRenderer& renderer)
         {
             const auto& layer = renderer.m_coverFrontIsActive ? renderer.m_coverFront : renderer.m_coverBack;
@@ -504,6 +516,47 @@ try
             Require(!covers.IsSleeping() && !covers.HiddenReleaseDeadline() && retry &&
                 !covers.EnsureInitialized(retry - 1) && covers.EnsureInitialized(retry),
                 "Device loss cancels idle release and keeps the normal retry deadline.");
+
+            // The first renderer still owns the topmost target on this HWND.
+            // A second one fails after creating its D3D, D2D and painter resources.
+            NativeMediaRenderer bars;
+            bars.SetHost(window);
+            bars.UpdateGeometry(400, 48, 1);
+            Require(!bars.EnsureInitialized(GetTickCount64()) &&
+                bars.Failures().lastFailureOp == FailureOp::CreateCompositionTarget &&
+                bars.Failed() && !bars.IsReady() && !bars.IsSleeping() &&
+                NativeMediaRendererTestAccess::DevicesReleased(bars),
+                "Failed target creation releases partial devices and keeps diagnostics.");
+            covers.DetachHost();
+            const auto targetRetry = bars.NextRetry();
+            Require(targetRetry && !bars.EnsureInitialized(targetRetry - 1) &&
+                bars.EnsureInitialized(targetRetry) && !bars.Failed() && !bars.NextRetry(),
+                "Releasing partial devices preserves backoff and allows recovery.");
+
+            bars.SetOptions(true, false);
+            auto music = MakeFrame(500, Scene::Spectrum, -1, 0, std::nullopt);
+            auto sample = MakeUpdate(music);
+            bars.Apply(sample);
+            bars.SetVisible(true, false);
+            Require(!bars.Present(targetRetry) && NativeMediaRendererTestAccess::TakeSpectrumPaint(bars) &&
+                Near(NativeMediaRendererTestAccess::FirstBar(bars), 0.2),
+                "Reduced motion presents the first spectrum immediately without a timer.");
+            ++music.revision;
+            bars.Apply(sample);
+            Require(!bars.Present(targetRetry + 16) && !NativeMediaRendererTestAccess::TakeSpectrumPaint(bars),
+                "An unchanged spectrum revision neither repaints nor requests another tick.");
+            const std::vector<double> changed{ 0.9, 0.4, 0.6 };
+            sample.spectrum = &changed;
+            bars.Apply(sample);
+            Require(!bars.Present(targetRetry + 32) && NativeMediaRendererTestAccess::TakeSpectrumPaint(bars) &&
+                Near(NativeMediaRendererTestAccess::FirstBar(bars), 0.9),
+                "New samples repaint at the authoritative height without interpolation.");
+            bars.SetOptions(false, false);
+            bars.Present(targetRetry + 48);
+            bars.Apply(MakeUpdate(music));
+            Require(bars.Present(targetRetry + 64) && NativeMediaRendererTestAccess::FirstBar(bars) > 0.2 &&
+                NativeMediaRendererTestAccess::FirstBar(bars) < 0.9,
+                "Normal motion still interpolates and schedules subsequent frames.");
         }
         DestroyWindow(window);
         CoUninitialize();

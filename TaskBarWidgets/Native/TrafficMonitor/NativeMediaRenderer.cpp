@@ -611,6 +611,9 @@ namespace NativeMedia
             MarkAllDirty();
             return true;
         }
+        // Media can hide before the next retry. Drop partial devices now,
+        // preserving the diagnostic and backoff from the failed attempt.
+        ReleaseDevice();
         return false;
     }
 
@@ -1097,8 +1100,8 @@ namespace NativeMedia
         }
         if (m_reducedMotion)
         {
-            m_spectrumAnimator.SettleNow();
-            m_spectrumDirty = true;
+            // Input and layout changes already mark the layer dirty.
+            if (m_spectrumDirty) m_spectrumAnimator.SettleNow();
             return;
         }
         const double elapsed = m_lastPresent == 0 ? 1.0 / 60.0 :
@@ -1493,7 +1496,7 @@ namespace NativeMedia
         UpdateSecondaryOpacity(now);
         if (std::abs(m_secondaryTarget - m_secondaryOpacity) > 0.002) animation = true;
         UpdateSpectrum(now);
-        if (m_spectrumDirty && frame.lyrics.scene == Scene::Spectrum) animation = true;
+        if (!m_reducedMotion && m_spectrumDirty && frame.lyrics.scene == Scene::Spectrum) animation = true;
         if (m_coverCrossPending && !m_headlessTest) UpdateCover(now);
         if (m_coverFadeActive)
         {
@@ -1531,7 +1534,11 @@ namespace NativeMedia
             if (geometryDirty || (m_spectrumDirty && (spectrumScene || m_layerTransitionActive)))
             {
                 if (PaintSpectrumLayer()) painted = true;
-                else paintOk = false;
+                else
+                {
+                    paintOk = false;
+                    if (spectrumScene) animation = true; // Retry even with reduced motion.
+                }
             }
             if (m_browserDirty || geometryDirty)
             {
