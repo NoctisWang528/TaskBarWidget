@@ -31,7 +31,7 @@ public sealed partial class SettingsWindow
         public DispatcherQueueTimer Timer { get; } = timer;
         public JsonObject Snapshot { get; set; } = new();
         public bool Reading, Subscribed, SubscriptionConfirmed;
-        public bool RefreshRequested, ReadFailed, Disconnected;
+        public bool RefreshRequested, ReadFailed, Disconnected, Managing;
         public int Generation;
         public long Revision = -1;
     }
@@ -39,6 +39,11 @@ public sealed partial class SettingsWindow
     private sealed class PeripheralBatteryPage
     {
         public StackPanel Devices { get; } = new() { Spacing = 8 };
+        public Expander History { get; } = new() { HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed };
+        public StackPanel HistoryDevices { get; } = new() { Spacing = 8 };
+        public Dictionary<string, PeripheralDeviceRow> HistoryRows { get; } = new(StringComparer.Ordinal);
+        public JsonObject[] Archived = [];
         public TextBlock Status { get; } = Copy("正在读取外设…", 13);
         public ComboBox Mode { get; } = new() { Header = "显示方式", MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         public Dictionary<string, ToggleSwitch> Options { get; } = new(StringComparer.Ordinal);
@@ -53,7 +58,7 @@ public sealed partial class SettingsWindow
         public bool Updating;
     }
 
-    private sealed class PeripheralBatteryRow
+    private class PeripheralDeviceRow
     {
         public required Border Surface;
         public required PathIcon Icon;
@@ -62,10 +67,16 @@ public sealed partial class SettingsWindow
         public required TextBlock Name;
         public required TextBlock Details;
         public required Grid Readings;
+        public required Button More;
+        public MenuFlyoutItem Merge { get; } = new();
+        public MenuFlyoutItem Forget { get; } = new() { Text = "忘记…" };
+    }
+
+    private sealed class PeripheralBatteryRow : PeripheralDeviceRow
+    {
         public required TextBlock Position;
         public required ToggleSwitch Visible;
         public required PointerDragButton Handle;
-        public required Button More;
         public required MenuFlyoutItem Up;
         public required MenuFlyoutItem Down;
     }
@@ -89,6 +100,21 @@ public sealed partial class SettingsWindow
         devices.Children.Add(summary);
         AutomationProperties.SetAutomationId(page.Devices, "peripheral-battery-devices");
         devices.Children.Add(page.Devices);
+        AutomationProperties.SetAutomationId(page.History, "peripheral-battery-history");
+        page.History.Content = page.HistoryDevices;
+        page.History.Expanding += (_, _) =>
+        {
+            if (_peripheralPage != page) return;
+            UpdatePeripheralHistory(page);
+            UpdatePeripheralStatus(page);
+        };
+        page.History.Collapsed += (_, _) =>
+        {
+            if (page.History.IsExpanded) return;
+            page.HistoryDevices.Children.Clear();
+            page.HistoryRows.Clear();
+        };
+        devices.Children.Add(page.History);
 
         var appearance = Section("卡片显示");
         page.Mode.Items.Add("缩略");
@@ -177,7 +203,7 @@ public sealed partial class SettingsWindow
 
     private Task RequestPeripheralRefreshAsync(PeripheralBatteryPage view)
     {
-        if (!ReferenceEquals(view, _peripheralPage) || _peripheralSession is not { } session) return Task.CompletedTask;
+        if (!ReferenceEquals(view, _peripheralPage) || _peripheralSession is not { Managing: false } session) return Task.CompletedTask;
         if (!session.Reading) return ReadPeripheralBatteriesAsync(session, refresh: true);
         // A routine poll must not steal keyboard focus by disabling the refresh button.
         view.RefreshQueued = true;
@@ -189,7 +215,7 @@ public sealed partial class SettingsWindow
     {
         var generation = page.Generation;
         var connection = Volatile.Read(ref _peripheralConnectionVersion);
-        if (page.Reading || !PeripheralRequestCurrent(page, generation, connection)) return;
+        if (page.Reading || page.Managing || !PeripheralRequestCurrent(page, generation, connection)) return;
         page.Reading = true;
         if (refresh)
         {
@@ -242,6 +268,7 @@ public sealed partial class SettingsWindow
             {
                 page.ReadFailed = true;
                 page.RefreshRequested = false;
+                if (_peripheralPage is { } view) UpdatePeripheralRows(view);
             }
         }
         finally
@@ -353,14 +380,14 @@ public sealed partial class SettingsWindow
         if (_peripheralSession is not { } page) return;
         page.Timer.Stop();
         page.Generation++;
-        page.Reading = page.Subscribed = page.SubscriptionConfirmed = false;
+        page.Reading = page.Subscribed = page.SubscriptionConfirmed = page.Managing = false;
         page.ReadFailed = page.RefreshRequested = false;
         page.Disconnected = !connected;
         page.Revision = -1;
         if (_peripheralPage is { } view)
         {
             view.RefreshQueued = false;
-            UpdatePeripheralStatus(view);
+            UpdatePeripheralRows(view);
         }
         if (_peripheralPage?.Export is { } export) export.IsEnabled = connected && !_peripheralDiagnosticsExporting;
         if (connected)
@@ -379,11 +406,12 @@ public sealed partial class SettingsWindow
         var version = _nativeSchemaVersion;
         var connection = Volatile.Read(ref _peripheralConnectionVersion);
         var session = _peripheralSession;
+        var generation = session?.Generation;
         var captured = _native.Capture();
         try
         {
             var schema = await RequestAsync("getNativeSettings");
-            if (_closed || _busy || !ReferenceEquals(session, _peripheralSession) ||
+            if (_closed || _busy || !ReferenceEquals(session, _peripheralSession) || generation != session?.Generation ||
                 version != _nativeSchemaVersion || connection != _peripheralConnectionVersion) return false;
             SetNativeReadback(schema, captured, preservePending: true);
             RefreshSettingControls();
@@ -392,7 +420,8 @@ public sealed partial class SettingsWindow
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or OperationCanceledException or ObjectDisposedException)
         {
-            if (!_closed && connection == _peripheralConnectionVersion) ShowError("无法更新外设显示模块：" + error.Message);
+            if (!_closed && session == _peripheralSession && generation == session?.Generation && connection == _peripheralConnectionVersion)
+                ShowError("无法更新外设显示模块：" + error.Message);
             return false;
         }
         finally { _peripheralSchemaReading = false; }
@@ -426,19 +455,26 @@ public sealed partial class SettingsWindow
         var requested = page.RefreshQueued || session?.RefreshRequested == true;
         var refreshing = !failed && page.Snapshot["refreshing"] is JsonValue flag && flag.TryGetValue<bool>(out var active) && active;
         var count = page.Rows.Count;
+        var empty = count == 0 && page.Archived.Length == 0;
+        var managing = session?.Managing == true;
         string status;
-        if (offline) status = count == 0 ? "主程序连接已断开，重连后将自动读取。" : "主程序连接已断开，以下为上次读取的设备和电量。";
+        if (offline) status = empty ? "主程序连接已断开，重连后将自动读取。" : "主程序连接已断开，以下为上次读取的设备和电量。";
+        else if (managing) status = "正在更新设备记录…";
         else if (requested || refreshing) status = "正在刷新设备…";
-        else if (failed) status = count == 0 ? "读取失败，请重试。" : "刷新失败，已保留上次读数。请重试。";
+        else if (failed) status = empty ? "读取失败，请重试。" : "刷新失败，已保留上次读数。请重试。";
         else if (session?.Revision < 0) status = "正在读取外设…";
         else if (!string.IsNullOrWhiteSpace(Text(page.Snapshot["error"])))
-            status = count == 0 ? "未能获取设备列表，请检查连接后重试。" : "部分设备未能更新，请检查连接后重试。";
-        else if (count == 0) status = "未发现支持电量读取的设备。请连接或唤醒设备后刷新。";
+            status = empty ? "未能获取设备列表，请检查连接后重试。" : "部分设备未能更新，请检查连接后重试。";
+        else if (empty) status = "未发现支持电量读取的设备。请连接或唤醒设备后刷新。";
+        else if (count == 0) status = "仅有历史记录。请连接或唤醒设备后刷新。";
         else status = $"已连接 {page.ConnectedCount} 台 · 共 {count} 台设备";
         if (page.Status.Text != status) page.Status.Text = status;
+        var canManage = !offline && !failed && !refreshing && !requested && !managing && session?.Revision >= 0;
+        foreach (var row in page.Rows.Values.Cast<PeripheralDeviceRow>().Concat(page.HistoryRows.Values))
+            row.Merge.IsEnabled = row.Forget.IsEnabled = canManage;
         if (page.Refresh is { } button)
         {
-            button.IsEnabled = !offline && !refreshing && !requested;
+            button.IsEnabled = !offline && !refreshing && !requested && !managing;
             var label = !offline && (refreshing || requested) ? "刷新中…" : "刷新设备";
             if (!Equals(button.Content, label)) button.Content = label;
         }
@@ -450,8 +486,9 @@ public sealed partial class SettingsWindow
         page.RowsPending = _pointerReorder?.IsActive == true;
         if (page.RowsPending) return;
         var inventory = PeripheralDevices(page.Snapshot).ToArray();
-        var devices = inventory.ToDictionary(row => Text(row["id"]), StringComparer.Ordinal);
-        var order = PeripheralDraft.Order(inventory.Select(row => Text(row["id"]))).Where(devices.ContainsKey).ToArray();
+        page.Archived = inventory.Where(IsPeripheralHistory).ToArray();
+        var devices = inventory.Where(row => !IsPeripheralHistory(row)).ToDictionary(row => Text(row["id"]), StringComparer.Ordinal);
+        var order = PeripheralDraft.Order(devices.Keys).Where(devices.ContainsKey).ToArray();
         page.ConnectedCount = devices.Values.Count(device => Text(device["state"]) == "online");
         foreach (var id in page.Rows.Keys.Where(id => !devices.ContainsKey(id)).ToArray())
         {
@@ -470,36 +507,29 @@ public sealed partial class SettingsWindow
                     row = BuildPeripheralBatteryRow(page, id);
                     page.Rows.Add(id, row);
                 }
-                var kind = Text(device["kind"]);
-                row.DetectedKind = kind;
-                var icon = PeripheralDraft.Icon(id) ?? kind;
-                var type = PeripheralKinds.Label(kind);
-                var name = Text(device["name"]).Trim();
-                row.Name.Text = name.Length == 0 ? type : name;
+                UpdatePeripheralDeviceRow(row, device);
                 row.Handle.DragLabel = row.Name.Text;
-                if (row.IconKind != icon)
-                {
-                    row.Icon.Data = PeripheralIconGeometry(icon);
-                    row.IconKind = icon;
-                }
                 row.Position.Text = (index + 1).ToString();
-                row.Details.Text = PeripheralDeviceDetails(device, row.Name.Text == type ? "" : type);
-                var readings = PeripheralBatteryText(device);
-                UpdatePeripheralReadings(row.Readings, readings);
                 row.Visible.IsOn = PeripheralDraft.Visible(id, device["showInCard"]?.ToString() == "true");
                 row.Up.IsEnabled = index > 0;
                 row.Down.IsEnabled = index < order.Length - 1;
                 AutomationProperties.SetName(row.Visible, "在外设电量卡片中显示 " + row.Name.Text);
-                AutomationProperties.SetHelpText(row.Visible, row.Details.Text + "，" + SpokenPeripheralReading(string.Join("，", readings)));
+                AutomationProperties.SetHelpText(row.Visible, AutomationProperties.GetHelpText(row.More));
                 AutomationProperties.SetName(row.Handle, $"{row.Name.Text}，第 {index + 1} 位，共 {order.Length} 台，拖动排序或按 Alt 加上下键调整");
-                AutomationProperties.SetName(row.More, row.Name.Text + "的图标和排序选项");
-                ToolTipService.SetToolTip(row.Name, row.Name.Text);
-                ToolTipService.SetToolTip(row.Surface, PeripheralEvidence(device));
                 if (index < page.Devices.Children.Count && ReferenceEquals(page.Devices.Children[index], row.Surface)) continue;
                 page.Devices.Children.Remove(row.Surface);
                 page.Devices.Children.Insert(index, row.Surface);
             }
             page.Order = order;
+            var header = $"历史设备（{page.Archived.Length}）";
+            if (!Equals(page.History.Header, header))
+            {
+                page.History.Header = header;
+                AutomationProperties.SetName(page.History, header);
+            }
+            page.History.Visibility = page.Archived.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (page.Archived.Length == 0) page.History.IsExpanded = false;
+            if (page.History.IsExpanded || (page.Archived.Length == 0 && page.HistoryRows.Count > 0)) UpdatePeripheralHistory(page);
             UpdatePeripheralStatus(page);
         }
         finally { page.Updating = false; }
@@ -520,23 +550,7 @@ public sealed partial class SettingsWindow
         var handle = new PointerDragButton { Content = grip, MinWidth = 32, MinHeight = 44, Padding = new Thickness(0),
             BorderThickness = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         AutomationProperties.SetAutomationId(handle, "peripheral-handle-" + id);
-        var icon = new PathIcon { Width = 24, Height = 20, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) };
-        AutomationProperties.SetAccessibilityView(icon, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-        var name = new TextBlock { FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 2 };
-        AutomationProperties.SetHeadingLevel(name, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level3);
-        var details = Copy("");
-        var readings = new Grid { ColumnSpacing = 20, RowSpacing = 3 };
-        readings.SizeChanged += (_, args) => ArrangePeripheralReadings(readings, args.NewSize.Width);
-        var labels = new StackPanel { Spacing = 4 };
-        labels.Children.Add(name);
-        labels.Children.Add(readings);
-        labels.Children.Add(details);
-        var content = new Grid { ColumnSpacing = 10 };
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        AddCardRow(content, icon, 0);
-        AddCardRow(content, labels, 1);
+        var content = BuildPeripheralLabels(out var icon, out var name, out var readings, out var details);
         var visible = SettingsToggle.Compact(false, "在卡片中显示", "peripheral-visible-" + id,
             changed: value => { if (!page.Updating) { PeripheralDraft.SetVisible(id, value); Changed(); } });
         var menu = ThemeFlyout(new MenuFlyout());
@@ -549,9 +563,8 @@ public sealed partial class SettingsWindow
         menu.Items.Add(choose);
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(up); menu.Items.Add(down);
-        var more = new Button { Content = new FontIcon { Glyph = "\uE712", FontSize = 16 }, Width = 36, Height = 36, Padding = new Thickness(0), Flyout = menu, VerticalAlignment = VerticalAlignment.Center };
-        AutomationProperties.SetAutomationId(more, "peripheral-more-" + id);
-        ToolTipService.SetToolTip(more, "更换图标或调整顺序");
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var more = PeripheralMoreButton(id, menu);
         var openIcons = false;
         choose.Click += (_, _) => openIcons = true;
         menu.Closed += (_, _) => {
@@ -600,14 +613,39 @@ public sealed partial class SettingsWindow
                 }, surface, () => PointerReorder.CreateDragGhost(
                     new PathIcon { Data = icon.Data, Width = 22, Height = 18 }, name.Text, "外设电量"));
         };
-        return new PeripheralBatteryRow { Surface = surface, Icon = icon, Name = name, Details = details, Readings = readings,
+        var row = new PeripheralBatteryRow { Surface = surface, Icon = icon, Name = name, Details = details, Readings = readings,
             Visible = visible, Handle = handle, Position = position, More = more, Up = up, Down = down };
+        AddPeripheralManagementMenu(page, id, menu, row);
+        return row;
+    }
+
+    private static Grid BuildPeripheralLabels(out PathIcon icon, out TextBlock name, out Grid readings, out TextBlock details)
+    {
+        icon = new PathIcon { Width = 24, Height = 20, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) };
+        AutomationProperties.SetAccessibilityView(icon, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        name = new TextBlock { FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 2 };
+        AutomationProperties.SetHeadingLevel(name, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level3);
+        details = Copy("");
+        readings = new Grid { ColumnSpacing = 20, RowSpacing = 3 };
+        readings.SizeChanged += (sender, args) => ArrangePeripheralReadings((Grid)sender, args.NewSize.Width);
+        var labels = new StackPanel { Spacing = 4 };
+        labels.Children.Add(name);
+        labels.Children.Add(readings);
+        labels.Children.Add(details);
+        var content = new Grid { ColumnSpacing = 10 };
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        AddCardRow(content, icon, 0);
+        AddCardRow(content, labels, 1);
+        return content;
     }
 
     // A pending save only blocks positional changes. The revisioned draft
     // can accept a new visibility or icon choice while an earlier edit saves.
     private bool CanEditPeripheral(PeripheralBatteryPage page) =>
-        !_closed && !page.Updating && ReferenceEquals(page, _peripheralPage) && _pointerReorder?.IsActive != true;
+        !_closed && !page.Updating && ReferenceEquals(page, _peripheralPage) && _pointerReorder?.IsActive != true &&
+        _peripheralSession?.Managing != true;
 
     private bool CanReorderPeripheral(PeripheralBatteryPage page) => !_busy && CanEditPeripheral(page);
 
@@ -734,22 +772,35 @@ public sealed partial class SettingsWindow
         }
     }
 
-    private static string PeripheralDeviceDetails(JsonObject device, string type)
+    private static bool IsPeripheralHistory(JsonObject device) => device["isHistory"]?.ToString() == "true";
+
+    private static bool IsLastPeripheralReading(JsonObject device, bool unavailable) =>
+        unavailable || IsPeripheralHistory(device) || Text(device["state"]) != "online" || device["stale"]?.ToString() == "true";
+
+    private static int? PeripheralPercentage(JsonObject battery) =>
+        battery["percentage"] is JsonValue percentage && percentage.TryGetValue<int>(out var number) && number is >= 0 and <= 100
+            ? number : null;
+
+    private static string PeripheralDeviceDetails(JsonObject device, string type, bool unavailable = false)
     {
         var connection = Text(device["connection"]) switch {
             "bluetooth" or "ble" => "蓝牙", "usb" => "USB", "wireless" or "receiver" or "dongle" or "usb-2.4g" => "无线接收器", _ => "连接方式未知" };
         var state = Text(device["state"]) switch {
             "online" => "已连接", "disconnected" => "已断开", "sleeping" => "休眠",
             "unsupported" => "不支持读取电量", _ => "状态未知" };
-        var historical = Text(device["state"]) != "online" || device["stale"]?.ToString() == "true";
+        if (unavailable) state = "上次状态：" + state;
+        var historical = IsLastPeripheralReading(device, unavailable);
+        var hasReading = device["batteries"] is JsonArray parts && parts.OfType<JsonObject>().Any(part =>
+            PeripheralPercentage(part) is not null || !string.IsNullOrWhiteSpace(Text(part["levelText"])) ||
+            (!historical && part["charging"] is not null));
         var updated = historical ? "暂无读数" : "等待首次读数";
         if (DateTimeOffset.TryParse(Text(device["updatedAt"]), out var time))
         {
             var local = time.ToLocalTime();
-            updated = (historical ? "上次读数 " : "更新于 ") + local.ToString(local.Date == DateTime.Today ? "HH:mm" : "yyyy-MM-dd HH:mm");
+            updated = (historical ? hasReading ? "上次读数 " : "暂无读数 · 上次更新 " : "更新于 ") +
+                local.ToString(local.Date == DateTime.Today ? "HH:mm" : "yyyy-MM-dd HH:mm");
         }
-        else if (device["batteries"] is JsonArray parts && parts.OfType<JsonObject>().Any(part =>
-            part["percentage"] is not null || part["charging"] is not null || !string.IsNullOrWhiteSpace(Text(part["levelText"]))))
+        else if (hasReading)
             updated = historical ? "上次读数 · 时间未知" : "更新时间未知";
         var prefix = type.Length == 0 ? "" : type + " · ";
         return prefix + connection + " · " + state + " · " + updated;
@@ -771,20 +822,21 @@ public sealed partial class SettingsWindow
         _ => role
     };
 
-    private static string[] PeripheralBatteryText(JsonObject device)
+    private static string[] PeripheralBatteryText(JsonObject device, bool unavailable = false)
     {
-        static string FormatPart(JsonObject battery)
+        var historical = IsLastPeripheralReading(device, unavailable);
+        string FormatPart(JsonObject battery)
         {
             var role = PeripheralPartLabel(Text(battery["role"]));
             var level = Text(battery["levelText"]).Trim();
             var value = level;
-            if (battery["percentage"] is JsonValue percentage && percentage.TryGetValue<int>(out var number) && number is >= 0 and <= 100)
+            if (PeripheralPercentage(battery) is { } number)
                 value = $"{number}%" + (level.Length > 0 ? "（" + level + "）" : "");
             if (value.Length == 0) value = "—";
             else if (battery["estimated"]?.ToString() == "true") value = "≈" + value;
-            var charging = battery["charging"] is JsonValue charge && charge.TryGetValue<bool>(out var active)
+            var charging = !historical && battery["charging"] is JsonValue charge && charge.TryGetValue<bool>(out var active)
                 ? active ? " · 充电中" : " · 未充电" : "";
-            return (role.Length > 0 ? role + " " : "") + value + charging;
+            return (historical && value != "—" ? "上次 " : "") + (role.Length > 0 ? role + " " : "") + value + charging;
         }
         var batteries = (device["batteries"] as JsonArray ?? []).OfType<JsonObject>()
             .OrderBy(battery => Text(battery["role"]) switch { "main" => 0, "left" => 1, "right" => 2, "case" => 3, _ => 4 })

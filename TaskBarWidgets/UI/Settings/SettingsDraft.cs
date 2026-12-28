@@ -32,6 +32,14 @@ internal sealed class SettingsDraft
     internal void SetPeripheralAliases(JsonObject snapshot)
     {
         if (snapshot["version"]?.ToString() != "2" || snapshot["aliases"] is not JsonObject aliases) return;
+        if (snapshot["forgottenIds"] is JsonArray forgotten && _peripheralAliases.Count != 0)
+        {
+            var released = forgotten.OfType<JsonValue>().Select(value => value.ToString())
+                .Where(ValidPeripheralId).ToHashSet(StringComparer.Ordinal);
+            foreach (var (from, to) in _peripheralAliases.ToArray())
+                if ((released.Contains(from) || released.Contains(to)) && aliases[from]?.ToString() != to)
+                    _peripheralAliases.Remove(from);
+        }
         List<string>? targets = null;
         foreach (var pair in aliases)
             if (ValidPeripheralId(pair.Key) && pair.Value is JsonValue value && value.TryGetValue<string>(out var id) &&
@@ -289,6 +297,7 @@ internal sealed class PeripheralSettingsDraft(SettingsDraft draft)
             .Select(device => new
             {
                 Id = device["id"]?.ToString(), Name = device["name"]?.ToString(), Kind = device["kind"]?.ToString(),
+                History = device["isHistory"]?.ToString() == "true",
                 Roles = (device["batteries"] as JsonArray ?? []).OfType<JsonObject>()
                     .Select(battery => battery["role"]?.ToString()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
             }).ToArray()

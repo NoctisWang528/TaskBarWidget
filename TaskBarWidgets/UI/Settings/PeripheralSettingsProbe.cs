@@ -51,9 +51,10 @@ public sealed partial class SettingsWindow
         var sample = DateTimeOffset.Now;
         snapshot["devices"]![0]!["updatedAt"] = sample.ToString("O");
         var subscriptions = 0; var releases = 0; var reads = 0; var schemaReads = 0; var refreshes = 0;
-        var applyCount = 0; var diagnosticReads = 0; var active = false;
+        var applyCount = 0; var diagnosticReads = 0; var mediaReads = 0; var active = false;
         TaskCompletionSource<bool>? saveStarted = null, saveRelease = null, readStarted = null;
         TaskCompletionSource<JsonObject>? heldRead = null, inFlightRead = null;
+        Func<JsonNode?, Task<JsonObject>>? management = null;
         JsonObject? submittedMedia = null;
         var layouts = new List<object>();
 
@@ -61,7 +62,7 @@ public sealed partial class SettingsWindow
         {
             var schema = (JsonObject)native.DeepClone();
             var fields = schema["fields"]!.AsArray();
-            foreach (var device in window.PeripheralDevices(snapshot))
+            foreach (var device in window.PeripheralDevices(snapshot).Where(device => !IsPeripheralHistory(device)))
             {
                 var id = "builtin_peripheral_" + Text(device["id"]);
                 foreach (var (property, type, value) in new (string, string, JsonNode?)[] {
@@ -81,6 +82,8 @@ public sealed partial class SettingsWindow
         window.ProbeRequestHandler = async (action, payload) => {
             switch (action)
             {
+                case "managePeripheralDevice" when management is not null:
+                    return await management(payload);
                 case "getPeripheralDiagnostics":
                     if (payload is not null) throw new InvalidOperationException("Diagnostic export sent an unexpected payload.");
                     diagnosticReads++;
@@ -106,6 +109,9 @@ public sealed partial class SettingsWindow
                 case "getNativeSettings":
                     schemaReads++;
                     return Schema();
+                case "getMediaSettings":
+                    mediaReads++;
+                    return (JsonObject)media.DeepClone();
                 case "applyNativeSettings":
                     native = Schema();
                     foreach (var pair in payload!.AsObject())
@@ -177,6 +183,8 @@ public sealed partial class SettingsWindow
                 !parts.Contains("左耳 0%") || !parts.Contains("右耳 ≈80%") || !parts.Contains("充电中") || !parts.Contains("充电盒 —") ||
                 !page.Rows[earbuds].Details.Text.Contains(sample.ToString("HH:mm")) ||
                 !page.Rows[keyboard].Details.Text.Contains("已断开") || !page.Rows[keyboard].Details.Text.Contains("上次读数") ||
+                !Readings(keyboard).Contains("上次 50%") || Readings(keyboard).Contains("充电") ||
+                page.History.Visibility != Visibility.Collapsed || page.History.IsExpanded ||
                 !page.Rows[keyboard].Details.Text.Contains(sample.AddDays(-1).ToLocalTime().ToString("yyyy-MM-dd")) ||
                 !AutomationProperties.GetName(page.Rows[keyboard].Visible).Contains(longName))
                 throw new InvalidOperationException("Battery rows confused unknown, zero, estimated or disconnected states.");
@@ -367,12 +375,14 @@ public sealed partial class SettingsWindow
             pollReply.SetResult((JsonObject)snapshot.DeepClone());
             await polling;
             if (refreshes != 2 || !page.Refresh.IsEnabled || page.Status.Text == beforeError || page.Status.Text.Contains("SyntheticRefreshFailure") ||
-                !ReferenceEquals(row, page.Rows[earbuds].Surface) || !Readings(earbuds).Contains("≈80%"))
+                !ReferenceEquals(row, page.Rows[earbuds].Surface) || !Readings(earbuds).Contains("≈80%") ||
+                Readings(earbuds).Contains("充电中") || page.Rows[keyboard].Forget.IsEnabled)
                 throw new InvalidOperationException("Refresh failure lost a reading, leaked diagnostics or blocked retry.");
             var errorPng = await CaptureStateAsync("refresh-error-wide", 1320);
             snapshot["refreshing"] = true;
             await window.RequestPeripheralRefreshAsync(page);
-            if (page.Refresh.IsEnabled) throw new InvalidOperationException("Retry allowed duplicate refreshes.");
+            if (page.Refresh.IsEnabled || page.Rows[keyboard].Merge.IsEnabled || page.Rows[keyboard].Forget.IsEnabled)
+                throw new InvalidOperationException("Retry allowed duplicate refreshes or device management.");
             snapshot["refreshing"] = false;
             snapshot["error"] = "SyntheticProviderError";
             await window.ReadPeripheralBatteriesAsync(session);
@@ -396,7 +406,8 @@ public sealed partial class SettingsWindow
             await WaitPeripheralProbeAsync(() => session.Generation != generation);
             disconnectReply.TrySetResult(new JsonObject { ["version"] = 1, ["revision"] = 999, ["devices"] = new JsonArray() });
             await pending;
-            if (!ReferenceEquals(session.Snapshot, oldSnapshot) || page.Rows.Count != 3 || page.Refresh.IsEnabled || page.Status.Text == beforeError)
+            if (!ReferenceEquals(session.Snapshot, oldSnapshot) || page.Rows.Count != 3 || page.Refresh.IsEnabled || page.Status.Text == beforeError ||
+                Readings(earbuds).Contains("充电中") || !Readings(earbuds).Contains("上次") || page.Rows[keyboard].Forget.IsEnabled)
                 throw new InvalidOperationException("A disconnected request overwrote the last peripheral snapshot.");
             if (!page.Lookup.IsEnabled || page.Export.IsEnabled)
                 throw new InvalidOperationException("Only local lookup should remain available while disconnected.");
@@ -435,11 +446,229 @@ public sealed partial class SettingsWindow
                 Text(icons[earbuds]) != "speaker")
                 throw new InvalidOperationException("The merged icon did not settle on the retained ID in one more save.");
 
+            // A current device, a matching legacy record, an unknown-kind record and
+            // an incompatible keyboard exercise both directions of the merge picker.
+            const string oldBuds = "ffffffffffffffffffffffffffffffff";
+            const string otherBuds = "11111111111111111111111111111111";
+            snapshot["revision"] = 8;
+            snapshot["devices"]![0]!["stale"] = true;
+            var archived = JsonNode.Parse($$"""
+                {"id":"{{oldBuds}}","name":"Studio Buds","kind":"earbuds","connection":"bluetooth","state":"disconnected",
+                 "isHistory":true,"updatedAt":"{{sample.AddDays(-60).ToString("O")}}",
+                 "batteries":[{"role":"left","percentage":0,"charging":true},{"role":"right","percentage":60,"charging":false}]}
+                """)!.AsObject();
+            var unknown = JsonNode.Parse($$"""
+                {"id":"{{otherBuds}}","name":"旧设备","kind":"unknown","state":"disconnected",
+                 "batteries":[{"role":"main","percentage":null,"charging":true}]}
+                """)!.AsObject();
+            var forgotten = JsonNode.Parse($$"""
+                {"id":"{{missing}}","name":"历史鼠标","kind":"mouse","state":"disconnected","isHistory":true,"batteries":[]}
+                """)!.AsObject();
+            var records = snapshot["devices"]!.AsArray();
+            records.Add(archived);
+            records.Add(unknown);
+            records.Add(forgotten);
+            await window.ReadPeripheralBatteriesAsync(session);
+            AssertOrder(earbuds, keyboard, otherBuds);
+            if (page.History.IsExpanded || page.History.Visibility != Visibility.Visible || page.HistoryRows.Count != 0 ||
+                !AutomationProperties.GetName(page.History).Contains("2") || Readings(earbuds).Contains("充电中") ||
+                !Readings(earbuds).Contains("上次") || Readings(otherBuds) != "—" || !page.Rows[otherBuds].Details.Text.Contains("暂无读数"))
+                throw new InvalidOperationException("History was not collapsed or stale and missing readings were misrepresented.");
+            page.History.IsExpanded = true;
+            await WaitPeripheralProbeAsync(() => page.HistoryRows.Count == 2 && page.HistoryRows[oldBuds].Surface.ActualWidth > 0);
+            var historyRow = page.HistoryRows[oldBuds];
+            var past = string.Join("，", historyRow.Readings.Children.OfType<TextBlock>().Select(part => part.Text));
+            foreach (var control in new FrameworkElement[] { historyRow.Icon, historyRow.Name, historyRow.Details, historyRow.More }
+                .Concat(historyRow.Readings.Children.OfType<TextBlock>()))
+            {
+                var bounds = control.TransformToVisual(historyRow.Surface).TransformBounds(
+                    new Windows.Foundation.Rect(0, 0, control.ActualWidth, control.ActualHeight));
+                if (bounds.Width <= 0 || bounds.Height <= 0 || bounds.Left < -1 || bounds.Top < -1 ||
+                    bounds.Right > historyRow.Surface.ActualWidth + 1 || bounds.Bottom > historyRow.Surface.ActualHeight + 1)
+                    throw new InvalidOperationException("A narrow history row clipped its battery details or management button.");
+            }
+            if (historyRow.Name.Text != "Studio Buds" || historyRow.Icon.Data is null || !historyRow.Details.Text.Contains("蓝牙") ||
+                !historyRow.Details.Text.Contains(sample.AddDays(-60).ToLocalTime().ToString("yyyy-MM-dd")) ||
+                !past.Contains("上次 左耳 0%") || !past.Contains("右耳 60%") || past.Contains("充电") ||
+                historyRow.More.Flyout is not MenuFlyout { Items.Count: 2 } historyMenu ||
+                !historyMenu.Items.Contains(historyRow.Merge) || !historyMenu.Items.Contains(historyRow.Forget) ||
+                historyRow.Merge.Text != "合并至…" || historyRow.Forget.Visibility != Visibility.Visible ||
+                page.Rows[keyboard].Forget.Visibility != Visibility.Visible || page.Rows[earbuds].Forget.Visibility != Visibility.Collapsed ||
+                page.Rows[earbuds].Merge.Text != "合并旧记录…" || historyRow.More.ActualWidth <= 0 ||
+                VisualTree.Walk(historyRow.Surface).Any(control => control is PointerDragButton or ToggleSwitch))
+                throw new InvalidOperationException("History row lost its reading, layout, accessible device actions or isolation from sorting.");
+
+            // Let the expander finish revealing its content before centering the
+            // disconnected readings in the existing narrow offscreen window.
+            await Task.Delay(350);
+            historyRow.Surface.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0.5 });
+            await Task.Delay(120);
+            window._root.UpdateLayout();
+            var viewport = window._pageScroll!;
+            var visibleRow = historyRow.Surface.TransformToVisual(viewport).TransformBounds(
+                new Windows.Foundation.Rect(0, 0, historyRow.Surface.ActualWidth, historyRow.Surface.ActualHeight));
+            if (!page.History.IsExpanded || visibleRow.Width <= 0 || visibleRow.Height <= 0 ||
+                visibleRow.Top < -1 || visibleRow.Bottom > viewport.ActualHeight + 1 ||
+                visibleRow.Left < -1 || visibleRow.Right > viewport.ActualWidth + 1)
+                throw new InvalidOperationException("The history capture would clip the disconnected battery row.");
+            UiTemplateProbe.AssertOwnedWindowsOffscreen();
+            var historyPng = Path.Combine(outputDirectory, "settings-peripheral-history.png");
+            await UiLayoutProbe.CaptureAsync(window._root, historyPng);
+
+            static ToggleButton[] MergeChoices(ContentDialog dialog)
+            {
+                var list = ((StackPanel)dialog.Content).Children.OfType<ScrollViewer>().Single();
+                return ((StackPanel)list.Content).Children.Cast<ToggleButton>().ToArray();
+            }
+            var (singleDialog, singleSelection) = window.PeripheralManagementDialog(page, archived, forget: false);
+            var single = MergeChoices(singleDialog).Single();
+            if (single is not RadioButton || single.IsChecked == true || singleDialog.IsPrimaryButtonEnabled ||
+                !AutomationProperties.GetName(single).Contains("同名推荐"))
+                throw new InvalidOperationException("A matching name should be suggested without selecting the device.");
+            single.IsChecked = true;
+            if (singleSelection().TargetId != earbuds || !singleSelection().Ids.SequenceEqual([oldBuds]))
+                throw new InvalidOperationException("Merge from history reversed the source and target.");
+            var (multiDialog, multiSelection) = window.PeripheralManagementDialog(page, snapshot["devices"]![0]!.AsObject(), forget: false);
+            var multi = MergeChoices(multiDialog);
+            if (multi.Length != 2 || multi.Any(choice => choice is not CheckBox || choice.IsChecked == true) || multiDialog.IsPrimaryButtonEnabled)
+                throw new InvalidOperationException("Multi-merge offered an incompatible kind or preselected a record.");
+            foreach (var choice in multi) choice.IsChecked = true;
+            var change = multiSelection();
+            if (!multiDialog.IsPrimaryButtonEnabled || change.TargetId != earbuds || !change.Ids.SequenceEqual([oldBuds, otherBuds]))
+                throw new InvalidOperationException("Multi-merge selection lost a record.");
+            var sleeping = (JsonObject)archived.DeepClone();
+            sleeping["state"] = "sleeping";
+            sleeping["isHistory"] = false;
+            if (PeripheralBatteryText(sleeping).Any(part => part.Contains("充电") || !part.Contains("上次")) ||
+                CanMergePeripheral(sleeping, archived) || window.ValidPeripheralChange(page, new PeripheralChange([earbuds], null)))
+                throw new InvalidOperationException("Only disconnected devices can be sources, and sleeping readings must hide charging.");
+
+            var commands = new List<JsonNode>();
+            var commandReply = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+            management = payload => { commands.Add(payload!.DeepClone()); return commandReply.Task; };
+            var (_, forgetSelection) = window.PeripheralManagementDialog(page, forgotten, forget: true);
+            var failed = window.ManagePeripheralDeviceAsync(page, forgetSelection());
+            await WaitPeripheralProbeAsync(() => commands.Count == 1);
+            await window.ManagePeripheralDeviceAsync(page, change);
+            if (!session.Managing || page.Refresh.IsEnabled || historyRow.Merge.IsEnabled || commands.Count != 1)
+                throw new InvalidOperationException("Device management allowed concurrent mutations or manual refresh.");
+            commandReply.SetException(new InvalidOperationException("SyntheticPinnedDeviceFailure"));
+            await failed;
+            if (session.Managing || window._busy || !page.Refresh.IsEnabled || !page.HistoryRows.ContainsKey(missing) ||
+                !window._notice.IsOpen || window._notice.Severity != InfoBarSeverity.Error ||
+                window._notice.Message.Contains("SyntheticPinnedDeviceFailure") || !window._notice.Message.Contains("状态环"))
+                throw new InvalidOperationException("A rejected forget changed the inventory, exposed diagnostics or blocked retry.");
+
+            JsonObject ManagementReply() => new() { ["snapshot"] = snapshot.DeepClone(), ["preferences"] = media["peripheralBattery"]!.DeepClone() };
+            async Task RejectReplyAsync(PeripheralChange request, JsonObject candidate, Action<JsonObject> invalidate)
+            {
+                var reply = (JsonObject)candidate.DeepClone();
+                invalidate(reply);
+                var beforePreferences = window._media.GetSaved("peripheralBattery");
+                var beforeReads = reads;
+                var beforeMediaReads = mediaReads;
+                var sent = 0;
+                var previous = management;
+                management = _ => { sent++; return Task.FromResult(reply); };
+                try { await window.ManagePeripheralDeviceAsync(page, request); }
+                finally { management = previous; }
+                if (sent != 1 || reads != beforeReads + 1 || mediaReads != beforeMediaReads + 1 ||
+                    window._busy || session.Managing || window._syncFailed || window._readSettingsRequested ||
+                    !window._notice.IsOpen || window._notice.Severity != InfoBarSeverity.Error ||
+                    session.Revision != 8 || !JsonNode.DeepEquals(session.Snapshot, snapshot) ||
+                    !JsonNode.DeepEquals(beforePreferences, window._media.GetSaved("peripheralBattery")) ||
+                    window._media.Pending.Count != 0 || window._media.PeripheralId(oldBuds) != oldBuds ||
+                    window._media.PeripheralId(otherBuds) != otherBuds || page.HistoryRows.Count != 2 ||
+                    !page.History.IsExpanded || !page.Refresh.IsEnabled)
+                    throw new InvalidOperationException("An invalid management reply changed the draft or aliases, retried the write, or skipped readback.");
+            }
+
+            // Each case differs from a successful reply in just one condition.
+            var mergeReply = ManagementReply();
+            var merged = mergeReply["snapshot"]!.AsObject();
+            merged["revision"] = 9;
+            foreach (var id in change.Ids)
+            {
+                merged["aliases"]![id] = earbuds;
+                var devicesAfterMerge = merged["devices"]!.AsArray();
+                devicesAfterMerge.Remove(devicesAfterMerge.Single(device => Text(device!["id"]) == id));
+            }
+            await RejectReplyAsync(change, mergeReply, reply => reply["snapshot"]!["revision"] = 8);
+            await RejectReplyAsync(change, mergeReply, reply => reply["snapshot"]!["revision"] = 9.5);
+            await RejectReplyAsync(change, mergeReply, reply => reply["preferences"] = new JsonObject());
+            await RejectReplyAsync(change, mergeReply, reply => reply["snapshot"]!["aliases"]!.AsObject().Remove(otherBuds));
+            await RejectReplyAsync(change, mergeReply, reply => reply["snapshot"]!["aliases"]![oldBuds] = keyboard);
+
+            var forgetReply = ManagementReply();
+            var cleared = forgetReply["snapshot"]!.AsObject();
+            cleared["revision"] = 9;
+            cleared["forgottenIds"] = new JsonArray(missing);
+            cleared["devices"]!.AsArray().RemoveAt(records.IndexOf(forgotten));
+            forgetReply["preferences"]!["order"] = new JsonArray(earbuds, keyboard);
+            forgetReply["preferences"]!["cardVisibility"]!.AsObject().Remove(missing);
+            await RejectReplyAsync(forgetSelection(), forgetReply, reply => reply["snapshot"]!.AsObject().Remove("forgottenIds"));
+            await RejectReplyAsync(forgetSelection(), forgetReply, reply => reply["snapshot"]!["forgottenIds"] = new JsonArray(keyboard));
+            await RejectReplyAsync(forgetSelection(), forgetReply, reply => reply["snapshot"]!["devices"]!.AsArray().Add(forgotten.DeepClone()));
+            await RejectReplyAsync(forgetSelection(), forgetReply, reply => reply["preferences"]!["order"]!.AsArray().Add(missing));
+            await RejectReplyAsync(forgetSelection(), forgetReply, reply => reply["preferences"]!["cardVisibility"]![missing] = false);
+            await RejectReplyAsync(forgetSelection(), forgetReply, reply => reply["preferences"]!["iconOverrides"]![missing] = "mouse");
+
+            var savedCount = applyCount;
+            window.SetPeripheralIcon(page, earbuds, "watch");
+            var otherSettings = window._media.GetSaved("quickCardEnabled");
+            heldRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var preMergeRead = heldRead;
+            var obsoletePoll = window.ReadPeripheralBatteriesAsync(session);
+            var obsoleteSnapshot = (JsonObject)snapshot.DeepClone();
+            commandReply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var merging = window.ManagePeripheralDeviceAsync(page, change);
+            await WaitPeripheralProbeAsync(() => commands.Count == 2);
+            if (applyCount != savedCount + 1 || Text(media["peripheralBattery"]?["iconOverrides"]?[earbuds]) != "watch" ||
+                Text(commands[1]["operation"]) != "merge" || Text(commands[1]["targetId"]) != earbuds ||
+                !commands[1]["ids"]!.AsArray().Select(node => Text(node)).SequenceEqual([oldBuds, otherBuds]))
+                throw new InvalidOperationException("Management did not save drafts first or sent the wrong merge payload.");
+            records.Remove(archived);
+            records.Remove(unknown);
+            snapshot["aliases"]![oldBuds] = earbuds;
+            snapshot["aliases"]![otherBuds] = earbuds;
+            snapshot["revision"] = 9;
+            snapshot["devices"]![0]!["stale"] = false;
+            commandReply.SetResult(ManagementReply());
+            await merging;
+            obsoleteSnapshot["revision"] = 999;
+            preMergeRead.SetResult(obsoleteSnapshot);
+            await obsoletePoll;
+            AssertOrder(earbuds, keyboard);
+            if (session.Revision != 9 || window._media.PeripheralId(oldBuds) != earbuds || window._media.PeripheralId(otherBuds) != earbuds ||
+                page.HistoryRows.Count != 1 || !page.History.IsExpanded || !Readings(earbuds).Contains("充电中") ||
+                page.Rows[earbuds].IconKind != "watch" || window._media.Pending.Count != 0)
+                throw new InvalidOperationException("Merge did not retain target preferences, aliases, current readings and expanded history.");
+            commandReply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var forgetting = window.ManagePeripheralDeviceAsync(page, forgetSelection());
+            await WaitPeripheralProbeAsync(() => commands.Count == 3);
+            if (Text(commands[2]["operation"]) != "forget" || commands[2]["targetId"] is not null ||
+                commands[2]["ids"] is not JsonArray { Count: 1 } sources || Text(sources[0]) != missing)
+                throw new InvalidOperationException("Forget sent an unexpected source or target.");
+            records.Remove(forgotten);
+            snapshot["revision"] = 10;
+            snapshot["forgottenIds"] = new JsonArray(missing);
+            media["peripheralBattery"]!["cardVisibility"]!.AsObject().Remove(missing);
+            media["peripheralBattery"]!["order"] = new JsonArray(earbuds, keyboard);
+            commandReply.SetResult(ManagementReply());
+            await forgetting;
+            if (page.HistoryRows.Count != 0 || page.History.Visibility != Visibility.Collapsed || page.History.IsExpanded ||
+                !window.PeripheralDraft.Visible(missing, true) || window.PeripheralDraft.Order([]).Contains(missing) ||
+                !JsonNode.DeepEquals(otherSettings, window._media.GetSaved("quickCardEnabled")) || window._media.Pending.Count != 0)
+                throw new InvalidOperationException("Forget retained device preferences or replaced unrelated saved settings.");
             heldRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var leaveReply = heldRead;
             readStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
             pending = window.ReadPeripheralBatteriesAsync(session);
             await WaitPeripheralProbeAsync(() => readStarted.Task.IsCompleted);
+            commandReply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var leaving = window.ManagePeripheralDeviceAsync(page, new PeripheralChange([keyboard], null));
+            await WaitPeripheralProbeAsync(() => commands.Count == 4);
+            var savedPreferences = window._media.GetSaved("peripheralBattery");
             var orderBeforeLeave = page.Order;
             page.RowsPending = true;
             window.CancelPointerProbe(); // Queue the deferred row refresh, then leave before it runs.
@@ -448,8 +677,13 @@ public sealed partial class SettingsWindow
             await WaitPeripheralProbeAsync(() => releases == 1 && !active);
             var schemaBeforeLateReply = schemaReads;
             leaveReply.TrySetResult(new JsonObject { ["version"] = 1, ["revision"] = 1000, ["devices"] = new JsonArray() });
-            await pending;
-            if (!ReferenceEquals(orderBeforeLeave, page.Order))
+            commandReply.SetResult(new JsonObject {
+                ["snapshot"] = new JsonObject { ["version"] = 2, ["revision"] = 1001, ["devices"] = new JsonArray() },
+                ["preferences"] = new JsonObject { ["mode"] = "compact" }
+            });
+            await Task.WhenAll(pending, leaving);
+            if (window._busy || !JsonNode.DeepEquals(savedPreferences, window._media.GetSaved("peripheralBattery")) ||
+                !ReferenceEquals(orderBeforeLeave, page.Order))
                 throw new InvalidOperationException("A deferred refresh or drop touched the departed peripheral page.");
             if (window._peripheralSession is not null || window._peripheralPage is not null || schemaReads != schemaBeforeLateReply || activated)
                 throw new InvalidOperationException("A late peripheral reply resumed sampling, changed schema, or activated the probe.");
@@ -458,9 +692,12 @@ public sealed partial class SettingsWindow
                 snapshotOrderPreserved = true, unchangedDropSkipped = true, deferredDropRebased = true, lateDropIgnored = true,
                 newerEditPreserved = true, noPollingRebuild = true, unknownBatteryPreserved = true,
                 aliasMigrationPreserved = true, aliasRowsDeduplicated = true, diagnosticReportRead = true, savePickerNotOpened = true,
+                historyCollapsed = true, historyActions = true, staleChargingHidden = true, multiMerge = true,
+                forgetReadback = true, managementFailureRecovered = true, invalidManagementReplyRecovered = true,
+                preMergePollIgnored = true, lateManagementIgnored = true,
                 offlineLookupAvailable = true, browserLaunched = false, iconPickerImages, iconPreferenceRoundTrip = true,
                 disconnectCallbacksIgnored = true, leaveCallbacksIgnored = true, unsubscribedOnLeave = true,
-                realHardwareOrSettingsTouched = false, probeActivated = activated, layouts, narrowPng, errorPng, emptyPng };
+                realHardwareOrSettingsTouched = false, probeActivated = activated, layouts, narrowPng, errorPng, emptyPng, historyPng };
         }
         finally
         {

@@ -335,6 +335,7 @@ public sealed partial class SettingsWindow
             {
                 foreach (var device in owner.PeripheralDevices(session.Snapshot))
                 {
+                    if (IsPeripheralHistory(device)) continue;
                     var id = Text(device["id"]);
                     var name = Text(device["name"], "外设");
                     var roles = (device["batteries"] as JsonArray ?? []).OfType<JsonObject>().Select(cell => Text(cell["role"])).ToList();

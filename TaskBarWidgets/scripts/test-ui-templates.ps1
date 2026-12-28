@@ -78,11 +78,14 @@ if ($result.materialControls.systemHighContrastModified -ne $false) {
 $peripheral = $result.peripheralSettings
 foreach ($check in @('taskbarDemandScoped','sharedPageDemand','snapshotPolling','schemaChangesOnly','modes',
     'perDeviceVisibility','reorder','draftPreservation','globalApply','newerEditPreserved','noPollingRebuild',
+    'historyCollapsed','historyActions','staleChargingHidden','multiMerge','forgetReadback','managementFailureRecovered',
+    'invalidManagementReplyRecovered','preMergePollIgnored','lateManagementIgnored',
     'unknownBatteryPreserved','offlineLookupAvailable','iconPreferenceRoundTrip','disconnectCallbacksIgnored','leaveCallbacksIgnored','unsubscribedOnLeave')) {
     if ($peripheral.$check -ne $true) { throw "Peripheral settings check failed: $check" }
 }
 if ($peripheral.browserLaunched -ne $false -or $peripheral.realHardwareOrSettingsTouched -ne $false -or $peripheral.probeActivated -ne $false -or
     @($peripheral.layouts).Count -ne 4) { throw 'Peripheral settings isolation or theme/width coverage failed.' }
+if (-not (Test-Path -LiteralPath $peripheral.historyPng -PathType Leaf)) { throw 'Missing peripheral history preview.' }
 if (@($peripheral.iconPickerImages).Count -ne 2) { throw 'Missing icon picker theme coverage.' }
 foreach ($image in $peripheral.iconPickerImages) {
     if (-not (Test-Path -LiteralPath $image -PathType Leaf)) { throw 'Missing device icon picker preview.' }

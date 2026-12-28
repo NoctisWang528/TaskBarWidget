@@ -21,6 +21,7 @@ public sealed partial class SettingsWindow
         // Only schema items can be edited. A snapshot can arrive before their
         // descriptors, and selected devices may stay in the schema while absent.
         var inventory = CurrentPeripheralInventory?.OfType<JsonObject>()
+            .Where(device => !IsPeripheralHistory(device))
             .Select(device => _media.PeripheralId(Text(device["id"]))).ToHashSet(StringComparer.Ordinal);
         return _layout?.PeripheralChoices(inventory, _media.PeripheralId,
             _peripheralSession is { Revision: >= 0 } session ? DisconnectedPeripherals(session.Snapshot) : null) ?? [];
