@@ -79,7 +79,17 @@ The app uses Windows battery properties, Bluetooth LE Battery Service, standard 
 
 The inventory counts protocol records. One product may have several records, and a receiver can serve multiple products. Only entries with evidence describe hardware observations. Select **查询兼容性** in the peripheral settings to open the bundled offline index in your browser. It accepts model names, protocol names and Windows identifiers such as `HID\VID_3151&PID_402D`.
 
-**Missing a device or seeing it twice?** Wake it, check whether it is using Bluetooth, a receiver or a cable, then choose **刷新设备**. Check the matching connection in the list. If the problem persists, **设备支持与诊断 → 导出诊断** saves a local JSON report with the matching and merge decisions. Review it before sharing. Include the model, connection and what happened. The app does not upload the report.
+### Clean up duplicate devices
+
+A keyboard can appear under different IDs after switching between USB and a wireless receiver. **Device history (历史设备)** collects records after seven days offline, or sooner when a current device has the same name and type. Reconnecting brings a device back to the main list. Offline rows show the last battery level and time, with the old charging indicator hidden.
+
+1. Open **Quick cards → Peripheral battery**. On the device you want to keep, choose **⋯ → 合并旧记录…** (Merge old records).
+2. Check the connection, date and short ID. Select only the old records that belong to this device. A matching name is a suggestion. You can also start from a disconnected row with **合并至…** (Merge into).
+3. Confirm the merge to move the old bindings to the retained device. Its existing preferences take priority. **A merge cannot be undone.**
+
+To clear a disconnected record and its preferences, use **⋯ → 忘记…** (Forget). Unpin it from the taskbar and any active status ring first. Windows pairing stays intact, so the device can be discovered again. [View the history section](TaskBarWidgets/docs/images/peripheral-history.png).
+
+**Missing a device?** Wake it, check whether it is using Bluetooth, a receiver or a cable, then choose **刷新设备**. If it is still missing, **设备支持与诊断 → 导出诊断** saves a local JSON report. Review it before sharing and include the model and connection type. The app does not upload the report.
 
 ## Quick cards
 
