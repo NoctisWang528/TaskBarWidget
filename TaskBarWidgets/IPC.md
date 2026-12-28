@@ -8,6 +8,10 @@ Each device may include `brand` (`asusrog`, `logitech`, `razer`, `xiaomi`, or em
 
 Settings requests `getPeripheralBatteries` (memory only), `refreshPeripheralBatteries` (coalesced asynchronous query), `subscribePeripheralBatteries` with `{active:bool}` (temporary demand, released on page leave/disconnect), and `setPeripheralBatteryMode` with `{mode:"compact"|"detailed"}`. The native battery card can read/refresh and switch mode; only settings changes device visibility/order/extensions. Details and the bounded child-process protocol are in [外设电量](docs/外设电量.md).
 
+The settings channel alone accepts `managePeripheralDevice` after confirmation. Its payload contains `operation` (`merge` or `forget`), unique disconnected source `ids` (1–256) and a current `targetId` for merges only. Media rechecks connection state, identity conflicts and fixed selections before persisting the entire change. The response supplies the newer `snapshot` and saved peripheral `preferences`. A failed or stale response triggers readback without repeating the command.
+
+Version 2 adds optional `isHistory` on devices and `forgottenIds` on the snapshot (up to 2,048 IDs). Remove remembered aliases involving those IDs before applying the current alias map. New evidence can establish a new link. A historical row stays available to settings and existing bindings, outside ordinary card paging and automatic selection. Display the last battery level without charging indicators for offline and stale rows.
+
 Transport: local named pipe `TaskBarWidgets.<native PID>`, UTF-8 JSON objects separated by LF, version 1. C# helper is a current-user-only server, native host is client. Native host launches `TaskBarWidgets.Media.exe --host-pid <PID> --pipe-name TaskBarWidgets.<PID> --data-root <安装目录>\Data` from its adjacent `Media/` directory. The data root is always the native host's `Data` directory; there is no portable/AppData mode argument or fallback. Helper exits when parent exits. Serialize writes, cap messages at 4 MiB, observe disconnects and cancellation. No remote clients.
 
 Helper to native:

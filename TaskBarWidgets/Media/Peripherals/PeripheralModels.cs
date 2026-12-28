@@ -14,6 +14,7 @@ public sealed record PeripheralIdentityEvidence
     public string UnitId { get; init; } = "";
     public string UnitScope { get; init; } = "";
     public string EndpointPath { get; init; } = "";
+    [JsonInclude] internal string[] AdditionalEndpointPaths { get; init; } = [];
     public bool ContainerIsDevice { get; init; }
     [JsonInclude] internal string NativeSerialId { get; init; } = "";
     [JsonInclude] internal bool SerialCollision { get; init; }
@@ -43,6 +44,9 @@ public sealed record PeripheralDeviceSnapshot
     [JsonPropertyName("updatedAt")] public DateTimeOffset? UpdatedAt { get; init; }
     [JsonPropertyName("stale")] public bool Stale { get; init; }
     [JsonPropertyName("showInCard")] public bool ShowInCard { get; init; }
+    [JsonPropertyName("isHistory"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsHistory { get; init; }
+    [JsonIgnore] internal DateTimeOffset? LastSeen { get; init; }
     [JsonPropertyName("canRead")] public bool CanRead { get; init; }
     [JsonPropertyName("source")] public string Source { get; init; } = "";
     [JsonPropertyName("compatibility")] public string Compatibility { get; init; } = "identityOnly";
@@ -67,7 +71,7 @@ public sealed record PeripheralDeviceSnapshot
         return (this with {
             Batteries = previous.Batteries, ModelIdentityConfirmed = previous.ModelIdentityConfirmed,
             LegacyIds = previous.LegacyIds, Identity = previous.Identity,
-            NameQuality = previous.NameQuality, KindQuality = previous.KindQuality
+            NameQuality = previous.NameQuality, KindQuality = previous.KindQuality, LastSeen = previous.LastSeen
         }) == previous;
     }
 }
@@ -83,10 +87,15 @@ public sealed record PeripheralBatterySnapshot
     [JsonPropertyName("devices")] public PeripheralDeviceSnapshot[] Devices { get; init; } = [];
     [JsonPropertyName("aliases")] public Dictionary<string, string> Aliases { get; init; } = new(StringComparer.Ordinal);
 
+    [JsonPropertyName("forgottenIds"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? ForgottenIds { get; init; }
+
     internal bool SameContent(PeripheralBatterySnapshot previous)
     {
+        if (!ForgottenIds.AsSpan().SequenceEqual(previous.ForgottenIds)) return false;
         if (Devices.Length != previous.Devices.Length || Aliases.Count != previous.Aliases.Count ||
-            (this with { Revision = previous.Revision, Devices = previous.Devices, Aliases = previous.Aliases }) != previous)
+            (this with { Revision = previous.Revision, Devices = previous.Devices, Aliases = previous.Aliases,
+                ForgottenIds = previous.ForgottenIds }) != previous)
             return false;
         foreach (var (from, to) in Aliases)
             if (!previous.Aliases.TryGetValue(from, out var target) || target != to) return false;

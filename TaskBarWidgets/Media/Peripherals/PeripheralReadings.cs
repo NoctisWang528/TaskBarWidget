@@ -144,12 +144,18 @@ internal sealed class PeripheralReadings
         // never let a connected sibling make offline readings appear current.
         var fresh = owners.Any(CurrentValue);
         var selected = this;
-        if (fresh && _roles.Values.Any(r => Inactive(r.ValueOwner) || Inactive(r.ChargingOwner)))
+        // A previous connection can expose one aggregate battery for a set of
+        // cells. Do not mix its cached total with the live split view, or vice
+        // versa. A cached left ear can still accompany a partial right update.
+        bool SupersededCache(Sample sample) => sample.ValueOwner is null && sample.Reading.HasValue &&
+            (sample.Reading.Role == "main" || owners.Any(owner => Current(owner) &&
+                endpoints[owner].Batteries.Any(b => b.Role == "main" && b.HasValue)));
+        if (fresh && _roles.Values.Any(r => SupersededCache(r) || Inactive(r.ValueOwner) || Inactive(r.ChargingOwner)))
         {
             selected = new();
             foreach (var sample in _roles.Values)
             {
-                if (Inactive(sample.ValueOwner)) continue;
+                if (SupersededCache(sample) || Inactive(sample.ValueOwner)) continue;
                 var dropCharging = Inactive(sample.ChargingOwner);
                 if (dropCharging && !sample.Reading.HasValue && sample.UpdatedAt is null) continue;
                 selected.Merge(dropCharging
@@ -165,7 +171,9 @@ internal sealed class PeripheralReadings
         var values = selected._roles.Values;
         var latest = values.Where(r => r.Reading.HasValue).OrderByDescending(r => r.UpdatedAt)
             .ThenByDescending(r => Priority(r.Source)).ThenBy(r => r.Source, StringComparer.Ordinal).FirstOrDefault();
-        return new(selected.Ordered().Select(r => r.Reading).ToArray(), latest?.UpdatedAt, latest?.Source,
+        var active = owners.Any(Current);
+        return new(selected.Ordered().Select(r => !active && r.Reading.Charging.HasValue
+            ? r.Reading with { Charging = null } : r.Reading).ToArray(), latest?.UpdatedAt, latest?.Source,
             !fresh || latest is null || values.Any(r => r.Reading.HasValue && r.ValueOwner is null ||
                 r.Reading.Charging.HasValue && r.ChargingOwner is null));
 

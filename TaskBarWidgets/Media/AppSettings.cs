@@ -158,6 +158,11 @@ public sealed class AppSettings
     };
     public PeripheralBatterySettings PeripheralBattery { get; set; } = new();
 
+    // Device identity decisions can only be changed by a confirmed settings command.
+    [System.Text.Json.Serialization.JsonInclude]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    internal PeripheralDeviceDecisions? PeripheralDevices { get; set; }
+
     // Free two-column card layout: 0 = left column, 1 = right column. Cards keep
     // their QuickCardOrder sequence inside the column they are assigned to.
     public Dictionary<string, int> QuickCardColumns { get; set; } = new(StringComparer.Ordinal);
@@ -303,6 +308,7 @@ public sealed class AppSettings
         cloned.AiUsageEnabledServices = new[] { "openai", "deepseek", "gemini", "claude" }.ToDictionary(
             id => id, id => AiUsageEnabledServices?.GetValueOrDefault(id) == true, StringComparer.Ordinal);
         cloned.PeripheralBattery = (PeripheralBattery ?? new()).Clone();
+        cloned.PeripheralDevices = PeripheralDevices?.Clone();
         return cloned;
     }
 

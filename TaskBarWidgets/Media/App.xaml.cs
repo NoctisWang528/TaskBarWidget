@@ -146,7 +146,7 @@ public partial class App : System.Windows.Application
             _peripherals = new PeripheralBatteryService(
                 [_hidPeripherals, new WindowsPeripheralBatteryProvider(peripheralCatalog, useControllers: true),
                     new HeadsetControlProvider(_applicationRoot, () => _hidPeripherals?.OwnedPaths ?? []), new AirPodsAdvertisementProvider(peripheralCatalog)],
-                Path.Combine(AppDataPaths.RootDirectory, "cache", "peripheral-batteries.json"));
+                Path.Combine(AppDataPaths.RootDirectory, "cache", "peripheral-batteries.json"), decisions: Settings.PeripheralDevices);
             _peripherals.Changed += QueuePeripheralSnapshot;
             ApplyPeripheralDemand();
             ApplyCardSchedule();
@@ -515,6 +515,7 @@ public partial class App : System.Windows.Application
             case "refreshPeripheralBatteries":
                 _peripherals?.Refresh();
                 return _peripherals?.Snapshot ?? new PeripheralBatterySnapshot();
+            case "managePeripheralDevice": return ManagePeripheralDevice(payload);
             case "subscribePeripheralBatteries":
                 _peripherals?.SetSettingsActive(payload.ValueKind == JsonValueKind.Object &&
                     payload.TryGetProperty("active", out var active) && active.ValueKind == JsonValueKind.True);
@@ -694,6 +695,28 @@ public partial class App : System.Windows.Application
         Settings.QuickCardEnabled.GetValueOrDefault("peripheralBattery"), _cards?.CardLyricsVisible == true,
         Settings.QuickCardResourceMode == QuickCardResourceMode.Resident);
 
+    private object ManagePeripheralDevice(JsonElement payload)
+    {
+        if (_peripherals is null) throw new InvalidOperationException("外设服务尚未准备好。");
+        if (payload.ValueKind != JsonValueKind.Object ||
+            !payload.TryGetProperty("operation", out var action) || action.ValueKind != JsonValueKind.String ||
+            !payload.TryGetProperty("ids", out var rows) || rows.ValueKind != JsonValueKind.Array ||
+            rows.GetArrayLength() is 0 or > 256 || rows.EnumerateArray().Any(id => id.ValueKind != JsonValueKind.String))
+            throw new ArgumentException("外设操作格式无效。");
+        var ids = rows.EnumerateArray().Select(item => item.GetString()!).ToArray();
+        var targetId = payload.TryGetProperty("targetId", out var target) ? target.GetString() : null;
+        var preferences = _peripherals.ManageDevices(action.GetString()!, ids, targetId, (next, decisions) =>
+        {
+            // The service owns the pending identity change. Do not reconfigure
+            // its providers in the middle of this transaction.
+            var updated = Settings.Clone();
+            updated.PeripheralBattery = next;
+            updated.PeripheralDevices = decisions;
+            return PersistSettings(updated);
+        });
+        return new { snapshot = _peripherals.Snapshot, preferences };
+    }
+
     private object SetPeripheralMode(JsonElement payload)
     {
         var mode = payload.TryGetProperty("mode", out var selected) ? selected.GetString() : null;
@@ -745,13 +768,19 @@ public partial class App : System.Windows.Application
         return CardSnapshotBuilder.DescribeAiUsage(_aiUsage.Read());
     }
 
-    internal bool SaveSettings(AppSettings settings)
+    private bool PersistSettings(AppSettings updated)
     {
-        settings.UseFloatingWindow = false; settings.StartWithWindows = false; settings.AutoCheckUpdates = false;
-        settings.PeripheralBattery = _peripherals?.NormalizeSettings(settings.PeripheralBattery) ?? settings.PeripheralBattery.Clone();
-        var updated = settings.Clone();
+        updated.UseFloatingWindow = false; updated.StartWithWindows = false; updated.AutoCheckUpdates = false;
         if (_store?.Save(updated) != true) return false;
         Settings = updated;
+        return true;
+    }
+
+    internal bool SaveSettings(AppSettings settings)
+    {
+        settings.PeripheralBattery = _peripherals?.NormalizeSettings(settings.PeripheralBattery) ?? settings.PeripheralBattery.Clone();
+        var updated = settings.Clone();
+        if (!PersistSettings(updated)) return false;
         _aiUsage?.SetPreferences(Settings.AiUsageProviderId, Settings.AiUsageShowApi, Settings.AiUsageEnabledServices);
         ApplyPeripheralDemand();
         if (_updates is not null && _updates.Snapshot.AutomaticEnabled != Settings.ProductAutomaticUpdatesEnabled)

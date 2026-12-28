@@ -953,6 +953,7 @@ public sealed class MediaSettingsService : IDisposable
         var defaultSettings = AppSettings.CreateDefault(_isApplicationUsingLightTheme());
         // The lyrics command must not change device choices or opt-in permissions.
         defaultSettings.PeripheralBattery = _settings.PeripheralBattery.Clone();
+        defaultSettings.PeripheralDevices = _settings.PeripheralDevices?.Clone();
         ForegroundColorPolicy.ApplySelectedMode(defaultSettings, _isSystemUiUsingLightTheme());
         _settings = defaultSettings;
         await SaveSettingsAndNotifyAsync();

@@ -15,7 +15,8 @@ internal static class WindowsPeripheralIdentity
     {
         if (value is null) return null;
         var compact = value.Replace(":", "").Replace("-", "").Trim();
-        return compact.Length == 12 && compact.All(Uri.IsHexDigit) && compact != "000000000000"
+        return compact.Length == 12 && compact.All(Uri.IsHexDigit) && compact != "000000000000" &&
+            !compact.All(c => c is 'f' or 'F')
             ? compact.ToLowerInvariant() : null;
     }
 
@@ -25,7 +26,7 @@ internal static class WindowsPeripheralIdentity
         var addresses = new Dictionary<Guid, string?>();
         foreach (var node in nodes)
         {
-            if (node.Container == Guid.Empty || Address(node.Address) is not { } address) continue;
+            if (!node.Present || node.Container == Guid.Empty || Address(node.Address) is not { } address) continue;
             if (!addresses.TryAdd(node.Container, address) && addresses[node.Container] != address)
                 addresses[node.Container] = null;
         }
@@ -41,16 +42,63 @@ internal static class WindowsPeripheralIdentity
 
     internal static PeripheralIdentityEvidence Evidence(IReadOnlyList<WindowsPeripheralNode> group)
     {
-        var addresses = group.Select(n => Address(n.Address)).Where(a => a is not null).Distinct().ToArray();
-        var containers = group.Select(n => n.Container).Where(c => c != Guid.Empty).Distinct().ToArray();
-        var endpoint = group.OrderByDescending(n => n.Battery is not null || n.BatteryService).FirstOrDefault();
+        var present = group.Where(n => n.Present).ToArray();
+        var addresses = present.Select(n => Address(n.Address)).Where(a => a is not null).Distinct().ToArray();
+        var containers = present.Select(n => n.Container).Where(c => c != Guid.Empty).Distinct().ToArray();
+        if (addresses.Length > 1 || addresses.Length == 0 && containers.Length > 1) return new();
+
+        var address = addresses.SingleOrDefault();
+        var bluetooth = present.Where(n => n.Bluetooth && !n.Pnp && !HardwarePath(n.Path) &&
+            (Address(n.Address) is not null || n.BluetoothLE && n.BatteryProfile))
+            .OrderBy(n => n.Path, StringComparer.Ordinal).FirstOrDefault();
+        // A container can lend its address to a sibling for grouping, but that
+        // alone cannot tie the sibling's HID collection to the Bluetooth target.
+        var batteries = present.Where(n => n.Connected != false && (Percentage(n.Battery).HasValue || n.BatteryService) &&
+            Address(n.Address) == address && (bluetooth is null || address is not null || n.Bluetooth))
+            .OrderBy(n => n.Path, StringComparer.Ordinal).ThenBy(n => n.InstanceId, StringComparer.Ordinal).ToArray();
+        var first = batteries.FirstOrDefault(n => UsablePrimary(n.Path)) ?? batteries.FirstOrDefault();
+        var primary = first?.Path ?? bluetooth?.Path ?? "";
+        if (!UsablePrimary(primary)) primary = "";
+
+        // Without a target address even two battery nodes may belong to distinct
+        // units on a receiver. Keep only paths attested by the same PnP instance.
+        var instance = first is not null && FullHidPath(first.InstanceId) ? first.InstanceId : null;
+        var seen = new HashSet<string>(StringComparer.Ordinal) { PeripheralIdentityResolver.NormalizeEndpointPath(primary) };
+        var paths = batteries.Where(n => address is not null || ReferenceEquals(n, first) ||
+                string.Equals(n.InstanceId, instance, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(n => new[] { n.Path, n.InstanceId })
+            .Where(FullHidPath).Order(StringComparer.Ordinal)
+            .Where(p => seen.Add(PeripheralIdentityResolver.NormalizeEndpointPath(p)))
+            .Take(7).ToArray();
         return new()
         {
             ContainerId = containers.Length == 1 ? containers[0].ToString("D") : "",
-            BluetoothAddress = addresses.Length == 1 ? addresses[0]! : "",
-            ContainerIsDevice = addresses.Length <= 1 && group.Any(n => n.Bluetooth && !n.Pnp),
-            EndpointPath = endpoint?.Path ?? ""
+            BluetoothAddress = address ?? "",
+            ContainerIsDevice = bluetooth is not null,
+            EndpointPath = primary,
+            AdditionalEndpointPaths = paths
         };
+    }
+
+    private static bool UsablePrimary(string path) => path.Length is > 0 and <= 1024 &&
+        path.Trim() == path && !path.Any(char.IsControl) && (!HardwarePath(path) || FullHidPath(path));
+
+    private static bool HardwarePath(string path) =>
+        path.StartsWith(@"HID\", StringComparison.OrdinalIgnoreCase) || path.StartsWith("HID#", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith(@"USB\", StringComparison.OrdinalIgnoreCase) || path.StartsWith("USB#", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\??\", StringComparison.Ordinal);
+
+    private static bool FullHidPath(string path)
+    {
+        if (path.Length is 0 or > 1024 || path.Any(char.IsWhiteSpace) || path.Any(char.IsControl)) return false;
+        if (path.StartsWith(@"HID\", StringComparison.OrdinalIgnoreCase))
+            return !path.Contains('#') && path.Split('\\') is [_, { Length: > 0 }, { Length: > 0 }];
+        if (!path.StartsWith(@"\\?\HID#", StringComparison.OrdinalIgnoreCase) &&
+            !path.StartsWith(@"\??\HID#", StringComparison.OrdinalIgnoreCase)) return false;
+        return !path.AsSpan(4).Contains('\\') &&
+            path.Split('#') is [_, { Length: > 0 }, { Length: > 0 } instance, var interfaceClass] &&
+            !Guid.TryParse(instance, out _) &&
+            interfaceClass.Equals("{4d1e55b2-f16f-11cf-88cb-001111000030}", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static int? Percentage(object? value) => value switch
