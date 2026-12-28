@@ -4,6 +4,12 @@
 
 namespace PeripheralTaskbar
 {
+    // Both snapshot consumers may receive a cached reading with stale=false.
+    inline bool IsLive(const auto& device)
+    {
+        return device.state == L"online" && !device.stale && !device.isHistory;
+    }
+
     // Native consumers receive display data only. The original kind remains
     // authoritative for acquisition, identity, diagnostics and automatic mode.
     inline std::wstring DisplayKind(std::wstring_view detected, std::wstring_view chosen)

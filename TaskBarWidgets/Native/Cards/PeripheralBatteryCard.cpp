@@ -137,20 +137,24 @@ namespace Cards::Paint
                 [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
             const std::wstring label = connection == L"bluetooth" || connection == L"ble" ? L"蓝牙" :
                 connection == L"usb" ? L"USB" : connection == L"usb-2.4g" || connection == L"wireless" ? L"2.4G" : L"未知连接";
-            if (!accessible && device.stale && !device.batteries.empty())
+            if (!PeripheralTaskbar::IsLive(device))
             {
                 const std::wstring state = device.state == L"sleeping" ? L"休眠" :
-                    device.state == L"disconnected" ? L"已断开" : L"";
-                const auto time = ReadingTime(device.updatedAt, false);
-                if (format == StatusFormat::Compact)
-                    return state.empty() ? L"上次 " + time : state + L" · " + time;
-                return label + L" · " + (state.empty() ? L"" : state + L" · ") + L"上次 " + time;
+                    device.state == L"disconnected" ? L"已断开" : device.state == L"online" ? L"已过期" : L"不可用";
+                const bool hasReading = std::any_of(device.batteries.begin(), device.batteries.end(),
+                    [](const auto& part) { return part.percentage || !part.levelText.empty(); });
+                auto result = format == StatusFormat::Compact ? state : label + (accessible ? L"，" : L" · ") + state;
+                if (!hasReading) return result;
+                const auto time = ReadingTime(device.updatedAt, accessible);
+                if (accessible)
+                {
+                    result += L"，保留上次读数";
+                    if (time != L"—") result += L"，数据读取时间 " + time;
+                }
+                else result += time == L"—" ? L" · 上次读数" : L" · 上次 " + time;
+                return result;
             }
-            auto result = label + (accessible ? L"，数据读取时间 " : L" · ") + ReadingTime(device.updatedAt, accessible);
-            if (accessible && device.state == L"disconnected") result += L"，已断开";
-            if (accessible && device.state == L"sleeping") result += L"，休眠";
-            if (accessible && device.stale) result += L"，保留上次读数";
-            return result;
+            return label + (accessible ? L"，数据读取时间 " : L" · ") + ReadingTime(device.updatedAt, accessible);
         }
 
         Color BatteryColor(const PeripheralBatteryReading& battery, bool stale, const Draw::Palette& palette,
@@ -174,7 +178,7 @@ namespace Cards::Paint
             {
                 if (!part || part->percentage.value_or(0) <= 0) return;
                 graphics.CircularArc(context, x, y, radius, start, sweep * (*part->percentage / 100.f),
-                    BatteryColor(*part, device.stale, palette, environment));
+                    BatteryColor(*part, !PeripheralTaskbar::IsLive(device), palette, environment));
             };
 
             // Keep both ears on their own side and the case below them.
@@ -286,15 +290,16 @@ namespace Cards::Paint
             const float y = Layout::PeripheralRowTop + (detailed ? item * 50.f : 0.f);
             const float right = detailed ? edge : x + tileWidth;
             const auto* primary = PrimaryBattery(device);
+            const bool live = PeripheralTaskbar::IsLive(device);
             const auto colorFor = [&](const PeripheralBatteryReading& battery)
-            { return BatteryColor(battery, device.stale, palette, environment); };
+            { return BatteryColor(battery, !live, palette, environment); };
             const auto primaryColor = primary ? colorFor(*primary) : palette.secondary;
             const int count = static_cast<int>(device.batteries.size());
             const bool multiple = count > 1;
             const int columns = detailed ? (count + 2) / 3 : std::max(2, (count + 1) / 2);
             const float valuesLeft = detailed ? right - std::min(208.f, 104.f * columns) : x;
             const float nameRight = multiple ? valuesLeft - 12 : 270;
-            const auto iconColor = device.stale ? palette.secondary : palette.primary;
+            const auto iconColor = live ? palette.primary : palette.secondary;
             if (detailed)
             {
                 Draw::FillRound(context, Draw::Rect(x, y + 4, x + 36, y + 40), 18, palette.fill);
@@ -334,8 +339,10 @@ namespace Cards::Paint
                 if (multiple && PeripheralTaskbar::PartNumber(battery.role))
                     role = std::wstring(L"#") + battery.role.back();
                 const auto label = role.empty() ? value : role + L" " + value;
-                accessible += !battery.charging.has_value() ? L", 充电状态未知" :
-                    *battery.charging ? L", 充电中" : L", 未充电";
+                if (live)
+                    accessible += !battery.charging.has_value() ? L", 充电状态未知" :
+                        *battery.charging ? L", 充电中" : L", 未充电";
+                const bool charging = live && battery.charging == true;
 
                 const auto color = primary == &battery ? primaryColor : colorFor(battery);
                 const auto align = detailed ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_CENTER;
@@ -345,7 +352,7 @@ namespace Cards::Paint
                         Draw::Rect(x + 2, Layout::PeripheralCompactDetailsTop,
                             right - 2, Layout::PeripheralCompactDetailsTop + 2 * Layout::PeripheralCompactDetailHeight);
                     const float size = detailed ? (battery.percentage && role.empty() ? 24.f : 18.f) : 17.f;
-                    fittedText(label, size, 600, color, rect, align, battery.charging == true ? 16.f : 0.f);
+                    fittedText(label, size, 600, color, rect, align, charging ? 16.f : 0.f);
                     continue;
                 }
 
@@ -371,7 +378,7 @@ namespace Cards::Paint
                 }
                 const float size = detailed ? 13.f : (rows == 1 ? 12.f : 10.5f);
                 fittedText(detailed ? value : label, size, 600, color, rect, align,
-                    battery.charging == true ? (detailed ? 12.f : 8.f) : 0.f);
+                    charging ? (detailed ? 12.f : 8.f) : 0.f);
             }
             Layout::Region reading;
             reading.id = 610 + item; reading.type = Layout::RegionType::Text;

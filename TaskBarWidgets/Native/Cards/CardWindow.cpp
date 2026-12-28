@@ -5,6 +5,7 @@
 #include "CardText.h"
 #include "CardMotion.h"
 #include "CardMaterial.h"
+#include "../Ipc/PeripheralPresentation.h"
 #include <dwmapi.h>
 #include <tuple>
 
@@ -708,15 +709,24 @@ namespace Cards
             // Revision ordering belongs to Protocol, including reconnect counter resets.
             const bool changed = !previous.SameAppearance(incoming, peripheralPage);
             const bool modeChanged = incoming.mode != previous.mode;
-            bool valuesChanged = false;
-            if (changed && !modeChanged)
+            bool animate = modeChanged;
+            if (changed)
             {
                 const auto a = previous.Selected(), b = incoming.Selected();
                 const int first = peripheralPage * previous.PageSize();
-                for (int i = first; i < first + previous.PageSize() && i < static_cast<int>(a.size()) && i < static_cast<int>(b.size()); ++i)
-                    if (a[i]->id == b[i]->id && a[i]->batteries != b[i]->batteries) valuesChanged = true;
+                for (int i = first; i < first + previous.PageSize() && i < static_cast<int>(a.size()); ++i)
+                {
+                    // Never fade an old charging glyph over a cached or removed reading.
+                    if (i >= static_cast<int>(b.size()) || a[i]->id != b[i]->id ||
+                        (PeripheralTaskbar::IsLive(*a[i]) && !PeripheralTaskbar::IsLive(*b[i])))
+                    {
+                        animate = false;
+                        break;
+                    }
+                    if (a[i]->batteries != b[i]->batteries) animate = true;
+                }
             }
-            if (modeChanged || valuesChanged) CapturePage();
+            if (animate) CapturePage();
             else if (changed) ResetPageAnimation();
             const bool statusChanged = snapshot.statusText != value.statusText;
             snapshot.peripheralBattery = incoming;
@@ -724,7 +734,7 @@ namespace Cards
             peripheralPage = snapshot.peripheralBattery.ClampPage(modeChanged ? 0 : peripheralPage);
             impl->dirty |= changed || statusChanged;
             if (visible) Paint();
-            if (modeChanged || valuesChanged) AnimatePageContent(0);
+            if (animate) AnimatePageContent(0);
             return;
         }
         // The host owns the complete snapshot. Only retain data drawn by

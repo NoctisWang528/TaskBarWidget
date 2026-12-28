@@ -16,6 +16,7 @@ namespace PeripheralTaskbar
             throw std::invalid_argument("Peripheral snapshot revision.");
         Snapshot result;
         result.aliases = ReadAliases(object);
+        result.forgottenIds = ReadForgottenIds(object);
         result.revision = static_cast<std::uint64_t>(revision);
         result.hideDisconnected = object.GetNamedBoolean(L"hideDisconnected");
         const auto devices = object.GetNamedArray(L"devices");
@@ -37,6 +38,8 @@ namespace PeripheralTaskbar
                 device.state != L"sleeping" && device.state != L"unavailable" && device.state != L"unsupported"))
                 throw std::invalid_argument("Invalid peripheral device.");
             device.stale = input.GetNamedBoolean(L"stale");
+            if (input.HasKey(L"isHistory")) device.isHistory = input.GetNamedBoolean(L"isHistory");
+            const bool live = IsLive(device);
             const auto batteries = input.GetNamedArray(L"batteries");
             if (batteries.Size() > 16) throw std::invalid_argument("Too many peripheral components.");
             for (const auto& component : batteries)
@@ -55,8 +58,11 @@ namespace PeripheralTaskbar
                 const auto level = battery.GetNamedValue(L"levelText");
                 if (level.ValueType() != JsonValueType::Null) b.levelText = level.GetString();
                 b.estimated = battery.GetNamedBoolean(L"estimated");
-                const auto charging = battery.GetNamedValue(L"charging");
-                if (charging.ValueType() != JsonValueType::Null) b.charging = charging.GetBoolean();
+                if (live)
+                {
+                    const auto charging = battery.GetNamedValue(L"charging");
+                    if (charging.ValueType() != JsonValueType::Null) b.charging = charging.GetBoolean();
+                }
                 if (b.role.size() > 128 || b.levelText.size() > 128)
                     throw std::invalid_argument("Invalid peripheral component text.");
                 device.batteries.push_back(std::move(b));

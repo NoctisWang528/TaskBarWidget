@@ -1325,6 +1325,16 @@ static void CheckPeripheralBattery(Cards::CardEnvironment environment)
     const auto changedPaints = card.ContentPaintCount();
     Require(PumpFor(240, card.Handle()) == 0 && card.ContentPaintCount() == changedPaints,
         "changed battery uses finite Composition feedback without frame timers or repeated paints");
+    ++next.peripheralBattery.revision;
+    next.peripheralBattery.devices[0].batteries[0].charging = true;
+    card.SetSnapshot(next);
+    ++next.peripheralBattery.revision;
+    next.peripheralBattery.devices[0].state = L"disconnected";
+    next.peripheralBattery.devices[0].batteries[0].charging.reset();
+    card.SetSnapshot(next);
+    Require(!card.PageTransitionRunning() && card.Regions().Find(610)->name.find(L"充电") == std::wstring::npos,
+        "disconnect immediately retires the outgoing charging layer");
+    next.peripheralBattery.devices[0].state = L"online";
     next.peripheralBattery.devices[0].name = L"AirPods Pro 2 — a deliberately long device name that must scroll horizontally";
     next.peripheralBattery.devices[0].brand = L"apple";
     next.peripheralBattery.devices[0].batteries = {

@@ -395,9 +395,9 @@ struct NativeMediaHost::Impl
     }
 
     bool peripheralDemandReady{}, peripheralDemandPending = true;
-    std::set<std::wstring> demandPlugins, demandIds;
+    std::set<std::wstring> demandPlugins, pinnedIds, demandIds;
     TaskbarStatusRing::Settings demandRings;
-    size_t demandAliasCount{};
+    std::uint64_t demandAliasGeneration{};
     bool demandRingEnabled{}, demandAutomatic{};
 
     static std::set<std::wstring> PeripheralDemand(bool& automatic)
@@ -413,7 +413,7 @@ struct NativeMediaHost::Impl
         {
             const auto add = [&](const std::wstring& key) {
                 if (key.empty()) automatic = true;
-                else if (auto id = TaskbarStatusRing::SourceId(key); !id.empty()) selected.insert(id);
+                else if (auto id = TaskbarStatusRing::PinnedId(key); !id.empty()) selected.insert(id);
             };
             for (const auto& design : settings.ring_settings.Layout().items)
             {
@@ -431,21 +431,21 @@ struct NativeMediaHost::Impl
     {
         const auto& settings = theApp.m_taskbar_data;
         const auto& plugins = settings.plugin_display_item.data();
-        // Settings shares an immutable layout. Keep its owner alive for identity
-        // comparison. MergeAliases only extends the graph, so a changed resolution
-        // requires at least one new key, including for a chain of retired devices.
+        // Forgetting and re-merging can change a target without changing the map size.
+        const auto& provider = PeripheralTaskbar::Provider::Instance();
         const bool rings = settings.status_ring;
-        const size_t aliases = rings ? PeripheralTaskbar::Provider::Instance().Aliases().size() : 0;
-        if (rings == demandRingEnabled && aliases == demandAliasCount &&
+        if (rings == demandRingEnabled && provider.AliasGeneration() == demandAliasGeneration &&
             (!rings || &settings.ring_settings.Layout() == &demandRings.Layout()) &&
             plugins == demandPlugins) return;
 
         bool automatic{};
-        auto ids = PeripheralDemand(automatic);
+        pinnedIds = PeripheralDemand(automatic);
+        std::set<std::wstring> ids;
+        for (const auto& id : pinnedIds) ids.insert(PeripheralTaskbar::ResolveAlias(provider.Aliases(), id));
         demandPlugins = plugins;
         demandRingEnabled = rings;
         demandRings = rings ? settings.ring_settings : TaskbarStatusRing::Settings{};
-        demandAliasCount = aliases;
+        demandAliasGeneration = provider.AliasGeneration();
         if (automatic == demandAutomatic && ids == demandIds) return;
         demandIds = std::move(ids);
         demandAutomatic = automatic;
@@ -478,7 +478,7 @@ struct NativeMediaHost::Impl
             if (theApp.m_taskbar_data.disp_str.GetConst(item) == item->GetItemLableText())
                 defaultLabels.push_back(item);
         RefreshPeripheralDemand();
-        if (!provider.Apply(snapshot, demandIds)) return;
+        if (!provider.Apply(snapshot, pinnedIds)) return;
         theApp.m_plugins.SyncPeripheralItems();
         for (auto* item : defaultLabels)
             theApp.m_taskbar_data.disp_str.Get(item) = item->GetItemLableText();

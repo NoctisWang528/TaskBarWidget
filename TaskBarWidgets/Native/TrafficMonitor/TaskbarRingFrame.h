@@ -7,11 +7,11 @@
 
 namespace TaskbarStatusRing
 {
-    inline std::wstring SourceId(const std::wstring& key)
+    // Keep the saved ID until the incoming snapshot's alias changes are applied.
+    inline std::wstring PinnedId(const std::wstring& key)
     {
         const auto id = key.substr(0, key.find(L':'));
-        return PeripheralTaskbar::ValidId(id) ?
-            PeripheralTaskbar::ResolveAlias(PeripheralTaskbar::Provider::Instance().Aliases(), id) : std::wstring{};
+        return PeripheralTaskbar::ValidId(id) ? id : std::wstring{};
     }
 
     // Resolve retired identities at the point of use, retaining an ear/case
@@ -42,7 +42,9 @@ namespace TaskbarStatusRing
         {
             const auto& raw = item->Current();
             const auto id = PeripheralTaskbar::DeviceId(item->GetItemId());
-            const bool live = raw.state == L"online" && !raw.stale;
+            // An arc cannot label a last reading. Keep the configured disconnect
+            // fallback for pinned sources and skip cached values in automatic mode.
+            const bool live = PeripheralTaskbar::IsLive(raw);
             if (raw.batteries.empty()) devices.push_back({id, raw.name, -1, live, raw.kind});
             for (const auto& cell : raw.batteries)
             {

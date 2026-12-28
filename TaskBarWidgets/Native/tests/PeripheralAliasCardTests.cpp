@@ -80,6 +80,21 @@ void TestPeripheralAliasesAndLayout(Cards::Graphics& graphics)
     RequireAliasCard(!Protocol::ApplyPeripheralBatteryReply(state, LR"({"version":2,"revision":3,
         "aliases":{},"devices":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]})"), "canonical device conflicts");
     RequireAliasCard(!Protocol::ApplyPeripheralBatteryReply(state, LR"({"version":3,"revision":3,"devices":[]})"), "unknown version");
+    RequireAliasCard(!Protocol::ApplyPeripheralBatteryReply(state, LR"({"version":2,"revision":3,
+        "forgottenIds":["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","bad"],"aliases":{},"devices":[]})") &&
+        state.revision == 2 && state.aliases.size() == 1, "invalid forget list leaves card state intact");
+    RequireAliasCard(Protocol::ApplyPeripheralBatteryReply(state, LR"({"version":2,"revision":3,
+        "forgottenIds":["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],"aliases":{},
+        "devices":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]})") &&
+        state.aliases.empty() && state.devices.size() == 2, "forgotten target releases the old card identity");
+    RequireAliasCard(Protocol::ApplyPeripheralBatteryReply(state, LR"({"version":2,"revision":4,
+        "aliases":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"devices":[]})") &&
+        Protocol::ApplyPeripheralBatteryReply(state, LR"({"version":2,"revision":5,
+        "forgottenIds":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+        "aliases":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":"cccccccccccccccccccccccccccccccc"},
+        "devices":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","showInCard":true,"canRead":true}]})") &&
+        state.devices.size() == 1 && state.devices.front().id == L"cccccccccccccccccccccccccccccccc" &&
+        state.devices.front().showInCard, "newly proven card alias and selection survive forgetting");
 
     Snapshot opening;
     auto& battery = opening.peripheralBattery;
@@ -104,6 +119,24 @@ void TestPeripheralAliasesAndLayout(Cards::Graphics& graphics)
         opening.CanDisplay(Kind::PeripheralBattery), "first live read may still be pending");
     opening.config.enabled[L"peripheralBattery"] = false;
     RequireAliasCard(!opening.CanDisplay(Kind::PeripheralBattery), "pending readings cannot override card opt-out");
+
+    PeripheralBatteryState offline;
+    RequireAliasCard(Protocol::ApplyPeripheralBatteryReply(offline, LR"({"version":2,"revision":1,"aliases":{},"devices":[
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","state":"online","isHistory":true,"showInCard":true,"batteries":[{"percentage":90,"charging":true}]},
+        {"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","state":"disconnected","showInCard":true,"batteries":[{"percentage":0,"charging":true}]},
+        {"id":"cccccccccccccccccccccccccccccccc","state":"sleeping","showInCard":true,"batteries":[{"levelText":"Low","charging":false}]},
+        {"id":"dddddddddddddddddddddddddddddddd","state":"unavailable","showInCard":true,"batteries":[{"percentage":50,"charging":true}]},
+        {"id":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","state":"online","stale":true,"showInCard":true,"batteries":[{"percentage":60,"charging":true}]}
+    ]})"), "parse cached readings");
+    RequireAliasCard(offline.devices.front().isHistory && offline.Selected().size() == 4 &&
+        offline.Selected().front()->batteries.front().percentage == 0, "history stays out of cards even with hiding disabled");
+    for (const auto& device : offline.devices)
+        RequireAliasCard(!device.batteries.front().charging.has_value(), "cached charging must not survive parsing");
+    offline.hideDisconnected = true;
+    RequireAliasCard(offline.Selected().size() == 3 && offline.Selected().front()->state == L"sleeping",
+        "only disconnected devices follow the card hide setting");
+    offline.devices.resize(1);
+    RequireAliasCard(!offline.Visible(), "history alone cannot open a card");
 
     Snapshot snapshot;
     const std::optional<int> readings[] = {1, 0, std::nullopt, 100, 99};

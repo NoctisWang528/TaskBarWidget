@@ -86,8 +86,9 @@ void CPluginManager::LoadPlugins()
 bool CPluginManager::SyncPeripheralItems()
 {
     auto& provider = PeripheralTaskbar::Provider::Instance();
-    static PeripheralTaskbar::AliasMap syncedAliases;
-    bool changed = syncedAliases != provider.Aliases();
+    static std::uint64_t syncedAliasGeneration{};
+    const bool aliasesChanged = syncedAliasGeneration != provider.AliasGeneration();
+    bool changed = aliasesChanged;
     const auto savedOrder = theApp.m_taskbar_data.item_order.ToStableString();
     std::vector<IPluginItem*> added;
     for (int index = 0; auto* item = provider.GetItem(index); ++index)
@@ -125,8 +126,8 @@ bool CPluginManager::SyncPeripheralItems()
         CSettingsHelper::CanonicalizePeripheralItems(theApp.m_taskbar_data);
         for (auto* item : added) settings.LoadPeripheralTaskbarItem(item, theApp.m_taskbar_data);
         theApp.m_taskbar_default_style.RegisterPeripheralItems();
-        if (!provider.Aliases().empty()) theApp.SaveConfig();
-        syncedAliases = provider.Aliases();
+        if (aliasesChanged || !provider.Aliases().empty()) theApp.SaveConfig();
+        syncedAliasGeneration = provider.AliasGeneration();
     }
     return changed;
 }

@@ -453,7 +453,11 @@ namespace Cards::Protocol
         {
             if (!object) return false;
             PeripheralTaskbar::AliasMap aliases;
-            try { aliases = PeripheralTaskbar::MergeAliases(target.aliases, PeripheralTaskbar::ReadAliases(object)); }
+            try
+            {
+                aliases = PeripheralTaskbar::MergeAliases(target.aliases, PeripheralTaskbar::ReadAliases(object),
+                    PeripheralTaskbar::ReadForgottenIds(object));
+            }
             catch (...) { return false; }
             const double revision = Number(object, L"revision", -1);
             if (revision < 0 || revision > 9007199254740991.0 || std::floor(revision) != revision ||
@@ -491,7 +495,11 @@ namespace Cards::Protocol
                 device.updatedAt = Text(item, L"updatedAt"); device.source = Text(item, L"source");
                 device.compatibility = Text(item, L"compatibility");
                 device.stale = Boolean(item, L"stale"); device.showInCard = Boolean(item, L"showInCard");
+                if (item.HasKey(L"isHistory") && item.GetNamedValue(L"isHistory").ValueType() != JsonValueType::Boolean)
+                    return false;
+                device.isHistory = Boolean(item, L"isHistory");
                 device.canRead = Boolean(item, L"canRead");
+                const bool live = PeripheralTaskbar::IsLive(device);
                 if (const auto batteries = Array(item, L"batteries"))
                 for (const auto& value : batteries)
                 {
@@ -503,7 +511,7 @@ namespace Cards::Protocol
                     const double percentage = Number(battery, L"percentage", -1);
                     if (percentage >= 0 && percentage <= 100 && std::floor(percentage) == percentage)
                         reading.percentage = static_cast<int>(percentage);
-                    if (battery.HasKey(L"charging") && battery.GetNamedValue(L"charging").ValueType() == JsonValueType::Boolean)
+                    if (live && battery.HasKey(L"charging") && battery.GetNamedValue(L"charging").ValueType() == JsonValueType::Boolean)
                         reading.charging = battery.GetNamedBoolean(L"charging");
                     device.batteries.push_back(std::move(reading));
                 }

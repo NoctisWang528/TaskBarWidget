@@ -35,8 +35,14 @@ void CSettingsHelper::LoadPeripheralAliases()
 void CSettingsHelper::MigratePeripheralConfig()
 {
     using namespace PeripheralTaskbar;
-    const auto& aliases = Provider::Instance().Aliases();
-    if (aliases.empty()) return;
+    const auto& provider = Provider::Instance();
+    const auto& aliases = provider.Aliases();
+    if (aliases.empty())
+    {
+        // The constructor also runs before LoadPeripheralAliases reads the INI.
+        if (provider.AliasGeneration() != 0) RemoveSection(L"peripheral_aliases");
+        return;
+    }
     auto sections = GetAllAppName(L"");
     // GetAllAppName scans newline-prefixed headers; include a first-line header too.
     if (m_ini_str.starts_with(L"["))

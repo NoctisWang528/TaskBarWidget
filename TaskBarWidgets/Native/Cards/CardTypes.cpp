@@ -224,7 +224,7 @@ namespace Cards
 
     bool PeripheralDevice::Eligible(bool hideDisconnected) const
     {
-        return showInCard && !id.empty() && compatibility != L"identityOnly" && state != L"unsupported" &&
+        return showInCard && !isHistory && !id.empty() && compatibility != L"identityOnly" && state != L"unsupported" &&
             (canRead || !batteries.empty()) && (!hideDisconnected || state != L"disconnected");
     }
 

@@ -6,6 +6,22 @@
 
 namespace PeripheralTaskbar
 {
+    inline std::set<std::wstring> ReadForgottenIds(const winrt::Windows::Data::Json::JsonObject& object)
+    {
+        if (!object.HasKey(L"forgottenIds")) return {};
+        if (object.GetNamedNumber(L"version") != 2) throw std::invalid_argument("Unexpected peripheral forgotten IDs.");
+        const auto input = object.GetNamedArray(L"forgottenIds");
+        if (input.Size() > MaxForgottenIds) throw std::invalid_argument("Too many forgotten peripheral IDs.");
+        std::set<std::wstring> ids;
+        for (const auto& value : input)
+        {
+            const std::wstring id(value.GetString());
+            if (!ValidId(id)) throw std::invalid_argument("Invalid forgotten peripheral ID.");
+            ids.insert(id);
+        }
+        return ids;
+    }
+
     inline AliasMap ReadAliases(const winrt::Windows::Data::Json::JsonObject& object)
     {
         const auto version = object.GetNamedNumber(L"version");

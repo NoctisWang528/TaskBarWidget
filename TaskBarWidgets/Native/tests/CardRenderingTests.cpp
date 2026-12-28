@@ -761,6 +761,27 @@ namespace
                 label + ": fixed mode dimensions");
             Compare(baseline, render(snapshot), scale, label + " stable");
             Compare(baseline, render(snapshot, 0, {17, 29}), scale, label + " atlas", {}, 1);
+            if (scale == 1.f && !dark)
+            {
+                auto offline = snapshot;
+                auto& devices = offline.peripheralBattery.devices;
+                devices[0].state = L"disconnected";
+                devices[1].state = L"sleeping";
+                devices[2].state = L"unavailable";
+                devices[3].stale = true;
+                for (auto& device : devices)
+                    for (auto& part : device.batteries) part.charging = true;
+                const auto cached = render(offline);
+                for (int i = 0; i < offline.peripheralBattery.PageSize(); ++i)
+                {
+                    const auto& name = cached.regions.Find(610 + i)->name;
+                    Require(name.find(L"保留上次读数") != std::wstring::npos && name.find(L"充电") == std::wstring::npos,
+                        label + ": cached readings must not announce charging");
+                }
+                for (auto& device : devices)
+                    for (auto& part : device.batteries) part.charging.reset();
+                Compare(cached, render(offline), scale, label + " cached values never draw lightning");
+            }
             for (int page = 0; page < snapshot.peripheralBattery.PageCount(); ++page)
             {
                 const auto frame = render(snapshot, page);

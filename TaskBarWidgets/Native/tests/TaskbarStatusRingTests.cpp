@@ -7,6 +7,7 @@
 #include <gdiplus.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#include "../TrafficMonitor/TaskbarRingFrame.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -322,6 +323,63 @@ namespace
         const Scene scenario = Resolve(Design{}, ExampleFrame(0), light);
         Require(!scenario.center.text.empty(), "Default center shows a numeric reading.");
         Require(scenario.glow >= 0 && scenario.glow <= 100, "Glow stays within its documented range.");
+    }
+
+    void TestPeripheralHistory()
+    {
+        PeripheralTaskbar::Device cached{std::wstring(32, L'a'), L"Cached", L"online", false,
+            {{L"main", 98, L"", false, true}}};
+        cached.isHistory = true;
+        PeripheralTaskbar::Device current{std::wstring(32, L'b'), L"Current", L"online", false,
+            {{L"main", 24, L"", false, false}}};
+        auto& provider = PeripheralTaskbar::Provider::Instance();
+        provider.Apply({1, false, {cached, current}}, {cached.id});
+        Frame sample;
+        sample.values[Cpu] = 37;
+        sample.devices = Devices();
+        Require(sample.devices.size() == 2 && !sample.devices.front().connected && sample.devices.front().percent == -1,
+            "Pinned history must not supply a current percentage even with an online state.");
+        Design d;
+        d.outer = 2;
+        d.center = 7;
+        d.deviceLayout = 1;
+        const auto automatic = Resolve(d, sample, Colors(true));
+        Require(automatic.left.fill == 240 && automatic.right.fill == -1 && automatic.center.text == L"24",
+            "Automatic slots must skip pinned history.");
+        d.device = cached.id;
+        d.deviceFallback = 2;
+        d.fallback = 0;
+        const auto pinned = Resolve(d, sample, Colors(true));
+        Require(!pinned.outer && pinned.center.text == L"37", "A cached value must respect both disconnect fallbacks.");
+    }
+
+    void TestForgottenRingAlias()
+    {
+        auto& provider = PeripheralTaskbar::Provider::Instance();
+        const std::wstring saved(32, L'c'), old(32, L'd'), current(32, L'e');
+        Design design;
+        design.outer = 2;
+        design.deviceLayout = 1;
+        design.device = saved + L":left";
+        design.deviceRight = saved + L":right";
+        provider.Apply({2, false, {}, {{saved, old}}}, {saved});
+        const auto pin = PinnedId(design.device);
+        Require(pin == saved && PinnedId(design.deviceRight) == saved, "Keep raw pins across a changed alias.");
+        PeripheralTaskbar::Device fresh{current, L"Fresh", L"online", false,
+            {{L"left", 19, L"", false, false}, {L"right", 47, L"", false, false}}};
+        provider.Apply({3, false, {fresh}, {{saved, current}}, {old, saved}}, {pin});
+        Frame sample;
+        sample.devices = Devices();
+        auto scene = ResolveLive(design, sample, Colors(true));
+        Require(sample.devices.size() == 2 && scene.left.fill == 190 && scene.right.fill == 470,
+            "Both ring components follow a re-proven alias without retaining the previous target.");
+        fresh.id = saved;
+        fresh.batteries.front().percentage = 68;
+        provider.Apply({4, false, {fresh}, {}, {current, saved}}, {pin});
+        sample.devices = Devices();
+        scene = ResolveLive(design, sample, Colors(true));
+        Require(sample.devices.size() == 2 && scene.left.fill == 680 && scene.right.fill == 470,
+            "A returned identity uses its own readings after the last alias is removed.");
     }
 
     void TestSourceChanges()
@@ -678,6 +736,8 @@ int wmain(int argc, wchar_t** argv)
         TestParseDefaultsAndRoundTrip();
         TestParseInvalid();
         TestResolve();
+        TestPeripheralHistory();
+        TestForgottenRingAlias();
         TestSourceChanges();
         TestMetricIconDemand();
         TestNetworkCenter();

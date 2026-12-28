@@ -41,6 +41,7 @@ namespace PeripheralTaskbar
         bool stale = true;
         std::vector<Battery> batteries;
         std::wstring kind;
+        bool isHistory{};
     };
 
     struct Snapshot
@@ -49,6 +50,7 @@ namespace PeripheralTaskbar
         bool hideDisconnected{}; // Card preference; taskbar selection stays authoritative.
         std::vector<Device> devices;
         AliasMap aliases;
+        std::set<std::wstring> forgottenIds;
     };
 
     class Item final : public IPluginItem
@@ -67,8 +69,13 @@ namespace PeripheralTaskbar
             const auto previousValue = m_value;
             const bool kindChanged = device.kind != m_device.kind;
             if (device.name.empty()) device.name = m_device.name;
-            if (device.batteries.empty() && (device.stale || device.state != L"online"))
-                device.batteries = m_device.batteries;
+            const bool live = IsLive(device);
+            if (!live)
+            {
+                if (device.batteries.empty()) device.batteries = m_device.batteries;
+                // Also covers omitted devices, Media disconnects and alias migration.
+                for (auto& battery : device.batteries) battery.charging.reset();
+            }
             m_device = std::move(device);
             m_label = m_device.name + L":";
             m_value.clear();
@@ -93,7 +100,7 @@ namespace PeripheralTaskbar
                 if (b.charging.value_or(false)) m_value += m_chinese ? L" (\u5145\u7535\u4e2d)" : L" (charging)";
             }
             if (m_value.empty()) m_value = L"\u2014";
-            if (hasReading && (m_device.stale || m_device.state != L"online"))
+            if (hasReading && !live)
                 m_value = (m_chinese ? L"\u4e0a\u6b21\u8bfb\u6570: " : L"last: ") + m_value;
             // The actual component/level text can be wider than a percentage.
             m_sample = m_value.size() > 4 ? m_value : L"100%";
@@ -106,6 +113,12 @@ namespace PeripheralTaskbar
         const wchar_t* GetItemValueText() const override { return m_value.c_str(); }
         const wchar_t* GetItemValueSampleText() const override { return m_sample.c_str(); }
         const Device& Current() const { return m_device; }
+        bool ClearReading()
+        {
+            if (m_device.batteries.empty()) return false;
+            m_device.batteries.clear(); // Disable Update's offline fallback for this identity.
+            return Update(m_device);
+        }
         void SetChinese(bool chinese) { m_chinese = chinese; Update(m_device); }
 
     private:
@@ -137,8 +150,9 @@ namespace PeripheralTaskbar
             return result;
         }
         const AliasMap& Aliases() const { return m_aliases; }
+        std::uint64_t AliasGeneration() const { return m_aliasGeneration; }
         const auto& OrderedItems() const { return m_order; }
-        void RestoreAliases(const AliasMap& aliases) { m_aliases = MergeAliases(m_aliases, aliases); }
+        void RestoreAliases(const AliasMap& aliases) { SetAliases(MergeAliases(m_aliases, aliases)); }
         bool Retired(IPluginItem* item) const
         { return item && m_aliases.contains(DeviceId(item->GetItemId())); }
         bool Active(IPluginItem* item) const
@@ -149,14 +163,26 @@ namespace PeripheralTaskbar
         bool Apply(const Snapshot& snapshot, const std::set<std::wstring>& selected = {})
         {
             if (m_hasRevision && snapshot.revision <= m_revision) return false;
-            const auto aliases = MergeAliases(m_aliases, snapshot.aliases);
+            auto aliases = MergeAliases(m_aliases, snapshot.aliases, snapshot.forgottenIds);
             std::set<std::wstring> canonicalIds;
             for (const auto& device : snapshot.devices)
                 if (!ValidId(device.id) || !canonicalIds.insert(ResolveAlias(aliases, device.id)).second)
                     throw std::invalid_argument("Conflicting peripheral devices.");
-            bool changed = aliases != m_aliases;
             const auto previousOrder = m_order;
-            m_aliases = aliases;
+            // Retired pointers mirror their former target's reading. Clear both
+            // before any migration can copy a forgotten value into a new item.
+            bool changed = false;
+            if (!snapshot.forgottenIds.empty())
+                for (const auto& [id, item] : m_items)
+                {
+                    // An existing target will refresh its mirrors below. A mirror
+                    // becoming independent must never fall back to the old target.
+                    if (aliases.contains(id) && m_items.contains(aliases.at(id))) continue;
+                    if (canonicalIds.contains(id) && !m_aliases.contains(id)) continue;
+                    if (snapshot.forgottenIds.contains(id) || snapshot.forgottenIds.contains(ResolveAlias(m_aliases, id)))
+                        changed |= item->ClearReading();
+                }
+            changed |= SetAliases(std::move(aliases));
             // Keep ownership and plugin IDs of retired objects forever. Existing
             // settings drafts/renderers can still hold these IPluginItem pointers.
             std::erase_if(m_order, [&](auto* item) { return Retired(item); });
@@ -180,6 +206,8 @@ namespace PeripheralTaskbar
             for (auto device : snapshot.devices)
             {
                 device.id = ResolveAlias(m_aliases, device.id);
+                // History may supply a pinned reading, but cannot advertise a new item.
+                if (device.isHistory && !retainedSelection.contains(device.id)) continue;
                 const bool known = m_items.contains(device.id);
                 if (auto* item = Ensure(device.id))
                 {
@@ -251,8 +279,16 @@ namespace PeripheralTaskbar
                 : index == TMI_DESCRIPTION ? L"Built-in peripheral battery snapshot items" : L"";
         }
     private:
+        bool SetAliases(AliasMap aliases)
+        {
+            if (m_aliases == aliases) return false;
+            m_aliases = std::move(aliases);
+            ++m_aliasGeneration;
+            return true;
+        }
         std::map<std::wstring, std::unique_ptr<Item>> m_items;
         AliasMap m_aliases;
+        std::uint64_t m_aliasGeneration{};
         std::vector<Item*> m_order;
         std::uint64_t m_revision{};
         bool m_hasRevision{}, m_chinese{};

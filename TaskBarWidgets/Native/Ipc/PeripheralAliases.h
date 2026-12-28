@@ -10,6 +10,7 @@ namespace PeripheralTaskbar
 {
     using AliasMap = std::map<std::wstring, std::wstring>;
     constexpr size_t MaxAliases = 4096;
+    constexpr size_t MaxForgottenIds = 2048;
 
     inline bool ValidId(const std::wstring& id)
     {
@@ -23,12 +24,17 @@ namespace PeripheralTaskbar
         return found == aliases.end() ? id : found->second; // Validated maps are flat.
     }
 
-    // Validate the whole graph before changing any live state. A later snapshot
-    // may extend a retained identity, but cannot redirect an already proven edge.
-    inline AliasMap MergeAliases(const AliasMap& existing, const AliasMap& incoming)
+    // Forgetting invalidates only historical edges. The same snapshot may
+    // already contain a newly proven alias involving either endpoint.
+    inline AliasMap MergeAliases(const AliasMap& existing, const AliasMap& incoming,
+        const std::set<std::wstring>& forgottenIds = {})
     {
         if (incoming.size() > MaxAliases) throw std::invalid_argument("Too many peripheral aliases.");
         auto graph = existing;
+        if (!forgottenIds.empty())
+            std::erase_if(graph, [&](const auto& edge) {
+                return forgottenIds.contains(edge.first) || forgottenIds.contains(edge.second);
+            });
         for (const auto& [oldId, retained] : incoming)
         {
             if (!ValidId(oldId) || !ValidId(retained) || oldId == retained)

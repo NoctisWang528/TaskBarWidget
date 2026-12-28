@@ -100,6 +100,94 @@ namespace
         assert(std::wstring(pointer->GetItemValueText()) == L"last: 72%");
     }
 
+    void TestForgottenAliases()
+    {
+        const std::wstring other(32, L'd');
+        const AliasMap saved{{MouseId, RetainedId}, {BudsId, other}};
+        const AliasMap unaffected{{BudsId, other}};
+        assert(MergeAliases(saved, {}, {MouseId}) == unaffected);
+        assert(MergeAliases(saved, {}, {RetainedId}) == unaffected);
+        Provider provider;
+        auto* old = provider.Ensure(MouseId);
+        provider.RestoreAliases({{MouseId, RetainedId}});
+        auto* retained = provider.Ensure(MouseId);
+        Device device{RetainedId, L"Mouse", L"online", false, {{L"main", 83, L"", false, true}}};
+        assert(provider.Apply({1, false, {device}}));
+        const auto generation = provider.AliasGeneration();
+        assert(old != retained && old->Current().batteries.front().charging.value_or(false));
+        assert(!provider.Apply({1, false, {}, {}, {RetainedId}}));
+        Reject([&] { provider.Apply({2, false, {device, device}, {}, {RetainedId}}); });
+        assert(provider.AliasGeneration() == generation && provider.Ensure(MouseId) == retained);
+        assert(retained->Current().batteries.front().percentage == 83);
+        assert(provider.Apply({2, false, {}, {}, {RetainedId}}));
+        assert(provider.Aliases().empty() && provider.AliasGeneration() != generation);
+        assert(!provider.Active(old) && !provider.Active(retained));
+        assert(old->Current().batteries.empty() && retained->Current().batteries.empty());
+        assert(provider.Ensure(MouseId) == old && provider.Ensure(RetainedId) == retained);
+        device.state = L"sleeping";
+        device.batteries.clear();
+        auto separate = device;
+        separate.id = MouseId;
+        assert(provider.Apply({3, false, {device, separate}}, {MouseId}));
+        assert(provider.Active(old) && provider.Active(retained));
+        assert(std::wstring(old->GetItemValueText()) == L"\u2014" &&
+            std::wstring(retained->GetItemValueText()) == L"\u2014");
+        device.state = L"online";
+        device.batteries = {{L"main", 35, L"", false, true}};
+        assert(provider.Apply({4, false, {device}, {{MouseId, RetainedId}}}));
+        assert(old->Current().batteries.front().percentage == 35);
+        assert(provider.Apply({5, false, {separate}, {}, {RetainedId}}, {MouseId}));
+        assert(provider.Active(old) && old->Current().batteries.empty() && retained->Current().batteries.empty());
+
+        Provider restarted;
+        restarted.RestoreAliases(saved);
+        const auto before = restarted.AliasGeneration();
+        Device fresh{BudsId, L"Fresh", L"online", false, {{L"main", 14, L"", false, false}}};
+        // A current selection survives a replacement with the same number of edges.
+        Snapshot replacement{1, false, {fresh}, {{MouseId, other}}, {MouseId, RetainedId}};
+        assert(restarted.Apply(replacement, {MouseId}));
+        assert(restarted.AliasGeneration() != before && restarted.Aliases().size() == saved.size());
+        assert(restarted.GetItem(0) == restarted.Ensure(other) && restarted.GetItem(1) == nullptr);
+        assert(restarted.Ensure(MouseId)->Current().batteries.front().percentage == 14);
+        ++replacement.revision;
+        assert(!restarted.Apply(replacement, {MouseId}));
+        assert(restarted.Apply({3, false, {}, {}, {MouseId}}, {MouseId}));
+        assert(restarted.Aliases() == unaffected && restarted.GetItem(0) == restarted.Ensure(MouseId));
+        assert(restarted.GetItem(1) == nullptr);
+    }
+
+    void TestForgottenWireIds()
+    {
+        auto payload = JsonObject::Parse(LR"({"version":2,"revision":1,"hideDisconnected":false,
+            "aliases":{},"devices":[]})");
+        assert(ReadSnapshot(payload).forgottenIds.empty());
+        payload.SetNamedValue(L"forgottenIds", JsonValue::CreateStringValue(MouseId));
+        Reject([&] { (void)ReadSnapshot(payload); });
+        JsonArray ids;
+        payload.SetNamedValue(L"forgottenIds", ids);
+        ids.Append(JsonValue::CreateNumberValue(1));
+        Reject([&] { (void)ReadSnapshot(payload); });
+        for (const auto& invalid : {std::wstring(31, L'a'), std::wstring(32, L'A'), std::wstring(32, L'g')})
+        {
+            ids.SetAt(0, JsonValue::CreateStringValue(invalid));
+            Reject([&] { (void)ReadSnapshot(payload); });
+        }
+        ids.Clear();
+        for (unsigned i = 0; i < 2048; ++i)
+        {
+            wchar_t id[33]{};
+            swprintf_s(id, L"%032x", i);
+            ids.Append(JsonValue::CreateStringValue(id));
+        }
+        assert(ReadSnapshot(payload).forgottenIds.size() == 2048);
+        ids.Append(JsonValue::CreateStringValue(MouseId));
+        Reject([&] { (void)ReadSnapshot(payload); });
+        ids.RemoveAtEnd();
+        payload.Remove(L"aliases");
+        payload.SetNamedValue(L"version", JsonValue::CreateNumberValue(1));
+        Reject([&] { (void)ReadSnapshot(payload); });
+    }
+
     void TestAliasWireVersions()
     {
         auto payload = JsonObject::Parse(LR"({"version":2,"revision":1,"hideDisconnected":false,
@@ -389,10 +477,51 @@ namespace
         assert(std::wstring(item->GetItemValueText()) == L"\u224875% (\u5145\u7535\u4e2d)");
         assert(provider.Apply({2, true, {}}, {MouseId}));
         assert(provider.Visible(MouseId));
-        assert(std::wstring(item->GetItemValueText()) == L"\u4e0a\u6b21\u8bfb\u6570: \u224875% (\u5145\u7535\u4e2d)");
+        assert(std::wstring(item->GetItemValueText()) == L"\u4e0a\u6b21\u8bfb\u6570: \u224875%");
         provider.SetChinese(false);
-        assert(std::wstring(item->GetItemValueText()) == L"last: \u224875% (charging)");
+        assert(std::wstring(item->GetItemValueText()) == L"last: \u224875%");
+        assert(!item->Current().batteries.front().charging.has_value());
         assert(provider.Ensure(MouseId) == item);
+    }
+
+    void TestCachedReadings()
+    {
+        auto payload = JsonObject::Parse(LR"({"version":2,"aliases":{},"revision":1,"hideDisconnected":true,
+            "devices":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Mouse","state":"online","stale":false,
+            "batteries":[{"role":"main","percentage":0,"levelText":null,"estimated":false,"charging":true}]}]})");
+        const auto row = payload.GetNamedArray(L"devices").GetObjectAt(0);
+        Provider provider;
+        assert(provider.Apply(ReadSnapshot(payload)));
+        auto* mouse = provider.Ensure(MouseId);
+        assert(std::wstring(mouse->GetItemValueText()) == L"0% (charging)");
+        provider.Disconnected();
+        assert(std::wstring(mouse->GetItemValueText()) == L"last: 0%");
+        assert(!mouse->Current().batteries.front().charging.has_value());
+        for (const auto* state : {L"disconnected", L"sleeping", L"unavailable", L"online"})
+        {
+            row.SetNamedValue(L"state", JsonValue::CreateStringValue(state));
+            row.SetNamedValue(L"stale", JsonValue::CreateBooleanValue(std::wstring_view(state) == L"online"));
+            const auto snapshot = ReadSnapshot(payload);
+            assert(!snapshot.devices.front().batteries.front().charging.has_value());
+            mouse->Update(snapshot.devices.front());
+            assert(std::wstring(mouse->GetItemValueText()) == L"last: 0%");
+        }
+        row.SetNamedValue(L"stale", JsonValue::CreateBooleanValue(false));
+        row.SetNamedValue(L"isHistory", JsonValue::CreateBooleanValue(true));
+        auto history = ReadSnapshot(payload);
+        assert(history.devices.front().isHistory && !history.devices.front().batteries.front().charging.has_value());
+        assert(provider.Apply(history) && !provider.Active(mouse));
+        ++history.revision;
+        assert(provider.Apply(history, {MouseId}) && provider.Active(mouse));
+        assert(mouse->Current().isHistory && std::wstring(mouse->GetItemValueText()) == L"last: 0%");
+        history.devices.front().isHistory = false;
+        history.devices.front().batteries.front().charging = true;
+        ++history.revision;
+        assert(provider.Apply(history) && std::wstring(mouse->GetItemValueText()) == L"0% (charging)");
+        history.devices.front().state = L"sleeping";
+        history.devices.front().batteries.clear();
+        ++history.revision;
+        assert(provider.Apply(history) && std::wstring(mouse->GetItemValueText()) == L"last: 0%");
     }
 }
 
@@ -405,8 +534,11 @@ int main()
     TestPresentationChangesOnly();
     TestDisplayIconAndNumberedBatteries();
     TestLocalizedLastReading();
+    TestCachedReadings();
     TestAliasValidationAndMigration();
     TestAliasApplyAndLifetime();
+    TestForgottenAliases();
+    TestForgottenWireIds();
     TestAliasWireVersions();
     TestSettingsSaveDuringAliasMigration();
     TestPeripheralFooterGeometry();

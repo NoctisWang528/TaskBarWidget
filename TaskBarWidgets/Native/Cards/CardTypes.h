@@ -315,6 +315,7 @@ namespace Cards
         std::vector<PeripheralBatteryReading> batteries;
         bool stale{ false }, showInCard{ false }, canRead{ false };
         std::wstring brand; // Optional provider identity; empty in older snapshots.
+        bool isHistory{ false };
         bool Eligible(bool hideDisconnected) const;
     };
 
