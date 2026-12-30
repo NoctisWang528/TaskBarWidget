@@ -588,6 +588,7 @@ void TestLiquidGlassRendering(Cards::Graphics& graphics,
     winrt::Windows::UI::Composition::CompositionGraphicsDevice const& device);
 void MeasureCardPerformance(const wchar_t* outputPath);
 void MeasureCalendarLenses(const wchar_t* outputPath);
+void MeasureCardGlass(const wchar_t* outputPath);
 void MeasureCardHost(const wchar_t* outputPath, bool resident, bool naturalExpiry);
 void TestCardSurfaceIsolation(Cards::Graphics& graphics,
     winrt::Windows::UI::Composition::Compositor const& compositor,
@@ -1662,6 +1663,14 @@ int wmain(int argc, wchar_t** argv)
         WinUiRuntime appRuntime;
         winrt::check_hresult(appRuntime.Initialize(std::filesystem::path(executable).parent_path() /
             L"UI/Microsoft.WindowsAppRuntime.Bootstrap.dll"));
+        if (argc >= 2 && wcscmp(argv[1], L"--measure-glass") == 0)
+        {
+            Require(argc == 3, "Expected --measure-glass <output.json>");
+            MeasureCardGlass(argv[2]);
+            appRuntime.Reset();
+            winrt::uninit_apartment();
+            return 0;
+        }
         {
             // Real control envelopes and card snapshots must agree even for
             // the optional cards. Keep the legacy no-revision frame accepted.

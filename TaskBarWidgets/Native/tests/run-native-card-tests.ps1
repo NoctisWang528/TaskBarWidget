@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$BuildDirectory,
-    [ValidateSet('Regression', 'Measure', 'Lenses', 'SurfaceIsolation', 'LiquidGlass', 'HostContract','Gallery', 'Resident', 'OnDemand')][string]$Mode = 'Regression',
+    [ValidateSet('Regression', 'Measure', 'Lenses', 'GlassBenchmark', 'SurfaceIsolation', 'LiquidGlass', 'HostContract','Gallery', 'Resident', 'OnDemand')][string]$Mode = 'Regression',
     [switch]$NaturalIdle
 )
 $ErrorActionPreference = 'Stop'
@@ -38,10 +38,10 @@ if ($Mode -in 'Resident','OnDemand') {
     $launch.ArgumentList = @('--measure-host', $Mode, ('"{0}"' -f $measurement))
     if ($NaturalIdle) { $launch.ArgumentList += '--natural-idle' }
     Write-Host "Isolated host measurements: $measurement"
-} elseif ($Mode -in 'Measure', 'Lenses') {
+} elseif ($Mode -in 'Measure', 'Lenses', 'GlassBenchmark') {
     $measurements = Join-Path $productRoot 'artifacts/measurements'
     New-Item -ItemType Directory -Path $measurements -Force | Out-Null
-    $metric = if ($Mode -eq 'Lenses') { 'lenses' } else { 'cards' }
+    $metric = if ($Mode -eq 'Lenses') { 'lenses' } elseif ($Mode -eq 'GlassBenchmark') { 'glass' } else { 'cards' }
     $measurement = Join-Path $measurements ("$metric-" + [DateTimeOffset]::UtcNow.ToString('yyyyMMdd-HHmmss-fff') + '.json')
     $launch.ArgumentList = @("--measure-$metric", ('"{0}"' -f $measurement))
     Write-Host "Isolated synthetic card measurements: $measurement"
