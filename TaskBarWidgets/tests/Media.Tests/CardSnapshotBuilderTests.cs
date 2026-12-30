@@ -15,6 +15,7 @@ public sealed class CardSnapshotBuilderTests
             QuickCardEnabled = new() { ["weather"] = false }, CardFontFamily = "Test",
             QuickCardAnimationSpeedPercent = 80, QuickCardAnimationFps = 60,
             CardMaterial = "LiquidGlass", CardGlassBlur = 0.72, CardMicaVivid = true,
+            CardGlassStrength = 0.43, CardGlassOpacity = 0.89,
             CardMicaTintOpacity = 0.23, CardMicaLuminosityOpacity = 0.34,
             CardMicaDarkTintOpacity = 0.45, CardMicaDarkLuminosityOpacity = 0.56,
         };
@@ -22,6 +23,8 @@ public sealed class CardSnapshotBuilderTests
         var first = JsonSerializer.SerializeToElement(builder.Configuration);
         Assert.Equal("LiquidGlass", first.GetProperty("material").GetString());
         Assert.Equal(0.72, first.GetProperty("glassBlur").GetDouble());
+        Assert.Equal(0.43, first.GetProperty("glassStrength").GetDouble());
+        Assert.Equal(0.89, first.GetProperty("glassOpacity").GetDouble());
         Assert.Equal(1, first.GetProperty("revision").GetInt64());
         Assert.Equal(settings.QuickCardOrder, first.GetProperty("order").Deserialize<string[]>());
         Assert.Equal(1, first.GetProperty("columns").GetProperty("media").GetInt32());
@@ -41,10 +44,14 @@ public sealed class CardSnapshotBuilderTests
         settings.QuickCardColumns.Clear();
         settings.QuickCardEnabled.Clear();
         settings.CardMaterial = "Solid";
+        settings.CardGlassStrength = 0;
         Assert.Equal(first.GetRawText(), JsonSerializer.Serialize(builder.Configuration));
         builder.SetConfiguration(settings);
         var next = JsonSerializer.SerializeToElement(builder.Configuration);
         Assert.Equal("Solid", next.GetProperty("material").GetString());
+        Assert.Equal(0.72, next.GetProperty("glassBlur").GetDouble());
+        Assert.Equal(0, next.GetProperty("glassStrength").GetDouble());
+        Assert.Equal(0.89, next.GetProperty("glassOpacity").GetDouble());
         Assert.Equal(first.GetProperty("revision").GetInt64() + 1, next.GetProperty("revision").GetInt64());
     }
 

@@ -4,6 +4,8 @@ internal static class CardMaterialRules
 {
     internal const string DefaultMaterial = "Mica";
     internal const double DefaultGlassBlur = 0.35;
+    internal const double DefaultGlassStrength = 0.70;
+    internal const double DefaultGlassOpacity = 1.0;
     internal const bool DefaultVivid = true;
 
     // Custom Mica settings only. System Mica uses the runtime's own values.

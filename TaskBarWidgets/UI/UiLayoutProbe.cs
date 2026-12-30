@@ -180,6 +180,32 @@ internal static class UiLayoutProbe
                 throw new InvalidOperationException("Quick-card rows must expose a standard toggle and a menu action.");
             var rowStyle = AssertUnifiedReorderRows(cells, sourceMetrics);
             checks.Add(new { kind = "settingsQuickCardsGrid", requestedPhysicalWidth = width, cells = cells.Count, columns = cardColumns.Length, cellHeight = cells[0].ActualHeight, rowStyle });
+            // Use this width pass for the material layout. Loading a fixture
+            // avoids leaving a live draft for the next settings probe to save.
+            var glassMedia = (JsonObject)fixture["media"]!.DeepClone();
+            glassMedia["cardMaterial"] = "LiquidGlass";
+            window.LoadValidationData(fixture["native"]!.AsObject(), glassMedia);
+            await SettleAsync(content);
+            var glassSliders = new[] { "cardGlassBlur", "cardGlassStrength", "cardGlassOpacity" };
+            foreach (var key in glassSliders)
+            {
+                var slider = VisualTree.Walk(content).OfType<Slider>()
+                    .Single(item => AutomationProperties.GetAutomationId(item) == "setting-" + key);
+                var bounds = slider.TransformToVisual(pageScroll).TransformBounds(
+                    new Rect(0, 0, slider.ActualWidth, slider.ActualHeight));
+                if (bounds.Width <= 0 || bounds.Height <= 0 || bounds.X < -1 || bounds.Right > pageScroll.ActualWidth + 1)
+                    throw new InvalidOperationException($"{key} does not fit the {width}-wide settings viewport.");
+            }
+            var section = VisualTree.Walk(content).OfType<FrameworkElement>()
+                .Single(item => AutomationProperties.GetAutomationId(item) == "section-cardMica");
+            pageScroll.ChangeView(null, pageScroll.VerticalOffset +
+                section.TransformToVisual(pageScroll).TransformPoint(new Point()).Y - 8, null, true);
+            await SettleAsync(content);
+            var glassPng = Path.Combine(outputDirectory, $"settings-glass-{width}.png");
+            await CaptureAsync(content, glassPng);
+            checks.Add(new { kind = "settingsGlassControls", requestedPhysicalWidth = width, sliders = glassSliders, png = glassPng });
+            window.LoadValidationData(fixture["native"]!.AsObject(), fixture["media"]!.AsObject());
+            pageScroll.ChangeView(null, 0, null, true);
         }
         checks.Add(await window.ProbePeripheralModulesAsync());
         checks.Add(await window.ProbeNetworkGroupAsync());

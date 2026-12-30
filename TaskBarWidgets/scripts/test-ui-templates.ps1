@@ -67,13 +67,22 @@ if (@($result.themeControls.checks).Count -ne 4 -or
     $result.themeControls.previewUserColorsUntouched -ne $true) {
     throw 'Theme control propagation and isolation checks did not complete.'
 }
-foreach ($check in @('materialSpecificControls','glassAdjustmentPreview','highContrastDraftPreview',
+foreach ($check in @('materialSpecificControls','glassAdjustmentPreview','independentGlassAdjustments',
+    'glassPercentReadback','sharedGlassPercentAcrossThemes','highContrastDraftPreview',
     'highContrastMicaDisabled','reconnectRestoresDraftAndTheme','leaveResetsPreview',
     'reconnectOutsidePageDoesNotActivate','draftPreserved')) {
     if ($result.materialControls.$check -ne $true) { throw "Material settings check failed: $check" }
 }
 if ($result.materialControls.systemHighContrastModified -ne $false) {
     throw 'Material settings probe did not confirm system high-contrast isolation.'
+}
+$glass = @($result.layoutChecks | Where-Object kind -eq 'settingsGlassControls')
+foreach ($width in 720,1440,1920,2560) {
+    $layout = @($glass | Where-Object requestedPhysicalWidth -eq $width)
+    if ($layout.Count -ne 1 -or ($layout[0].sliders -join ',') -ne 'cardGlassBlur,cardGlassStrength,cardGlassOpacity' -or
+        -not (Test-Path -LiteralPath $layout[0].png -PathType Leaf)) {
+        throw "Missing glass sliders or preview at $width."
+    }
 }
 $peripheral = $result.peripheralSettings
 foreach ($check in @('taskbarDemandScoped','sharedPageDemand','snapshotPolling','schemaChangesOnly','modes',

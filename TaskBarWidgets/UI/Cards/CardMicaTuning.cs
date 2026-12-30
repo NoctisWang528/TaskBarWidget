@@ -35,7 +35,9 @@ internal readonly record struct CardMicaAppearance(
     bool Vivid,
     CardMicaTuning Tuning,
     string Material = CardMaterialRules.DefaultMaterial,
-    double GlassBlur = CardMaterialRules.DefaultGlassBlur)
+    double GlassBlur = CardMaterialRules.DefaultGlassBlur,
+    double GlassStrength = CardMaterialRules.DefaultGlassStrength,
+    double GlassOpacity = CardMaterialRules.DefaultGlassOpacity)
 {
     internal static CardMicaAppearance Default => new(CardMaterialRules.DefaultVivid, CardMicaTuning.Default);
 }

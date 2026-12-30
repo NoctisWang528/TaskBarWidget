@@ -26,10 +26,13 @@ namespace Cards
         }
     }
 
-    void MaterialSettings::Set(const std::wstring& id, double blur)
+    void MaterialSettings::Set(const std::wstring& id, double blur, double strength, double opacity)
     {
         kind = MaterialFromId(id);
-        glassBlur = std::isfinite(blur) ? std::clamp(blur, 0.0, 1.0) : 0.35;
+        const MaterialSettings defaults{};
+        glassBlur = std::isfinite(blur) ? std::clamp(blur, 0.0, 1.0) : defaults.glassBlur;
+        glassStrength = std::isfinite(strength) ? std::clamp(strength, 0.0, 1.0) : defaults.glassStrength;
+        glassOpacity = std::isfinite(opacity) ? std::clamp(opacity, 0.0, 1.0) : defaults.glassOpacity;
     }
 
     const wchar_t* IdOf(Kind kind)

@@ -1,6 +1,6 @@
 // Rounded-rectangle distance and highlight profile adapted from
 // AndroidLiquidGlass / Backdrop, Copyright 2025 Kyant (Apache-2.0).
-// Windows adaptation: private Direct2D refraction, theme scrim and cached rim,
+// Windows adaptation: private Direct2D refraction, adaptive exposure and white reflections,
 // with one supported backdrop blur as fallback.
 // Never transform a backdrop or feed it through a zero-radius sampling workaround.
 // See licenses/Apache-2.0.txt.
@@ -27,9 +27,6 @@ namespace Cards
 {
     namespace
     {
-        constexpr float MaxBackdropBlur = 24.f;
-        constexpr float LensHeight = 24.f, LensAmount = 48.f, LensDispersion = 1.f;
-
         // SDK effect identifiers (the import library does not export the GUIDs).
         constexpr GUID BlurId{0x1feb6d69, 0x2fe6, 0x4ac9, {0x8c, 0x58, 0x1d, 0x7f, 0x93, 0xe7, 0xa6, 0xa5}};
         // Only the built-in Direct2D effects supported by Composition are exposed.
@@ -89,33 +86,27 @@ namespace Cards
         IPropertyValue Scalar(float value) { return PropertyValue::CreateSingle(value).as<IPropertyValue>(); }
         IPropertyValue Integer(UINT value) { return PropertyValue::CreateUInt32(value).as<IPropertyValue>(); }
 
-        CompositionNineGridBrush NineGrid(const Compositor& compositor, const DrawingSurface& surface, float inset)
+        // A cached, white-only approximation for Composition fallback. During
+        // capture the shader owns the entire reflection, including the lip.
+        CompositionLinearGradientBrush SoftRim(const Compositor& compositor)
         {
-            const auto image = compositor.CreateSurfaceBrush(surface.Handle());
-            // None leaves the tiny source asset centered in a card-sized target.
-            // The nine-grid preserves the corners; Fill stretches its center/edges.
-            image.Stretch(CompositionStretch::Fill);
-            auto nine = compositor.CreateNineGridBrush();
-            nine.Source(image);
-            nine.SetInsets(inset);
-            return nine;
+            auto gradient = compositor.CreateLinearGradientBrush();
+            gradient.StartPoint({0, 0}); gradient.EndPoint({1, 1});
+            auto stops = gradient.ColorStops();
+            for (const auto [offset, alpha] : {std::pair{0.f, 124}, {.30f, 18}, {.62f, 12}, {1.f, 91}})
+                stops.Append(compositor.CreateColorGradientStop(offset,
+                    {static_cast<uint8_t>(alpha), 255, 255, 255}));
+            return gradient;
         }
 
-        // Round-rect distance and gradient from upstream Shaders.kt. The CPU
-        // evaluates this only for the small cached rim, never for desktop pixels.
-        float Distance(float x, float y, float half, float radius)
+        GlassOptics Optics(const MaterialSettings& settings)
         {
-            const float qx = std::abs(x) - (half - radius), qy = std::abs(y) - (half - radius);
-            return std::hypot(std::max(qx, 0.f), std::max(qy, 0.f)) - radius + std::min(std::max(qx, qy), 0.f);
-        }
-
-        float2 Normal(float x, float y, float half, float radius)
-        {
-            const float qx = std::abs(x) - (half - radius), qy = std::abs(y) - (half - radius);
-            float nx = std::max(qx, 0.f), ny = std::max(qy, 0.f);
-            if (qx < 0 && qy < 0) { nx = qx >= qy ? 1.f : 0.f; ny = 1.f - nx; }
-            const float length = std::max(std::hypot(nx, ny), 0.0001f);
-            return { std::copysign(nx / length, x), std::copysign(ny / length, y) };
+            const MaterialSettings defaults;
+            const auto fraction = [](double value, double fallback) {
+                return static_cast<float>(std::isfinite(value) ? std::clamp(value, 0., 1.) : fallback);
+            };
+            return {fraction(settings.glassStrength, defaults.glassStrength),
+                fraction(settings.glassBlur, defaults.glassBlur), fraction(settings.glassOpacity, defaults.glassOpacity)};
         }
     }
 
@@ -131,12 +122,10 @@ namespace Cards
         base = nullptr;
         visual = nullptr;
         tint = nullptr;
-        scrim = nullptr;
-        tintMask = nullptr;
-        tintSurface.Release();
+        fallback = nullptr;
+        outline = nullptr;
+        highlight = nullptr;
         backdrop = nullptr;
-        rim = nullptr;
-        rimSurface.Release();
         cachedScale = 0;
         liveActive = false;
         diagnostic.clear();
@@ -144,127 +133,58 @@ namespace Cards
 
     int LiquidGlassBrush::SamplingMargin(float scale)
     {
-        // Three standard deviations, the outer spectral taps and a filter guard.
-        // Reserve the full blur range so changing the slider never restarts capture.
-        const float spread = RefractionSurface::Spread(LensAmount, LensDispersion);
-        return static_cast<int>(std::ceil((3 * MaxBackdropBlur + std::max(LensHeight, spread)) * scale + 4));
-    }
-
-    bool LiquidGlassBrush::MakeMasks(Graphics& graphics, const Compositor& compositor,
-        const CompositionGraphicsDevice& device, float scale, bool dark)
-    {
-        const float inset = std::ceil(std::max(Layout::CornerRadius * 1.5f + 2, 26.f) * scale);
-        const int pixels = static_cast<int>(inset * 2 + 2);
-        const float size = static_cast<float>(pixels) / scale;
-        // A directional white reflection plus a subtle inner shade. Its alpha
-        // follows the SDF, so highlights join continuously around rounded corners.
-        std::vector<unsigned char> pixelsData(static_cast<size_t>(pixels) * pixels * 4);
-        for (int y = 0; y < pixels; ++y)
-            for (int x = 0; x < pixels; ++x)
-            {
-                const float px = (x + .5f) / scale - size / 2, py = (y + .5f) / scale - size / 2;
-                const float d = -Distance(px, py, size / 2, Layout::CornerRadius);
-                const auto normal = Normal(px, py, size / 2, Layout::CornerRadius * 1.5f);
-                const float lighting = std::pow(std::abs((normal.x + normal.y) * .70710678f), 1.6f);
-                const float line = std::clamp(1.f - std::abs(d - .7f) * scale, 0.f, 1.f);
-                const float inner = d > 1.5f ? .07f * std::exp(-(d - 1.5f) / 2.f) : 0.f;
-                const float alpha = d >= 0 ? std::clamp(line * (.14f + .46f * lighting) + inner, 0.f, 1.f) : 0.f;
-                const bool white = dark || normal.x + normal.y < 0;
-                const unsigned char a = static_cast<unsigned char>(std::lround(alpha * 255));
-                const auto index = (static_cast<size_t>(y) * pixels + x) * 4;
-                pixelsData[index] = pixelsData[index + 1] = pixelsData[index + 2] = white ? a : 0;
-                pixelsData[index + 3] = a;
-            }
-        rimSurface.Ensure(device, pixels, pixels);
-        {
-            DrawScope draw(rimSurface);
-            if (!draw) winrt::throw_hresult(FAILED(rimSurface.LastResult()) ? rimSurface.LastResult() : E_FAIL);
-            draw->Clear(D2D1::ColorF(0, 0.f));
-            Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
-            winrt::check_hresult(draw->CreateBitmap(D2D1::SizeU(pixels, pixels), pixelsData.data(), pixels * 4,
-                D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
-                    D2D1_ALPHA_MODE_PREMULTIPLIED)), &bitmap));
-            draw->DrawBitmap(bitmap.Get());
-        }
-        winrt::check_hresult(rimSurface.LastResult());
-        rim = NineGrid(compositor, rimSurface, inset);
-        // Keep the reading scrim in the body; a lighter edge preserves rim contrast
-        // and lets the 24-DIP optical lens edge stay clear and luminous.
-        for (int y = 0; y < pixels; ++y)
-            for (int x = 0; x < pixels; ++x)
-            {
-                const float d = -Distance((x + .5f) / scale - size / 2,
-                    (y + .5f) / scale - size / 2, size / 2, Layout::CornerRadius);
-                const float t = std::clamp(d / LensHeight, 0.f, 1.f);
-                const float smooth = t * t * (3.f - 2.f * t);
-                const auto alpha = static_cast<unsigned char>(std::lround(255 * smooth));
-                const auto index = (static_cast<size_t>(y) * pixels + x) * 4;
-                for (int channel = 0; channel < 4; ++channel) pixelsData[index + channel] = alpha;
-            }
-        tintSurface.Ensure(device, pixels, pixels);
-        {
-            DrawScope draw(tintSurface);
-            if (!draw) winrt::throw_hresult(tintSurface.LastResult());
-            draw->Clear(D2D1::ColorF(0, 0.f));
-            Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
-            winrt::check_hresult(draw->CreateBitmap(D2D1::SizeU(pixels, pixels), pixelsData.data(), pixels * 4,
-                D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &bitmap));
-            draw->DrawBitmap(bitmap.Get());
-        }
-        winrt::check_hresult(tintSurface.LastResult());
-        tintMask = NineGrid(compositor, tintSurface, inset);
-        cachedScale = scale;
-        cachedDark = dark;
-        return true;
+        return RefractionSurface::SamplingMargin(scale);
     }
 
     void LiquidGlassBrush::MakeEffect(const Compositor& compositor)
     {
         visual = compositor.CreateContainerVisual();
         visual.RelativeSizeAdjustment({ 1, 1 });
-        const auto add = [&](const CompositionBrush& brush)
-        {
-            auto layer = compositor.CreateSpriteVisual();
-            layer.RelativeSizeAdjustment({ 1, 1 });
-            layer.Brush(brush);
-            visual.Children().InsertAtTop(layer);
-            return layer;
-        };
         const auto blur = Node(BlurId, L"Blur",
             { Scalar(0), Integer(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED), Integer(D2D1_BORDER_MODE_HARD) },
             { CompositionEffectSourceParameter(L"Backdrop") }, { L"Amount", L"Optimization", L"BorderMode" });
         backdrop = compositor.CreateEffectFactory(blur.as<IGraphicsEffect>(), {L"Blur.Amount"}).CreateBrush();
         backdrop.SetSourceParameter(L"Backdrop", compositor.CreateBackdropBrush());
-        base = add(backdrop);
-        // A single, untransformed backdrop is the entire background effect graph.
+        base = compositor.CreateSpriteVisual();
+        base.RelativeSizeAdjustment({1, 1});
+        base.Brush(backdrop);
+        visual.Children().InsertAtTop(base);
+
+        outline = compositor.CreateRoundedRectangleGeometry();
+        highlight = compositor.CreateSpriteShape(outline);
+        highlight.StrokeBrush(SoftRim(compositor));
         tint = compositor.CreateColorBrush();
-        scrim = compositor.CreateMaskBrush();
-        scrim.Source(tint);
-        scrim.Mask(tintMask);
-        add(scrim);
+        highlight.FillBrush(tint);
+        fallback = compositor.CreateShapeVisual();
+        fallback.RelativeSizeAdjustment({1, 1});
+        fallback.Shapes().Append(highlight);
+        visual.Children().InsertAtTop(fallback);
     }
 
-    bool LiquidGlassBrush::Update(Graphics& graphics, const Compositor& compositor,
-        const CompositionGraphicsDevice& device, float width, float height, float scale, double blur, bool dark)
+    bool LiquidGlassBrush::Update(const Compositor& compositor, float width, float height,
+        float scale, const MaterialSettings& material, bool dark)
     {
         try
         {
             scale = std::max(.5f, scale);
-            width = std::max(width, 1.f);
-            height = std::max(height, 1.f);
-            const float amount = std::isfinite(blur) ? static_cast<float>(std::clamp(blur, 0., 1.)) : .35f;
-            if (cachedScale != scale || cachedDark != dark || cachedBlur != amount) frameSerial = 0;
-            cachedBlur = amount;
-            if (cachedScale != scale || cachedDark != dark || !rim)
-                if (!MakeMasks(graphics, compositor, device, scale, dark))
-                    winrt::throw_hresult(E_FAIL);
+            const auto next = Optics(material);
+            if (cachedScale != scale || cachedDark != dark || optics != next) redrawPending = true;
+            optics = next;
+            cachedScale = scale;
+            cachedDark = dark;
             if (!visual) MakeEffect(compositor);
-            scrim.Mask(tintMask);
-            backdrop.Properties().InsertScalar(L"Blur.Amount", MaxBackdropBlur * amount * scale);
-            // Keep the base clear. Theme tint is shared with the control input,
-            // so neither path adds a fixed dark panel over the captured scene.
-            const auto glassTint = GlassTint(dark);
-            tint.Color({static_cast<uint8_t>(std::lround(glassTint.a * 255)), 255, 255, 255});
+            // Live pixels already contain the opacity mix. Only fallback
+            // needs Composition to blend its optical layer with the desktop.
+            if (optics.opacity == 0 && liveActive) ClearBackdrop();
+            visual.Opacity(liveActive ? 1.f : optics.opacity);
+            backdrop.Properties().InsertScalar(L"Blur.Amount", RefractionSurface::MaxBlurDip * optics.blur * scale);
+            const float stroke = (.65f + .35f * optics.strength) * scale;
+            const float radius = std::max(0.f, Layout::CornerRadius * scale - stroke / 2);
+            outline.Offset({stroke / 2, stroke / 2});
+            outline.Size({std::max(0.f, width - stroke), std::max(0.f, height - stroke)});
+            outline.CornerRadius({radius, radius});
+            highlight.StrokeThickness(stroke);
+            tint.Color(dark ? winrt::Windows::UI::Color{105, 29, 32, 38} : winrt::Windows::UI::Color{120, 255, 255, 255});
             result = S_OK;
             diagnostic = liveActive ? L"live-refraction" : L"fallback-blur";
             return true;
@@ -277,7 +197,13 @@ namespace Cards
 
     void LiquidGlassBrush::ClearBackdrop()
     {
-        try { if (base) base.Brush(backdrop); } catch (...) {}
+        try
+        {
+            if (base) base.Brush(backdrop);
+            if (fallback) fallback.IsVisible(true);
+            if (visual) visual.Opacity(optics.opacity);
+        }
+        catch (...) {}
         refraction.Release(); frameSerial = 0;
         liveActive = false;
         if (SUCCEEDED(result)) diagnostic = L"fallback-blur";
@@ -308,7 +234,8 @@ namespace Cards
         const CompositionGraphicsDevice& device, const BackdropFrame& frame, RECT bounds)
     {
         if (!frame.bitmap || !base) return false;
-        if (frameSerial == frame.serial && EqualRect(&frameBounds, &bounds) && refraction.Scene())
+        if (optics.opacity == 0) return true;
+        if (!redrawPending && frameSerial == frame.serial && EqualRect(&frameBounds, &bounds) && refraction.Scene())
         {
             liveActive = true;
             diagnostic = L"live-refraction";
@@ -328,8 +255,7 @@ namespace Cards
         const auto position = rotate * D2D1::Matrix3x2F::Translation(
             static_cast<float>(frame.screenBounds.left - bounds.left), static_cast<float>(frame.screenBounds.top - bounds.top));
         if (!refraction.Render(graphics, device, frame.bitmap.Get(), position, bounds.right - bounds.left,
-            bounds.bottom - bounds.top, Layout::CornerRadius * cachedScale, LensHeight * cachedScale, LensAmount * cachedScale,
-            MaxBackdropBlur * cachedBlur * cachedScale, cachedScale, cachedDark, nullptr, 1.f, LensDispersion))
+            bounds.bottom - bounds.top, Layout::CornerRadius * cachedScale, cachedScale, cachedDark, optics))
         {
             result = refraction.LastResult();
             diagnostic = L"refraction/" + std::wstring(refraction.LastStage());
@@ -337,6 +263,12 @@ namespace Cards
             return false;
         }
         base.Brush(refraction.Brush(compositor));
+        if (!liveActive)
+        {
+            fallback.IsVisible(false);
+            visual.Opacity(1.f);
+        }
+        redrawPending = false;
         frameBounds = bounds; frameSerial = frame.serial; ++sceneRevision; ++renderedFrames;
         liveActive = true;
         result = S_OK;
@@ -467,7 +399,6 @@ namespace Cards
         std::map<int, std::unique_ptr<Control>> controls;
         ImplicitAnimationCollection scaleMotion{nullptr}, slideMotion{nullptr};
         CompositionLinearGradientBrush highlight{nullptr};
-        bool highlightDark{};
         CellLensGrid grid;
         RefractionSurface atlas, spareCell;
         // All lenses commit the same parent scene, or the submission is discarded.
@@ -484,7 +415,7 @@ namespace Cards
 
     void GlassControls::Update(Graphics& graphics, const Compositor& compositor,
         const CompositionGraphicsDevice& device, const std::vector<GlassControl>& descriptions,
-        float scale, bool dark, bool reducedMotion)
+        float scale, bool dark, bool reducedMotion, const MaterialSettings& material)
     {
         impl->controlsChanged = true;
         const auto color = [](Color c) { return std::make_tuple(c.r, c.g, c.b, c.a); };
@@ -506,24 +437,11 @@ namespace Cards
             impl->root = compositor.CreateContainerVisual();
             impl->root.RelativeSizeAdjustment({1, 1});
         }
-        // Relative gradient coordinates resolve against each individual shape.
-        // The four theme stops are identical for every rim on this card.
-        if (!descriptions.empty() && (!impl->highlight || impl->highlightDark != dark))
-        {
-            auto highlight = compositor.CreateLinearGradientBrush();
-            highlight.StartPoint({0, 0}); highlight.EndPoint({1, 1});
-            const float offsets[]{0.f, .3f, .65f, 1.f};
-            const float alpha[]{.85f, dark ? .15f : .10f, dark ? .12f : .14f, .65f};
-            auto stops = highlight.ColorStops();
-            for (uint32_t i = 0; i < 4; ++i)
-            {
-                const float shade = !dark && (i == 1 || i == 2) ? 0.f : 1.f;
-                const auto value = UiColor({shade, shade, shade, alpha[i]});
-                stops.Append(compositor.CreateColorGradientStop(offsets[i], value));
-            }
-            impl->highlight = highlight;
-            impl->highlightDark = dark;
-        }
+        if (!descriptions.empty() && !impl->highlight) impl->highlight = SoftRim(compositor);
+        const auto optics = Optics(material);
+        const bool opticsChanged = impl->grid.optics != optics;
+        impl->grid.optics = optics;
+        impl->gridDirty |= opticsChanged;
         const auto validBounds = [](const GlassControl& c)
         { return c.bounds.right - c.bounds.left > 1 && c.bounds.bottom - c.bounds.top > 1; };
         // One mark per live cell. Avoid searching the entire viewport for
@@ -584,7 +502,7 @@ namespace Cards
                 {
                     if (grid.width != w || grid.height != h) impl->syncTiles = true;
                     grid.width = w; grid.height = h; grid.radius = description.radius * scale;
-                    grid.scale = scale; grid.dark = dark;
+                    grid.scale = scale;
                 }
                 if (grid.width == w && grid.height == h && grid.radius == description.radius * scale)
                 {
@@ -604,6 +522,7 @@ namespace Cards
                 control.atlasBound = false;
             }
             control.tile = tile;
+            if (opticsChanged) control.lensDirty = true;
             if (control.hasPrevious && control.scale == scale && control.dark == dark &&
                 control.motion == !reducedMotion && appearance(control.previous) == appearance(description)) continue;
             const auto& bounds = description.bounds;
@@ -659,7 +578,8 @@ namespace Cards
                 control.shape.StrokeBrush(control.focus);
             }
             else control.shape.StrokeBrush(impl->highlight);
-            control.shape.StrokeThickness((description.focused ? 1.5f : 1.f) * scale);
+            control.shape.StrokeThickness(description.focused ? 1.5f * scale :
+                (control.atlasBound || control.refraction.Scene() ? 0.f : scale));
             const bool hasRail = description.track.bottom > description.track.top &&
                 description.track.right > description.track.left;
             if (hasRail)
@@ -746,6 +666,7 @@ namespace Cards
     bool GlassControls::RenderBackdrop(Graphics& graphics, const Compositor& compositor,
         const CompositionGraphicsDevice& device, ID2D1Bitmap1* source, uint64_t revision)
     {
+        if (impl->grid.optics.opacity == 0) return true;
         if (!source) return false;
         auto& stats = GlassRenderStats();
         stats.lastControlRefresh = 0;
@@ -795,6 +716,7 @@ namespace Cards
                 }
                 if (!control.RestingCell() || control.atlasBound) continue;
                 control.lens.Brush(control.tileBrush);
+                if (!control.previous.focused) control.shape.StrokeThickness(0);
                 control.atlasBound = true;
                 if (control.refraction.Scene())
                 {
@@ -813,26 +735,15 @@ namespace Cards
             RenderMeasure measure(stats.controlUs, stats.controlCount);
             ++stats.lastControlRefresh;
             const float scale = control.scale;
-            const bool thumb = d.kind == GlassControl::Kind::Thumb || d.kind == GlassControl::Kind::Toggle;
-            const bool cell = d.kind == GlassControl::Kind::Cell;
-            const float hover = std::clamp(d.hover, 0.f, 1.f);
-            const float press = d.pressed ? 1.f : 0.f;
-            const float blur = thumb ? (8.f * (1.f - press) * (1.f - .35f * hover)) :
-                ((cell ? .75f : 2.f) * (1.f - .5f * press));
-            const float height = cell ? 4.f : thumb ? (10.f + 2.f * press) :
-                (d.kind == GlassControl::Kind::Segment ? 24.f : 12.f);
-            const float amount = cell ? (8.f + 2.f * hover + 4.f * press) :
-                thumb ? (4.f + 4.f * hover + 10.f * press) : (24.f + 10.f * press);
-            const float depth = thumb ? (.4f + .6f * press) : (.5f + .5f * press);
-            const float dispersion = thumb ? (.35f * hover + press) : (.65f + .35f * press);
+            const bool firstLens = !control.atlasBound && !control.refraction.Scene();
             if (control.tile >= 0 && !control.refraction.Scene() && impl->spareCell.Scene())
                 std::swap(control.refraction, impl->spareCell);
             if (!control.refraction.Render(graphics, device, source,
                 D2D1::Matrix3x2F::Translation(-d.bounds.left * scale, -d.bounds.top * scale),
                 static_cast<int>(std::ceil((d.bounds.right - d.bounds.left) * scale)),
                 static_cast<int>(std::ceil((d.bounds.bottom - d.bounds.top) * scale)),
-                d.radius * scale, height * scale, amount * scale, blur * scale, scale, control.dark, &d,
-                depth, dispersion)) return false;
+                d.radius * scale, scale, control.dark, impl->grid.optics, &d)) return false;
+            if (!d.focused && firstLens) control.shape.StrokeThickness(0);
             control.lens.Brush(control.refraction.Brush(compositor));
             control.atlasBound = false;
             if (control.sample) control.sample.IsVisible(false);
@@ -854,6 +765,7 @@ namespace Cards
             try
             {
                 control.lens.Brush(nullptr);
+                if (!control.previous.focused) control.shape.StrokeThickness(control.scale);
                 if (control.sample) control.sample.IsVisible(control.previous.pressed);
             }
             catch (...) {}

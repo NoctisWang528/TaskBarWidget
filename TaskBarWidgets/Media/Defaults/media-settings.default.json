@@ -196,6 +196,8 @@
   "CardFontFamily": "Microsoft YaHei UI",
   "CardMaterial": "Mica",
   "CardGlassBlur": 0.35,
+  "CardGlassStrength": 0.70,
+  "CardGlassOpacity": 1.0,
   "CardMicaVivid": true,
   "CardMicaTintOpacity": 0.1,
   "CardMicaLuminosityOpacity": 0.85,

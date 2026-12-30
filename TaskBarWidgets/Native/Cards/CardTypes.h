@@ -38,7 +38,10 @@ namespace Cards
     {
         MaterialKind kind{ MaterialKind::Mica };
         double glassBlur{ 0.35 };
-        void Set(const std::wstring& id, double blur);
+        static constexpr double DefaultStrength = .70, DefaultOpacity = 1.;
+        double glassStrength{ DefaultStrength };
+        double glassOpacity{ DefaultOpacity };
+        void Set(const std::wstring& id, double blur, double strength = DefaultStrength, double opacity = DefaultOpacity);
     };
 
     struct MicaTuning

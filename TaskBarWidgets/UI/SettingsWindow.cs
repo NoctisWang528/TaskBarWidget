@@ -74,19 +74,24 @@ public sealed partial class SettingsWindow : Window
         saved.TryGetValue<bool>(out var vivid) ? vivid : CardMaterialRules.DefaultVivid;
     internal string DraftCardMaterial => CardMaterialRules.NormalizeMaterial(
         _media.Text("cardMaterial", CardMaterialRules.DefaultMaterial));
-    internal double DraftCardGlassBlur => CardMaterialRules.NormalizeGlassBlur(
-        _media.Number("cardGlassBlur", CardMaterialRules.DefaultGlassBlur));
+    internal double DraftCardGlassBlur => ReadMaterialValue("cardGlassBlur");
+    internal double DraftCardGlassStrength => ReadMaterialValue("cardGlassStrength");
+    internal double DraftCardGlassOpacity => ReadMaterialValue("cardGlassOpacity");
     internal bool CanPreviewCardMaterial => _loaded && !_closed && _currentPage == "quickCards";
     private bool? _probeCardHighContrast;
     private bool CardHighContrast => _probeCardHighContrast ?? _accessibility.HighContrast;
     internal bool UsesVividSettingsBackdrop => _cardMicaPreviewBackdrop.Custom;
-    private CardMicaAppearance DraftCardMicaAppearance => new(DraftCardMicaVivid, DraftCardMicaTuning, DraftCardMaterial, DraftCardGlassBlur);
+    private CardMicaAppearance DraftCardMicaAppearance(CardMicaTuning tuning) => new(
+        DraftCardMicaVivid, tuning, DraftCardMaterial,
+        DraftCardGlassBlur, DraftCardGlassStrength, DraftCardGlassOpacity);
     private CardMicaAppearance CommittedCardMicaAppearance => new(
         CommittedCardMicaVivid, CommittedCardMicaTuning,
         CardMaterialRules.NormalizeMaterial(_media.GetSaved("cardMaterial")?.ToString()),
-        CardMaterialRules.NormalizeGlassBlur(_media.SavedNumber("cardGlassBlur", CardMaterialRules.DefaultGlassBlur)));
+        ReadMaterialValue("cardGlassBlur", saved: true),
+        ReadMaterialValue("cardGlassStrength", saved: true),
+        ReadMaterialValue("cardGlassOpacity", saved: true));
     internal CardMicaPreviewState? ActiveMicaPreview => _micaPreviewActive
-        ? new(CommittedCardMicaAppearance, DraftCardMicaAppearance) : null;
+        ? new(CommittedCardMicaAppearance, DraftCardMicaAppearance(DraftCardMicaTuning)) : null;
     internal CardMicaTuning SettingsMicaTuning => _cardMicaPreviewBackdrop.Tuning;
     internal bool UsesWinUiTitleBar => AppWindow.TitleBar.ExtendsContentIntoTitleBar && ReferenceEquals(Content, _root);
     internal double TitleBarHeight => _titleBar.ActualHeight;
@@ -489,6 +494,7 @@ public sealed partial class SettingsWindow : Window
             }
             ApplyTheme();
             if (media.Values.ContainsKey("cardMaterial") || media.Values.ContainsKey("cardGlassBlur") ||
+                media.Values.ContainsKey("cardGlassStrength") || media.Values.ContainsKey("cardGlassOpacity") ||
                 media.Values.ContainsKey("cardMicaVivid") ||
                 media.Values.ContainsKey("cardMicaTintOpacity") ||
                 media.Values.ContainsKey("cardMicaLuminosityOpacity") ||
@@ -549,7 +555,7 @@ public sealed partial class SettingsWindow : Window
 
     private void ApplyCardMicaPreview(CardMicaTuning tuning)
     {
-        var appearance = new CardMicaAppearance(DraftCardMicaVivid, tuning, DraftCardMaterial, DraftCardGlassBlur);
+        var appearance = DraftCardMicaAppearance(tuning);
         _cardMicaPreviewBackdrop.UpdateAppearance(appearance.Material == "Mica" ? appearance : CardMicaAppearance.Default);
         _micaPreviewActive = true;
         MicaPreviewChanged?.Invoke(new CardMicaPreviewState(CommittedCardMicaAppearance, appearance));
@@ -599,6 +605,19 @@ public sealed partial class SettingsWindow : Window
             read("cardMicaLuminosityOpacity"),
             read("cardMicaDarkTintOpacity"),
             read("cardMicaDarkLuminosityOpacity")).Normalized();
+
+    private double ReadMaterialValue(string key, bool saved = false)
+    {
+        var fallback = key switch
+        {
+            "cardGlassBlur" => CardMaterialRules.DefaultGlassBlur,
+            "cardGlassStrength" => CardMaterialRules.DefaultGlassStrength,
+            "cardGlassOpacity" => CardMaterialRules.DefaultGlassOpacity,
+            _ => DefaultMicaValue(key)
+        };
+        var value = saved ? _media.SavedNumber(key, fallback) : _media.Number(key, fallback);
+        return CardMaterialRules.NormalizeOpacity(value, fallback);
+    }
 
     private static double DefaultMicaValue(string key) => key switch
     {

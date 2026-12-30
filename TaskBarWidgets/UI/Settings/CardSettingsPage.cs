@@ -147,8 +147,13 @@ public sealed partial class SettingsWindow
         material.Children.Add(ResponsiveFields([font, materialPicker]));
         if (_fontOptions.Count == 0) material.Children.Add(Copy("字体列表不可用，可直接输入已安装的字体名称。"));
         var glass = new StackPanel { Spacing = 10 };
-        glass.Children.Add(MaterialSlider("液态玻璃透明到模糊", "cardGlassBlur", "透明 — 模糊"));
-        glass.Children.Add(Copy("浅色和深色共用此值，默认 35%。若截图或录屏中看不到卡片，可改用 Mica 或纯色。"));
+        glass.Children.Add(MaterialSlider("模糊度", "cardGlassBlur", "模糊度"));
+        glass.Children.Add(Copy("设为 0% 可看清背景，边缘仍有折射。"));
+        glass.Children.Add(MaterialSlider("材质强度", "cardGlassStrength", "材质强度"));
+        glass.Children.Add(Copy("控制边缘的折射距离和高光强度。"));
+        glass.Children.Add(MaterialSlider("不透明度", "cardGlassOpacity", "不透明度"));
+        glass.Children.Add(Copy("只影响玻璃背景。调低后，文字与背景的对比度可能降低。"));
+        glass.Children.Add(Copy("浅色和深色共用这些设置。若截图或录屏中看不到卡片，可改用 Mica 或纯色。"));
         material.Children.Add(glass);
         AutomationProperties.SetAutomationId(material, "section-cardMica");
         if (CanPreviewCardMaterial) ActivateCardMicaPreview(DraftCardMicaTuning);
@@ -162,8 +167,7 @@ public sealed partial class SettingsWindow
         mica.Children.Add(SettingsToggle.WithLabel("自定义 Mica", "关闭后使用系统默认效果，保留以下参数。", vivid));
         Slider MaterialSlider(string name, string key, string label)
         {
-            double ReadPercent() => Math.Round((key == "cardGlassBlur"
-                ? DraftCardGlassBlur : _media.Number(key, DefaultMicaValue(key))) * 100);
+            double ReadPercent() => Math.Round(ReadMaterialValue(key) * 100);
             var slider = new Slider
             {
                 Minimum = 0, Maximum = 100, StepFrequency = 1,

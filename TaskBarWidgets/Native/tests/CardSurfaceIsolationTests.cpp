@@ -364,9 +364,6 @@ void TestLiquidGlassRendering(Cards::Graphics& graphics,
     corner.Size({cardWidth, cardHeight}); corner.CornerRadius({Cards::Layout::CornerRadius, Cards::Layout::CornerRadius});
     glass.Clip(compositor.CreateGeometricClip(corner));
     root.Children().InsertAtTop(glass);
-    auto rim = compositor.CreateSpriteVisual();
-    rim.Size({cardWidth, cardHeight}); rim.Offset({28, 28, 0});
-    root.Children().InsertAtTop(rim);
     Cards::LiquidGlassBrush material;
     CaptureIsolation capture;
     ShowWindow(window.value, SW_SHOWNOACTIVATE);
@@ -375,10 +372,10 @@ void TestLiquidGlassRendering(Cards::Graphics& graphics,
     for (bool dark : {false, true})
         for (double amount : {0., .35, 1.})
         {
-            if (!material.Update(graphics, compositor, device, cardWidth, cardHeight, 1, amount, dark))
+            if (!material.Update(compositor, cardWidth, cardHeight, 1,
+                {Cards::MaterialKind::LiquidGlass, amount}, dark))
                 winrt::throw_hresult(material.LastResult());
             if (glass.Children().Count() == 0) glass.Children().InsertAtTop(material.Visual());
-            rim.Brush(material.Rim());
             frames[index++] = capture.Pixels(window.value, compositor);
         }
     auto variation = [](const std::vector<uint8_t>& frame)
@@ -411,9 +408,14 @@ void TestLiquidGlassRendering(Cards::Graphics& graphics,
 
     // Isolate geometry from tint/blur: the old tiny centered rim passed the
     // interior blur checks above. Compare rim on/off over a uniform background.
-    rim.Opacity(0);
+    const auto fallback = material.Visual().Children().First();
+    RequireIsolation(fallback.MoveNext(), "fallback shape layer");
+    const auto rim = fallback.Current().as<winrt::Windows::UI::Composition::ShapeVisual>().Shapes()
+        .GetAt(0).as<winrt::Windows::UI::Composition::CompositionSpriteShape>();
+    const auto thickness = rim.StrokeThickness();
+    rim.StrokeThickness(0);
     const auto withoutRim = capture.Pixels(window.value, compositor);
-    rim.Opacity(1);
+    rim.StrokeThickness(thickness);
     const auto withRim = capture.Pixels(window.value, compositor);
     const auto different = [](const auto& a, const auto& b, int x, int y)
     {

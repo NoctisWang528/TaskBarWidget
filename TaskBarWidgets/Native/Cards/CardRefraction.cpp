@@ -1,4 +1,4 @@
-// Distance/normal, circular lens profile and 7-tap spectral chromatic dispersion
+// Original rounded-rectangle lens and dispersion implementation
 // adapted from AndroidLiquidGlass, Copyright 2025 Kyant (Apache-2.0).
 // See licenses/Apache-2.0.txt.
 #include "CardPch.h"
@@ -30,22 +30,46 @@ namespace Cards
 
         struct alignas(16) LensParams
         {
-            float width{};
-            float height{};
-            float offsetX{};
-            float offsetY{};
-            float cornerRadius{};
-            float refractionHeight{};
-            float refractionAmount{};
-            float depthEffect{};
-            float chromaticAberration{};
-            float tilePadding{};
+            float width{}, height{}, scale{}, strength{};
+            float cornerRadius{}, refractionHeight{}, refractionAmount{}, dispersion{};
+            float blur{}, tilePadding{};
             int columns{}, rows{};
+            float opacity{};
             int backdropTheme{}; // -1 dark, +1 light, 0 already adjusted by the parent
 
             bool operator==(const LensParams&) const = default;
         };
         static_assert(sizeof(LensParams) == 64);
+
+        float TravelDip(float strength) { return 6.f + 30.f * strength; }
+        float Fringe(float strength) { return .028f + .072f * strength; }
+
+        float SampleSpread(float travel, float dispersion)
+        {
+            return travel * (1.f + 1.26f * dispersion);
+        }
+
+        LensParams Lens(float width, float height, float radius, float scale,
+            GlassOptics optics, int theme, float interaction = 0.f)
+        {
+            LensParams p{};
+            p.width = width; p.height = height; p.scale = scale;
+            const float limit = .5f * std::min(width, height);
+            p.cornerRadius = std::clamp(radius, 0.f, limit);
+            p.backdropTheme = theme;
+            p.strength = optics.strength;
+            p.opacity = optics.opacity;
+            p.blur = theme ? optics.blur : 0.f;
+            // A cell or slider may be only a few DIPs tall. Bound both the
+            // band and travel by its minor axis, even for a pressed thumb.
+            const float band = (7.f + 12.f * p.strength) * scale;
+            const float travel = TravelDip(p.strength) * scale;
+            const float ratio = theme ? .78f : (.32f + .16f * p.strength + .12f * interaction) * p.opacity;
+            p.refractionHeight = std::min(band, limit * (theme ? .72f : .48f));
+            p.refractionAmount = std::min(travel, limit * ratio);
+            p.dispersion = Fringe(p.strength);
+            return p;
+        }
 
         constexpr wchar_t kLensEffectXml[] = LR"(<?xml version='1.0'?>
 <Effect>
@@ -55,6 +79,7 @@ namespace Cards
     <Property name='Description' type='string' value='Rounded rectangle lens refraction and spectral dispersion'/>
     <Inputs>
         <Input name='Source'/>
+        <Input name='Detail'/>
     </Inputs>
     <Property name='Params' type='blob'>
         <Property name='DisplayName' type='string' value='Params'/>
@@ -64,161 +89,117 @@ namespace Cards
         constexpr char kLensShaderSource[] = R"(
 Texture2D<float4> InputTexture0 : register(t0);
 SamplerState InputSampler0 : register(s0);
+Texture2D<float4> InputTexture1 : register(t1);
+SamplerState InputSampler1 : register(s1);
 
 cbuffer constants : register(b0)
 {
     float2 size;
-    float2 offset;
+    float scale;
+    float strength;
     float cornerRadius;
     float refractionHeight;
     float refractionAmount;
-    float depthEffect;
-    float chromaticAberration;
+    float dispersion;
+    float blur;
     float tilePadding;
     int2 tileCount;
+    float opacity;
     int backdropTheme;
 };
 
-float2 safeNormalize(float2 v, float2 fallback)
+float4 sampleGlass(float4 soft, float4 raw, float2 travel, float clarity)
 {
-    float lenSq = dot(v, v);
-    return lenSq > 1e-8 ? v * rsqrt(lenSq) : fallback;
-}
-
-float sdRoundedRect(float2 coord, float2 halfSize, float radius)
-{
-    float2 cornerCoord = abs(coord) - (halfSize - float2(radius, radius));
-    float outside = length(max(cornerCoord, 0.0));
-    float inside = min(max(cornerCoord.x, cornerCoord.y), 0.0);
-    return outside + inside - radius;
-}
-
-float2 gradSdRoundedRect(float2 coord, float2 halfSize, float radius)
-{
-    float2 cornerCoord = abs(coord) - (halfSize - float2(radius, radius));
-    float2 signs = coord >= 0.0 ? float2(1.0, 1.0) : float2(-1.0, -1.0);
-    if (cornerCoord.x >= 0.0 || cornerCoord.y >= 0.0)
+    float4 color = InputTexture0.SampleLevel(InputSampler0, soft.xy - soft.zw * travel, 0);
+    [branch] if (clarity > 0)
     {
-        return signs * safeNormalize(max(cornerCoord, 0.0), float2(1.0, 0.0));
+        float4 detail = InputTexture1.SampleLevel(InputSampler1, raw.xy - raw.zw * travel, 0);
+        color = lerp(color, detail, clarity);
     }
-    else
-    {
-        float gradX = step(cornerCoord.y, cornerCoord.x);
-        return signs * float2(gradX, 1.0 - gradX);
-    }
-}
-
-float circleMap(float x)
-{
-    return 1.0 - sqrt(max(0.0, 1.0 - x * x));
-}
-
-float4 sampleAt(float4 scenePos, float4 uv0, float2 p)
-{
-    float2 texCoord = uv0.xy + uv0.zw * (p - scenePos.xy);
-    return InputTexture0.SampleLevel(InputSampler0, texCoord, 0.0);
-}
-
-float4 refractScene(float4 scenePos, float4 uv0, out float inset)
-{
-    inset = 0.0;
-    float2 coord = scenePos.xy;
-    float2 halfSize = max(size * 0.5, float2(1.0, 1.0));
-    float2 origin = offset;
-    [branch] if (tilePadding > 0.0)
-    {
-        // The compact surface has one transparent texel around every lens.
-        // Only the sampling origin moves to the larger, padded source tile.
-        float2 pitch = size + 2.0;
-        float2 tile = floor(coord / pitch);
-        origin = tile * pitch + 1.0;
-        float2 local = coord - origin;
-        if (any(local < 0.0) || any(local >= size)) return float4(0, 0, 0, 0);
-        float2 inputOrigin = tile * (size + 2.0 * tilePadding) + tilePadding;
-        uv0.xy += uv0.zw * (inputOrigin - origin);
-    }
-    float2 centeredCoord = coord - origin - halfSize;
-    float clampedRadius = clamp(cornerRadius, 0.0, min(halfSize.x, halfSize.y));
-
-    float sd = sdRoundedRect(centeredCoord, halfSize, clampedRadius);
-    inset = -sd;
-    if (sd >= 0.0 || refractionHeight <= 0.01 || abs(refractionAmount) <= 0.001)
-    {
-        return InputTexture0.SampleLevel(InputSampler0, uv0.xy, 0.0);
-    }
-
-    float t = 1.0 - min(-sd / max(refractionHeight, 0.01), 1.0);
-    if (t <= 0.0)
-    {
-        return InputTexture0.SampleLevel(InputSampler0, uv0.xy, 0.0);
-    }
-
-    // Negative sign matches upstream Lens(-refractionAmount) inward convex magnification.
-    float d = -circleMap(t) * refractionAmount;
-    float gradRadius = min(max(clampedRadius * 1.5, refractionHeight), min(halfSize.x, halfSize.y));
-    float2 normal = gradSdRoundedRect(centeredCoord, halfSize, gradRadius);
-    if (depthEffect > 0.001)
-    {
-        float lenC = length(centeredCoord);
-        float2 radial = lenC > 1e-4 ? (centeredCoord / lenC) : float2(0.0, 0.0);
-        float radialFade = smoothstep(0.0, 4.0, lenC);
-        normal = safeNormalize(normal + (depthEffect * radialFade) * radial, normal);
-    }
-
-    float2 refractedCoord = coord + d * normal;
-    if (chromaticAberration <= 0.001)
-    {
-        return sampleAt(scenePos, uv0, refractedCoord);
-    }
-
-    float cornerFactor = (centeredCoord.x * centeredCoord.y) / max(halfSize.x * halfSize.y, 1.0);
-    float intensity = chromaticAberration * (0.35 + 0.35 * abs(cornerFactor));
-    float2 dispersedCoord = d * normal * intensity;
-
-    float4 red = sampleAt(scenePos, uv0, refractedCoord + dispersedCoord);
-    float4 orange = sampleAt(scenePos, uv0, refractedCoord + dispersedCoord * (2.0 / 3.0));
-    float4 yellow = sampleAt(scenePos, uv0, refractedCoord + dispersedCoord * (1.0 / 3.0));
-    float4 green = sampleAt(scenePos, uv0, refractedCoord);
-    float4 cyan = sampleAt(scenePos, uv0, refractedCoord - dispersedCoord * (1.0 / 3.0));
-    float4 blue = sampleAt(scenePos, uv0, refractedCoord - dispersedCoord * (2.0 / 3.0));
-    float4 purple = sampleAt(scenePos, uv0, refractedCoord - dispersedCoord);
-
-    float4 color = float4(0.0, 0.0, 0.0, 0.0);
-    color.r += red.r / 3.5;    color.a += red.a / 7.0;
-    color.r += orange.r / 3.5; color.g += orange.g / 7.0; color.a += orange.a / 7.0;
-    color.r += yellow.r / 3.5; color.g += yellow.g / 3.5; color.a += yellow.a / 7.0;
-    color.g += green.g / 3.5;  color.a += green.a / 7.0;
-    color.g += cyan.g / 3.5;   color.b += cyan.b / 3.0;   color.a += cyan.a / 7.0;
-    color.b += blue.b / 3.0;   color.a += blue.a / 7.0;
-    color.r += purple.r / 7.0; color.b += purple.b / 3.0; color.a += purple.a / 7.0;
-    color = saturate(color);
-    color.rgb = min(color.rgb, color.a);
     return color;
 }
 
 float4 main(
     float4 pos : SV_POSITION,
     float4 scenePos : SCENE_POSITION,
-    float4 uv0 : TEXCOORD0) : SV_TARGET
+    float4 uv0 : TEXCOORD0,
+    float4 uv1 : TEXCOORD1) : SV_TARGET
 {
-    float inset;
-    float4 color = refractScene(scenePos, uv0, inset);
-    // Controls and the calendar sample their parent's adjusted scene. Applying
-    // this twice would introduce visible seams at the edges of each control.
-    [branch] if (backdropTheme == 0) return color;
+    float2 local = scenePos.xy;
+    [branch] if (tilePadding > 0)
+    {
+        // Each packed output has a one-pixel gutter. The source tiles also
+        // include Gaussian support. Preserve fractional tile origins at all DPI.
+        float2 tile = floor(local / (size + 2));
+        float2 origin = tile * (size + 2) + 1;
+        local -= origin;
+        if (any(local < 0) || any(local >= size)) return 0;
+        float2 delta = tile * (size + 2 * tilePadding) + tilePadding - origin;
+        uv0.xy += uv0.zw * delta;
+        uv1.xy += uv1.zw * delta;
+    }
 
-    // Compress only the bright end behind white type (the dark end behind
-    // black type). Keep premultiplied alpha and preserve hue along the ray
-    // towards black or white. The shoulder is continuous with unit slope.
-    bool dark = backdropTheme < 0;
-    float3 delta = dark ? color.rgb : color.a - color.rgb;
-    float level = sqrt(dot(delta * delta, float3(0.2126, 0.7152, 0.0722)));
-    float excess = max(0.0, level - (dark ? 0.20 : 0.17) * color.a);
-    float shoulder = (dark ? 0.225 : 0.205) * color.a;
-    float amount = excess * excess / max(1e-6, level * (shoulder + excess));
-    // Leave a narrow, luminous bevel outside the reading area.
-    amount *= lerp(0.68, 1.0, smoothstep(0.0, max(1.0, refractionHeight * 0.30), inset));
-    color.rgb += (dark ? -amount : amount) * delta;
+    float2 halfSize = size * .5;
+    float2 p = local - halfSize;
+    float2 side = halfSize - abs(p);
+    float2 q = cornerRadius - side;
+    float inset = max(0, cornerRadius - length(max(q, 0)) - min(max(q.x, q.y), 0));
+    float edge = saturate(1 - inset / refractionHeight);
+    float reflection = 0;
+    float4 color;
+    [branch] if (edge > 0)
+    {
+        // Blend both face normals before normalization. Picking the nearest
+        // face here introduces a diagonal seam through the curved meniscus.
+        float reach = min(min(halfSize.x, halfSize.y), max(cornerRadius * 1.4, refractionHeight));
+        float2 slope = max(0, reach - side);
+        slope = sign(p) * slope * slope;
+        float2 normal = slope * rsqrt(max(dot(slope, slope), .0001));
+        float2 shift = normal * (refractionAmount * edge * edge * (.46 + .54 * edge));
+        float clarity = blur > 0 ? (.46 - .24 * blur) * edge * edge : 0;
+        color = sampleGlass(uv0, uv1, shift, clarity);
+        [branch] if (edge > .25)
+        {
+            float corner = 2 * abs(normal.x * normal.y);
+            float2 fringe = shift * (dispersion * (1 + .26 * corner));
+            float red = sampleGlass(uv0, uv1, shift + fringe, clarity).r;
+            float blue = sampleGlass(uv0, uv1, shift - fringe, clarity).b;
+            float weight = smoothstep(.25, .92, edge) * (.48 + .28 * strength) * (1 - .72 * blur);
+            color.rb = min(color.a, lerp(color.rb, float2(red, blue), weight));
+        }
+        float front = dot(normal, float2(-.60, -.80));
+        float glint = pow(saturate(front), 4) + .70 * pow(saturate(-front), 5);
+        float depth = inset / scale;
+        float lip = 1 - smoothstep(.25, 1.03, abs(depth - .62));
+        float illumination = saturate(.55 - dot(p / size, float2(.42, .76)));
+        // Suppress straight runs, preserving two opposing glints around the bends.
+        glint *= .42 + 1.16 * abs(normal.x * normal.y);
+        reflection = .035 * illumination * edge + .046 * edge * edge * glint
+                   + lip * (.048 + .54 * glint) + exp2(-depth * .88) * .060 * smoothstep(0,.35,edge);
+        reflection *= .86 * (.64 + .36 * strength);
+        if (backdropTheme == 0) reflection *= opacity;
+    }
+    else color = InputTexture0.SampleLevel(InputSampler0, uv0.xy, 0);
+
+    [branch] if (backdropTheme != 0)
+    {
+        // Work in premultiplied coordinates. The same continuous exposure
+        // curve applies all the way to the lip, once per captured scene.
+        const float3 luma = float3(.2126, .7152, .0722);
+        color.rgb = clamp(lerp(dot(color.rgb, luma).xxx, color.rgb, 1.055), 0, color.a);
+        bool dark = backdropTheme < 0;
+        float3 delta = dark ? color.rgb : color.a - color.rgb;
+        float level = sqrt(dot(delta * delta, luma));
+        float excess = max(0, level - (dark ? .20 : .17) * color.a);
+        float shoulder = (dark ? .225 : .205) * color.a;
+        float amount = excess * excess / max(1e-6, level * (shoulder + excess));
+        color.rgb += (dark ? -amount : amount) * delta;
+    }
+    color.rgb = lerp(color.rgb, color.aaa, saturate(reflection));
+    // Mix against the unwarped input once, so a nested lens sees exactly
+    // the same background as its surroundings at fractional opacity.
+    [branch] if (backdropTheme != 0 && opacity < 1)
+        color = lerp(InputTexture1.SampleLevel(InputSampler1, uv1.xy, 0), color, opacity);
     return color;
 }
 )";
@@ -360,7 +341,7 @@ float4 main(
                 return E_NOTIMPL;
             }
 
-            IFACEMETHODIMP_(UINT32) GetInputCount() const override { return 1; }
+            IFACEMETHODIMP_(UINT32) GetInputCount() const override { return 2; }
 
             IFACEMETHODIMP SetDrawInfo(_In_ ID2D1DrawInfo* info) override
             {
@@ -368,6 +349,8 @@ float4 main(
                 drawInfo = info;
                 const D2D1_INPUT_DESCRIPTION inputDesc{ D2D1_FILTER_MIN_MAG_MIP_LINEAR, 0 };
                 HRESULT hr = drawInfo->SetInputDescription(0, inputDesc);
+                if (FAILED(hr)) return hr;
+                hr = drawInfo->SetInputDescription(1, inputDesc);
                 if (FAILED(hr)) return hr;
                 hr = drawInfo->SetPixelShader(GuidLiquidLensShader, D2D1_PIXEL_OPTIONS_NONE);
                 if (FAILED(hr)) return hr;
@@ -380,10 +363,10 @@ float4 main(
                 _Out_writes_(inputRectsCount) D2D1_RECT_L* inputRects,
                 UINT32 inputRectsCount) const override
             {
-                if (inputRectsCount != 1 || !outputRect || !inputRects) return E_INVALIDARG;
+                if (inputRectsCount != 2 || !outputRect || !inputRects) return E_INVALIDARG;
                 // A tiled draw reads a larger input than its output. Always request
                 // the complete finite input, including per-cell Gaussian margins.
-                inputRects[0] = params.tilePadding > 0 ? GridRect(static_cast<LONG>(params.tilePadding)) :
+                inputRects[1] = inputRects[0] = params.tilePadding > 0 ? GridRect(static_cast<LONG>(params.tilePadding)) :
                     ExpandRectSafe(*outputRect, SampleMargin());
                 return S_OK;
             }
@@ -396,7 +379,7 @@ float4 main(
                 _Out_ D2D1_RECT_L* outputOpaqueSubRect) override
             {
                 UNREFERENCED_PARAMETER(inputOpaqueSubRects);
-                if (inputRectCount != 1 || !inputRects || !outputRect || !outputOpaqueSubRect) return E_INVALIDARG;
+                if (inputRectCount != 2 || !inputRects || !outputRect || !outputOpaqueSubRect) return E_INVALIDARG;
                 *outputRect = params.tilePadding > 0 ? GridRect(1) : inputRects[0];
                 *outputOpaqueSubRect = {};
                 return S_OK;
@@ -407,7 +390,7 @@ float4 main(
                 D2D1_RECT_L invalidInputRect,
                 _Out_ D2D1_RECT_L* invalidOutputRect) const override
             {
-                if (inputIndex != 0 || !invalidOutputRect) return E_INVALIDARG;
+                if (inputIndex >= 2 || !invalidOutputRect) return E_INVALIDARG;
                 *invalidOutputRect = params.tilePadding > 0 ? GridRect(1) :
                     ExpandRectSafe(invalidInputRect, SampleMargin());
                 return S_OK;
@@ -441,7 +424,7 @@ float4 main(
 
             LONG SampleMargin() const
             {
-                const float spread = RefractionSurface::Spread(params.refractionAmount, params.chromaticAberration);
+                const float spread = SampleSpread(params.refractionAmount, params.dispersion);
                 return static_cast<LONG>(std::ceil(std::max(spread, std::abs(params.refractionHeight)) + 4.f));
             }
 
@@ -558,12 +541,8 @@ float4 main(
         {
             stage = L"create-effects";
             winrt::check_hresult(context->CreateEffect(CLSID_D2D12DAffineTransform, &transform));
-            winrt::check_hresult(context->CreateEffect(CLSID_D2D1GaussianBlur, &gaussian));
             stage = L"create-lens";
             CreateLensEffect(context, lens, stage);
-            stage = L"connect-effects";
-            winrt::check_hresult(gaussian->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD));
-            lens->SetInputEffect(0, gaussian.Get());
         }
     }
 
@@ -582,9 +561,10 @@ float4 main(
         winrt::check_hresult(surface.LastResult());
     }
 
-    float RefractionSurface::Spread(float amount, float dispersion)
+    int RefractionSurface::SamplingMargin(float scale)
     {
-        return std::abs(amount) * (1.f + std::max(0.f, dispersion) * .7f);
+        // Use a stable maximum so dragging a slider never restarts capture.
+        return static_cast<int>(std::ceil((3 * MaxBlurDip + SampleSpread(TravelDip(1), Fringe(1))) * scale + 4));
     }
 
     bool RefractionSurface::RenderCells(Graphics& graphics,
@@ -599,25 +579,13 @@ float4 main(
                 !(grid.scale > 0 && grid.scale <= 8192))
                 winrt::throw_hresult(E_INVALIDARG);
 
-            const float half = .5f * (std::min)(grid.width, grid.height);
-            const float blur = .75f * grid.scale;
-            LensParams params{};
-            params.width = static_cast<float>(grid.width);
-            params.height = static_cast<float>(grid.height);
-            params.cornerRadius = std::clamp(grid.radius, 0.f, half);
-            params.refractionHeight = std::clamp(4.f * grid.scale, .01f, half);
-            params.refractionAmount = 8.f * grid.scale;
-            params.depthEffect = .5f;
-            params.chromaticAberration = .65f;
+            auto params = Lens(static_cast<float>(grid.width), static_cast<float>(grid.height),
+                grid.radius, grid.scale, grid.optics, 0);
             params.columns = grid.Columns();
             params.rows = grid.Rows();
-
-            // Each normal component points outwards, and all seven taps move
-            // inwards. A tap can only leave the tile across the *opposite*
-            // edge, at least half a cell away. Keep the entire overshoot,
-            // Gaussian support and filter guard, even on fractional DPI.
-            const float spread = Spread(params.refractionAmount, params.chromaticAberration);
-            const int padding = static_cast<int>(std::ceil(3.f * blur + std::max(0.f, spread - half) + 4.f));
+            // All taps move inward by less than the half extent. Two pixels
+            // cover bilinear filtering plus fractional placement at any DPI.
+            constexpr int padding = 2;
             params.tilePadding = static_cast<float>(padding);
             const int strideX = grid.width + 2 * padding, strideY = grid.height + 2 * padding;
             if (strideX > 8192 / params.columns || strideY > 8192 / params.rows)
@@ -626,7 +594,7 @@ float4 main(
             const int width = (grid.width + 2) * params.columns, height = (grid.height + 2) * params.rows;
             // A calendar's capacity only changes with layout/DPI, never with
             // hover. Do not retain a high-DPI allocation after a downscale.
-            if (colorMatrix || surface.Width() > width || surface.Height() > height) Release();
+            if (surface.Width() > width || surface.Height() > height) Release();
             auto* context = graphics.ResourceContext();
             EnsureEffects(context);
             stage = L"cell-input";
@@ -656,22 +624,19 @@ float4 main(
                     else
                     {
                         // At a parent edge preserve the individual lens's
-                        // transparent out-of-bounds samples before tinting.
+                        // transparent out-of-bounds samples.
                         winrt::check_hresult(transform->SetValue(D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX,
                             D2D1::Matrix3x2F::Translation(-origin.x, -origin.y)));
                         context->DrawImage(transform.Get(), D2D1::Point2F(tile.x - padding, tile.y - padding), area);
                     }
                 }
-                auto tint = graphics.Brush(context, GlassTint(grid.dark));
-                context->FillRectangle(D2D1::RectF(0, 0, static_cast<float>(inputWidth),
-                    static_cast<float>(inputHeight)), tint.Get());
                 winrt::check_hresult(draw.End());
             }
             transform->SetInput(0, nullptr);
             stage = L"cell-lenses";
-            // Controls have unit vibrancy. Skip their identity colour matrix.
-            gaussian->SetInput(0, input.Get(), TRUE);
-            winrt::check_hresult(gaussian->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, blur));
+            boundSigma = -1.f;
+            lens->SetInput(0, input.Get(), TRUE);
+            lens->SetInput(1, input.Get(), TRUE);
             DrawLens(context, lens.Get(), params, scene, width, height, stage);
             Upload(device, width, height);
             result = S_OK;
@@ -687,29 +652,16 @@ float4 main(
     bool RefractionSurface::Render(Graphics& graphics,
         const winrt::Windows::UI::Composition::CompositionGraphicsDevice& device,
         ID2D1Image* source, const D2D1_MATRIX_3X2_F& sourceToLocal,
-        int width, int height, float radius, float lensHeight, float lensAmount,
-        float blur, float scale, bool dark, const GlassControl* control,
-        float depthEffect, float chromaticAberration)
+        int width, int height, float radius, float scale, bool dark, GlassOptics optics,
+        const GlassControl* control)
     {
         try
         {
             stage = L"validate";
             if (!source || width < 2 || height < 2 || width > 8192 || height > 8192)
                 winrt::throw_hresult(E_INVALIDARG);
-            const float minDim = static_cast<float>((std::min)(width, height));
-            radius = std::clamp(radius, 0.f, minDim / 2.f);
-            lensHeight = std::clamp(lensHeight, .01f, minDim / 2.f);
-            if (!control) lensAmount = std::clamp(lensAmount, 0.f, minDim * 0.45f);
             auto* context = graphics.ResourceContext();
             EnsureEffects(context);
-            if (!colorMatrix)
-            {
-                stage = L"create-color-matrix";
-                winrt::check_hresult(context->CreateEffect(CLSID_D2D1ColorMatrix, &colorMatrix));
-                winrt::check_hresult(colorMatrix->SetValue(D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT, TRUE));
-                colorMatrix->SetInputEffect(0, transform.Get());
-                gaussian->SetInputEffect(0, colorMatrix.Get());
-            }
             stage = L"source-transform";
             if (control) transform->SetInput(0, source, TRUE);
             else
@@ -730,7 +682,7 @@ float4 main(
             if (control)
             {
                 stage = L"control-input";
-                const int padding = static_cast<int>(std::ceil(3 * blur + Spread(lensAmount, chromaticAberration) + 4));
+                constexpr int padding = 2;
                 EnsureBitmap(context, input, width + 2 * padding, height + 2 * padding);
                 {
                     TargetDraw draw(context, input.Get());
@@ -740,9 +692,6 @@ float4 main(
                     const auto area = D2D1::RectF(-static_cast<float>(padding), -static_cast<float>(padding),
                         static_cast<float>(width + padding), static_cast<float>(height + padding));
                     context->DrawImage(transform.Get(), D2D1::Point2F(0, 0), area);
-                    auto tint = graphics.Brush(context, GlassTint(dark));
-                    context->FillRectangle(D2D1::RectF(0, 0, static_cast<float>(width + 2 * padding),
-                        static_cast<float>(height + 2 * padding)), tint.Get());
                     if (control->track.bottom > control->track.top)
                     {
                         auto rail = control->track;
@@ -765,33 +714,31 @@ float4 main(
                 winrt::check_hresult(transform->SetValue(D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX,
                     D2D1::Matrix3x2F::Translation(-static_cast<float>(padding), -static_cast<float>(padding))));
             }
-            stage = L"color-matrix";
-            // D2D's Saturation property accepts only [0, 1]. A colour matrix
-            // supports the upstream 1.5x saturation without rejecting the frame.
-            const float vibrancy = control ? 1.f : 1.5f;
-            const float inverse = 1.f - vibrancy;
-            const float r = .2126f * inverse, g = .7152f * inverse, b = .0722f * inverse;
-            const auto matrix = D2D1::Matrix5x4F(
-                r + vibrancy, r, r, 0,
-                g, g + vibrancy, g, 0,
-                b, b, b + vibrancy, 0,
-                0, 0, 0, 1,
-                0, 0, 0, 0);
-            winrt::check_hresult(colorMatrix->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX, matrix));
+            const float interaction = control ? (control->pressed ? 1.f : .4f * std::clamp(control->hover, 0.f, 1.f)) : 0.f;
+            const auto params = Lens(static_cast<float>(width), static_cast<float>(height),
+                radius, scale, optics, control ? 0 : (dark ? -1 : 1), interaction);
             stage = L"blur";
-            winrt::check_hresult(gaussian->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, blur));
-
-            LensParams params{};
-            params.width = static_cast<float>(width);
-            params.height = static_cast<float>(height);
-            params.offsetX = 0.f;
-            params.offsetY = 0.f;
-            params.cornerRadius = radius;
-            params.refractionHeight = lensHeight;
-            params.refractionAmount = lensAmount;
-            params.depthEffect = depthEffect;
-            params.chromaticAberration = chromaticAberration;
-            params.backdropTheme = control ? 0 : (dark ? -1 : 1);
+            // Both inputs have the same scene coordinates. The unfiltered
+            // path also handles 0% and nested lenses without a Gaussian pass.
+            const float sigma = MaxBlurDip * params.blur * scale;
+            if (sigma != boundSigma)
+            {
+                if (sigma > 0)
+                {
+                    if (!gaussian)
+                    {
+                        winrt::check_hresult(context->CreateEffect(CLSID_D2D1GaussianBlur, &gaussian));
+                        winrt::check_hresult(gaussian->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD));
+                        gaussian->SetInputEffect(0, transform.Get());
+                    }
+                    winrt::check_hresult(gaussian->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, sigma));
+                }
+                // New pixels invalidate the source transform without rewiring
+                // either branch of the graph on every wallpaper frame.
+                lens->SetInputEffect(0, sigma > 0 ? gaussian.Get() : transform.Get());
+                lens->SetInputEffect(1, transform.Get());
+                boundSigma = sigma;
+            }
             DrawLens(context, lens.Get(), params, scene, width, height, stage);
             Upload(device, width, height);
             result = S_OK;
@@ -829,7 +776,8 @@ float4 main(
     void RefractionSurface::Release()
     {
         brush = nullptr; bound = nullptr; surface.Release();
-        border.Reset(); transform.Reset(); colorMatrix.Reset(); gaussian.Reset(); lens.Reset();
+        border.Reset(); transform.Reset(); gaussian.Reset(); lens.Reset();
+        boundSigma = -1.f;
         scene.Reset(); input.Reset();
     }
 }

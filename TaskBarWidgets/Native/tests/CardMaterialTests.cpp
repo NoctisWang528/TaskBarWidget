@@ -40,6 +40,8 @@ namespace
             JsonObject config;
             config.Insert(L"material", JsonValue::CreateStringValue(id));
             config.Insert(L"glassBlur", JsonValue::CreateNumberValue(blur));
+            config.Insert(L"glassStrength", JsonValue::CreateNumberValue(1 - blur));
+            config.Insert(L"glassOpacity", JsonValue::CreateNumberValue(.57));
             config.Insert(L"revision", JsonValue::CreateNumberValue(static_cast<double>(++revision)));
             JsonObject payload; payload.Insert(L"quickCards", config);
             JsonObject frame;
@@ -51,7 +53,9 @@ namespace
             Protocol::Changes changes;
             RequireMaterial(message.hasPayload && Protocol::ApplySnapshot(snapshot, message.payloadJson, changes) &&
                 changes.config && snapshot.config.revision == revision &&
-                std::wstring(IdOf(snapshot.config.material.kind)) == id && snapshot.config.material.glassBlur == blur,
+                std::wstring(IdOf(snapshot.config.material.kind)) == id && snapshot.config.material.glassBlur == blur &&
+                std::abs(snapshot.config.material.glassStrength - (1 - blur)) < 1e-6 &&
+                std::abs(snapshot.config.material.glassOpacity - .57) < 1e-6,
                 "serialized material/blur/revision must reach the native snapshot");
             for (auto oldRevision : { revision, revision - 1 })
             {
@@ -82,8 +86,9 @@ namespace
             std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity() })
         {
             MaterialSettings settings;
-            settings.Set(L"LiquidGlass", invalid);
-            RequireMaterial(settings.kind == MaterialKind::LiquidGlass && settings.glassBlur == .35,
+            settings.Set(L"LiquidGlass", invalid, invalid, invalid);
+            RequireMaterial(settings.kind == MaterialKind::LiquidGlass && settings.glassBlur == .35 &&
+                settings.glassStrength == .70 && settings.glassOpacity == 1,
                 "non-finite material blur must use the default");
         }
         Protocol::ResetRevisions(snapshot);
@@ -91,51 +96,54 @@ namespace
         RequireMaterial(Protocol::ApplySnapshot(snapshot,
             LR"({"quickCards":{"revision":0,"material":"LiquidGlass","glassBlur":1}})", restarted) &&
             restarted.config && snapshot.config.revision == 0 && snapshot.config.material.kind == MaterialKind::LiquidGlass &&
-            snapshot.config.material.glassBlur == 1, "backend restart must accept material revision zero");
+            snapshot.config.material.glassBlur == 1 && snapshot.config.material.glassStrength == .70 &&
+            snapshot.config.material.glassOpacity == 1, "backend restart must accept material revision zero");
     }
 
-    void CheckGlassGraph(Graphics& graphics, const Compositor& compositor, const CompositionGraphicsDevice& device)
+    void CheckGlassGraph(const Compositor& compositor)
     {
         // Deliberately bypass EffectsEnabled: disabled desktop transparency must
-        // not hide an unsupported effect factory or failed mask construction.
+        // not hide an unsupported effect factory or failed fallback creation.
         LiquidGlassBrush glass;
         ContainerVisual cachedVisual{ nullptr };
         CompositionBrush cachedBlur{ nullptr };
         for (bool dark : { false, true })
         for (float scale : { 1.f, 1.25f, 2.f })
         {
-            const bool created = glass.Update(graphics, compositor, device, 384 * scale, 248 * scale, scale, .35, dark);
+            const bool created = glass.Update(compositor, 384 * scale, 248 * scale, scale, {}, dark);
             if (!created) std::wcerr << L"Glass: " << glass.Diagnostic() << std::endl;
-            RequireMaterialResult(created, glass.LastResult(), "create real glass factory and masks");
+            RequireMaterialResult(created, glass.LastResult(), "create real glass factory and fallback");
             const auto brush = glass.Brush();
-            const auto rim = glass.Rim();
             const auto visual = glass.Visual();
-            RequireMaterial(brush && rim && visual, "successful material must expose its visual, blur and rim");
+            RequireMaterial(brush && visual, "successful material must expose its visual, blur and rim");
             if (cachedVisual)
                 RequireMaterial(visual == cachedVisual && brush == cachedBlur,
                     "theme/DPI changes must retain the material visual and base Gaussian");
             cachedVisual = visual; cachedBlur = brush;
-            std::vector<SpriteVisual> layers;
-            for (const auto& child : visual.Children()) layers.push_back(child.as<SpriteVisual>());
-            RequireMaterial(layers.size() == 2 && layers.front().Brush() == brush &&
-                layers.back().Brush().try_as<CompositionMaskBrush>(),
-                "material must contain only the base blur and theme tint");
+            std::vector<Visual> layers;
+            for (const auto& child : visual.Children()) layers.push_back(child);
+            RequireMaterial(layers.size() == 2 && layers.front().as<SpriteVisual>().Brush() == brush &&
+                layers.back().try_as<ShapeVisual>(), "base blur and a single vector fallback");
+            const auto fallback = layers.back().as<ShapeVisual>();
+            const auto shape = fallback.Shapes().GetAt(0).as<CompositionSpriteShape>();
+            for (auto stop : shape.StrokeBrush().as<CompositionLinearGradientBrush>().ColorStops())
+            {
+                const auto c = stop.Color();
+                RequireMaterial(c.R == 255 && c.G == 255 && c.B == 255, "fallback has white-only reflections");
+            }
             const auto effect = brush.as<CompositionEffectBrush>();
+            const auto outline = shape.Geometry().as<CompositionRoundedRectangleGeometry>();
             RequireMaterial(bool(effect.GetSourceParameter(L"Backdrop").try_as<CompositionBackdropBrush>()),
                 "base Gaussian must sample a raw backdrop, never an effect brush");
-            const auto mask = layers.back().Brush().as<CompositionMaskBrush>().Mask().as<CompositionNineGridBrush>();
-            const auto surface = mask.Source().as<CompositionSurfaceBrush>();
-            RequireMaterial(surface.Surface() != nullptr && surface.Stretch() == CompositionStretch::Fill,
-                "theme mask must cover the card rather than show a centered source-size box");
-            const auto rimSource = rim.as<CompositionNineGridBrush>().Source().as<CompositionSurfaceBrush>();
-            RequireMaterial(rimSource.Surface() != nullptr && rimSource.Stretch() == CompositionStretch::Fill,
-                "rim must stretch its real surface across the full card");
             for (double blur : { 0., 1., .35, 0., 1. })
             {
-                const bool updated = glass.Update(graphics, compositor, device, 416 * scale, 310 * scale, scale, blur, dark);
+                const bool updated = glass.Update(compositor, 416 * scale, 310 * scale, scale, {MaterialKind::LiquidGlass, blur}, dark);
                 RequireMaterialResult(updated, glass.LastResult(), "repeat/resize glass graph");
-                RequireMaterial(glass.Visual() == visual && glass.Brush() == brush && glass.Rim() == rim,
-                    "blur and size updates must reuse the graph brush and DPI/theme masks");
+                RequireMaterial(glass.Visual() == visual && glass.Brush() == brush,
+                    "blur and size updates must reuse the graph brush and fallback geometry");
+                RequireMaterial(std::abs(outline.Size().x + shape.StrokeThickness() - 416 * scale) < .01f &&
+                    std::abs(outline.Size().y + shape.StrokeThickness() - 310 * scale) < .01f,
+                    "fallback outline follows the complete card after resize");
                 int layerIndex = 0;
                 for (const auto& child : visual.Children())
                 {
@@ -151,8 +159,8 @@ namespace
             }
         }
         glass.Release();
-        RequireMaterial(!glass.Visual() && !glass.Brush() && !glass.Rim(), "release must detach glass resources");
-        const bool recreated = glass.Update(graphics, compositor, device, 384, 248, 1, .35, true);
+        RequireMaterial(!glass.Visual() && !glass.Brush(), "release must detach glass resources");
+        const bool recreated = glass.Update(compositor, 384, 248, 1, {}, true);
         RequireMaterialResult(recreated, glass.LastResult(), "recreate released graph");
     }
 
@@ -253,7 +261,7 @@ namespace
     {
         const auto& first = cells.front();
         CellLensGrid grid;
-        grid.scale = scale; grid.dark = dark;
+        grid.scale = scale;
         grid.width = static_cast<int>(std::ceil((first.bounds.right - first.bounds.left) * scale));
         grid.height = static_cast<int>(std::ceil((first.bounds.bottom - first.bounds.top) * scale));
         grid.radius = first.radius * scale;
@@ -272,7 +280,7 @@ namespace
             const auto p = grid.origins[index];
             const bool rendered = reference.Render(graphics, device, source,
                 D2D1::Matrix3x2F::Translation(-p.x, -p.y), grid.width, grid.height,
-                grid.radius, 4.f * scale, 8.f * scale, .75f * scale, scale, dark, &cells[index], .5f, .65f);
+                grid.radius, scale, dark, grid.optics, &cells[index]);
             RequireMaterialResult(rendered, reference.LastResult(), "render reference cell");
             const auto original = ReadCellPixels(graphics.ResourceContext(), reference.Scene());
             RequireMaterial(original[(grid.height / 2 * grid.width + grid.width / 2) * 4 + 3] >= 250,
@@ -394,7 +402,7 @@ namespace
             const auto brush = [&](size_t i) { return lenses[i].Brush().as<CompositionSurfaceBrush>(); };
             const auto shared = brush(0).Surface();
             const auto rim = rims[0].StrokeBrush().as<CompositionLinearGradientBrush>();
-            RequireMaterial(shared && rim.ColorStops().GetAt(1).Color().R == 0 &&
+            RequireMaterial(shared && rim.ColorStops().GetAt(1).Color().R == 255 && rims[0].StrokeThickness() == 0 &&
                 panels[0].ImplicitAnimations(), "light rim and motion must be active");
             for (size_t i = 0; i < cells.size(); ++i)
             {
@@ -535,8 +543,8 @@ namespace
             auto cropped = frame(region);
             for (const double amount : {0., .35, 1.})
             {
-                RequireMaterial(glass.Update(graphics, compositor, device, 384 * scale, 234 * scale,
-                    scale, amount, false), "configure glass sampling radius");
+                RequireMaterial(glass.Update(compositor, 384 * scale, 234 * scale,
+                    scale, {MaterialKind::LiquidGlass, amount}, false), "configure glass sampling radius");
                 const auto render = [&](BackdropFrame& f) {
                     f.serial = ++serial;
                     RequireMaterial(glass.RenderBackdrop(graphics, compositor, device, f, card), "sample glass source");
@@ -580,7 +588,7 @@ namespace
         // Reuse the same frame serial. A theme switch alone must invalidate the result.
         for (bool dark : {true, false})
         {
-            RequireMaterial(glass.Update(graphics, compositor, device, width, height, 1.f, 0., dark) &&
+            RequireMaterial(glass.Update(compositor, width, height, 1.f, {MaterialKind::LiquidGlass, 0.}, dark) &&
                 glass.RenderBackdrop(graphics, compositor, device, frame, frame.screenBounds),
                 "render contrasting themes on a static source");
             const auto scene = ReadCellPixels(context, glass.Scene());
@@ -599,8 +607,13 @@ namespace
             const int low = sample(0)[1], high = sample(6)[1];
             RequireMaterial(dark ? low <= 1 && high >= 80 && high <= 100 : low >= 165 && low <= 185 && high >= 254,
                 "protect text from the opposite backdrop extreme without flattening both ends");
-            RequireMaterial(dark ? sample(6, 1)[1] > high + 10 : sample(0, 1)[1] < low - 10,
-                "preserve reflections along the narrow bevel outside the reading area");
+            // White reflections can lift either theme. The reading adjustment
+            // must never introduce a dark band on the way to the rim.
+            const int patch = dark ? 6 : 0;
+            const int body = dark ? high : low;
+            RequireMaterial(sample(patch, 0)[1] > body + 3, "the lip reflects light in both themes");
+            for (int y = 1; y <= 22; ++y)
+                RequireMaterial(sample(patch, y)[1] >= body - 1, "no dark inner edge");
             for (int i = 0; i < 8; ++i)
             {
                 const auto p = sample(i, 120);
@@ -611,16 +624,41 @@ namespace
                         "a translucent backdrop uses the same shoulder as an opaque one");
             }
 
-            // A lens over a uniform patch may add only the normal glass tint.
+            // A child must not reapply exposure, vibrancy or the fallback tint.
             const float x = dark ? 406.f : 22.f;
-            CellLensGrid grid{20, 20, 4.f, 1.f, dark, {{x, 70.f}}};
+            CellLensGrid grid{20, 20, 4.f, 1.f, {{x, 70.f}}};
             RefractionSurface atlas;
             RequireMaterial(atlas.RenderCells(graphics, device, glass.Scene(), grid), "render a nested lens");
             const auto nested = ReadCellPixels(context, atlas.Scene());
             const int center = nested[(11 * 22 + 11) * 4 + 1];
             const int parent = dark ? high : low;
-            RequireMaterial(std::abs(center - (parent + (255 - parent) * GlassTint(dark).a)) <= 1.5f,
+            RequireMaterial(std::abs(center - parent) <= 1,
                 "nested glass must not apply the reading adjustment twice");
+
+            MaterialSettings material{MaterialKind::LiquidGlass, 0., .7, .5};
+            const auto render = [&] {
+                RequireMaterial(glass.Update(compositor, width, height, 1.f, material, dark) &&
+                    !glass.Scene() && glass.RenderBackdrop(graphics, compositor, device, frame, frame.screenBounds),
+                    "a new style cannot expose stale pixels to children");
+            };
+            render();
+            const auto mixed = ReadCellPixels(context, glass.Scene());
+            const int expected = (parent + (dark ? 255 : 0)) / 2;
+            RequireMaterial(std::abs(mixed[(width * 80 + patch * 64 + 32) * 4 + 1] - expected) <= 1 &&
+                glass.Visual().Opacity() == 1, "opacity blends the source exactly once");
+            grid.optics.opacity = .5f;
+            RequireMaterial(atlas.RenderCells(graphics, device, glass.Scene(), grid), "half-opacity nested lens");
+            const auto half = ReadCellPixels(context, atlas.Scene());
+            RequireMaterial(std::abs(half[(11 * 22 + 11) * 4 + 1] - expected) <= 1, "no double-mixing under controls");
+            const auto count = glass.RenderedFrames();
+            material.glassOpacity = 0;
+            render();
+            RequireMaterial(!glass.LiveActive() && !glass.Scene() && glass.Visual().Opacity() == 0 &&
+                count == glass.RenderedFrames(), "invisible glass neither renders nor holds a live scene");
+            material.glassOpacity = 1;
+            render();
+            RequireMaterial(glass.RenderedFrames() == count + 1 && ReadCellPixels(context, glass.Scene()) == scene,
+                "restoring opacity with a stationary wallpaper restores the exact image");
         }
     }
 
@@ -651,7 +689,7 @@ namespace
         RequireMaterialResult(SUCCEEDED(hr), hr, "create monochrome checkerboard backdrop");
 
         LiquidGlassBrush glass;
-        RequireMaterialResult(glass.Update(graphics, compositor, device, width, height, 1.f, 0., true),
+        RequireMaterialResult(glass.Update(compositor, width, height, 1.f, {MaterialKind::LiquidGlass, 0.}, true),
             glass.LastResult(), "prepare glass for live refraction check");
         RequireMaterial(!glass.LiveActive() && glass.RenderedFrames() == 0,
             "fresh glass must report fallback until a desktop frame renders");
@@ -715,6 +753,50 @@ namespace
             glass.LastResult(), "re-render live refraction after fallback");
         RequireMaterial(glass.LiveActive() && glass.RenderedFrames() == 2,
             "re-entering live refraction must increment rendered frame counter");
+
+        // The input is stationary. Strength changes only the bevel; the full
+        // resolution interior at zero blur retains a one-pixel discontinuity.
+        const auto render = [&](double strength, double blur) {
+            RequireMaterial(glass.Update(compositor, width, height, 1.f,
+                {MaterialKind::LiquidGlass, blur, strength}, true) &&
+                glass.RenderBackdrop(graphics, compositor, device, frame, frame.screenBounds),
+                "render optics on a stationary frame");
+            return ReadCellPixels(context, glass.Scene());
+        };
+        const auto soft = render(0, 0);
+        const auto strong = render(1, 0);
+        const auto hazy = render(1, 1);
+        const auto contrast = [&](const auto& pixels) {
+            const auto i = (104 * width + 192) * 4;
+            return std::abs(int(pixels[i]) - pixels[i - 4]);
+        };
+        RequireMaterial(contrast(strong) > 50 && contrast(hazy) < 4, "zero bypasses Gaussian, full blur filters the interior");
+        for (int y = 20; y < height - 20; ++y)
+            RequireMaterial(std::memcmp(soft.data() + (y * width + 20) * 4, strong.data() + (y * width + 20) * 4,
+                (width - 40) * 4) == 0, "strength never tints or blurs the reading area");
+        RequireMaterial(soft != strong, "strength must refresh the optical band");
+        const auto count = glass.RenderedFrames();
+        RequireMaterial(render(1, 1) == hazy && glass.RenderedFrames() == count, "identical optics reuse the GPU scene");
+
+        // Keep the Gaussian and both inputs bound. Only the frame changes.
+        // A uniform field isolates the angular response from the wallpaper.
+        std::fill(sourcePixels.begin(), sourcePixels.end(), 64);
+        for (size_t i = 3; i < sourcePixels.size(); i += 4) sourcePixels[i] = 255;
+        winrt::check_hresult(source->CopyFromMemory(nullptr, sourcePixels.data(), width * 4));
+        ++frame.serial;
+        const auto field = render(1, 1);
+        const auto gray = [&](int x, int y) { return int(field[(y * width + x) * 4 + 1]); };
+        const auto body = gray(width / 2, height / 2);
+        RequireMaterial(field != hazy && glass.RenderedFrames() == count + 1 && body > 50 && body <= 64,
+            "a changing wallpaper must refresh through the cached Gaussian");
+        const int upper = gray(2, 2), lower = gray(width - 3, height - 3);
+        RequireMaterial(upper > lower && lower > gray(width - 3, 2) + 20 && lower > gray(2, height - 3) + 20 &&
+            upper > gray(width / 2, 0) + 20 && lower > gray(width / 2, height - 1) + 20,
+            "white glints must peak on opposing corners rather than form a uniform outline");
+        for (int i = 0; i < 24; ++i)
+            RequireMaterial(gray(width / 2, i) >= body - 1 && gray(width / 2, height - 1 - i) >= body - 1 &&
+                gray(i, height / 2) >= body - 1 && gray(width - 1 - i, height / 2) >= body - 1,
+                "all four edges preserve the interior brightness beneath the reflection");
     }
 
     struct MaterialServices : CardHostServices
@@ -844,7 +926,7 @@ void TestCardMaterials(Cards::CardEnvironment environment, const Cards::Snapshot
     {
         std::cout << "Material protocol and graph checks" << std::endl;
         CheckMaterialProtocol();
-        CheckGlassGraph(*environment.graphics, environment.compositor, environment.device);
+        CheckGlassGraph(environment.compositor);
         CheckGlassControlGraph(*environment.graphics, environment.compositor, environment.device);
         CheckGlassReadingContrast(*environment.graphics, environment.compositor, environment.device);
         CheckGlassRefraction(*environment.graphics, environment.compositor, environment.device);

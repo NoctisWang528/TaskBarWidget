@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Json;
 using TaskbarLyrics.App;
 using Xunit;
 
@@ -18,7 +19,12 @@ public sealed class FactoryDefaultsTests
             Assert.True(File.Exists(path));
 
             var seeded = File.ReadAllBytes(path);
-            Assert.True(seeded.Length > 0);
+            using var document = JsonDocument.Parse(seeded);
+            var defaults = document.RootElement;
+            Assert.Equal("Mica", defaults.GetProperty("CardMaterial").GetString());
+            Assert.Equal(0.35, defaults.GetProperty("CardGlassBlur").GetDouble());
+            Assert.Equal(0.70, defaults.GetProperty("CardGlassStrength").GetDouble());
+            Assert.Equal(1.0, defaults.GetProperty("CardGlassOpacity").GetDouble());
 
             File.WriteAllText(path, "{\"FontSize\":42}");
             Assert.False(FactoryDefaults.EnsureSeeded(path));

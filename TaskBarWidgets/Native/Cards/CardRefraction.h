@@ -1,5 +1,6 @@
 #pragma once
 #include "CardGraphics.h"
+#include "CardTypes.h"
 
 #include <algorithm>
 
@@ -7,14 +8,24 @@ namespace Cards
 {
     struct GlassControl;
 
+    // The backdrop is corrected once. Child lenses inherit that scene, so
+    // they share its strength but need no additional Gaussian or exposure.
+    struct GlassOptics
+    {
+        float strength{static_cast<float>(MaterialSettings{}.glassStrength)};
+        float blur{static_cast<float>(MaterialSettings{}.glassBlur)};
+        float opacity{static_cast<float>(MaterialSettings{}.glassOpacity)};
+        bool operator==(const GlassOptics&) const = default;
+    };
+
     // Equal, resting cells share a padded optical input and one compact
     // output. Origins stay in physical pixels, including fractional DPI phase.
     struct CellLensGrid
     {
         int width{}, height{};
         float radius{}, scale{};
-        bool dark{};
         std::vector<D2D1_POINT_2F> origins;
+        GlassOptics optics;
 
         int Columns() const { return static_cast<int>((origins.size() + 6) / 7); }
         int Rows() const { return (std::min)(7, static_cast<int>(origins.size())); }
@@ -30,14 +41,14 @@ namespace Cards
     class RefractionSurface
     {
     public:
-        // Maximum displacement across the seven spectral samples, in source pixels.
-        static float Spread(float amount, float dispersion);
+        // Three Gaussian sigmas plus the outermost spectral tap at full strength.
+        static constexpr float MaxBlurDip = 24.f;
+        static int SamplingMargin(float scale);
         bool Render(Graphics& graphics,
             const winrt::Windows::UI::Composition::CompositionGraphicsDevice& device,
             ID2D1Image* source, const D2D1_MATRIX_3X2_F& sourceToLocal,
-            int width, int height, float radius, float lensHeight, float lensAmount,
-            float blur, float scale, bool dark, const GlassControl* control = nullptr,
-            float depthEffect = 0.f, float chromaticAberration = 0.f);
+            int width, int height, float radius, float scale, bool dark,
+            GlassOptics optics, const GlassControl* control = nullptr);
         bool RenderCells(Graphics& graphics,
             const winrt::Windows::UI::Composition::CompositionGraphicsDevice& device,
             ID2D1Bitmap1* source, const CellLensGrid& grid);
@@ -59,7 +70,9 @@ namespace Cards
         SurfaceHandle bound{nullptr};
         winrt::Windows::UI::Composition::CompositionSurfaceBrush brush{nullptr};
         Microsoft::WRL::ComPtr<ID2D1Bitmap1> scene, input;
-        Microsoft::WRL::ComPtr<ID2D1Effect> border, transform, colorMatrix, gaussian, lens;
+        Microsoft::WRL::ComPtr<ID2D1Effect> border, transform, gaussian, lens;
+        // Negative when the lens is new or bound directly to the calendar atlas.
+        float boundSigma{-1.f};
         HRESULT result{S_OK};
         const wchar_t* stage{L"inactive"};
     };

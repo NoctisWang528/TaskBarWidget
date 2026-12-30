@@ -31,6 +31,8 @@ public sealed class WinUiServiceAdapterTests
                 ShowLyricTranslation = true,
                 CardMaterial = "LiquidGlass",
                 CardGlassBlur = 0.62,
+                CardGlassStrength = 0.54,
+                CardGlassOpacity = 0.87,
                 CardMicaVivid = false,
                 CardMicaTintOpacity = 0.08,
                 CardMicaLuminosityOpacity = 0.30,
@@ -39,6 +41,8 @@ public sealed class WinUiServiceAdapterTests
             });
             Assert.Equal("LiquidGlass", payload.GetProperty("cardMaterial").GetString());
             Assert.Equal(0.62, payload.GetProperty("cardGlassBlur").GetDouble());
+            Assert.Equal(0.54, payload.GetProperty("cardGlassStrength").GetDouble());
+            Assert.Equal(0.87, payload.GetProperty("cardGlassOpacity").GetDouble());
             Assert.True(payload.GetProperty("showLyricTranslation").GetBoolean());
             Assert.False(payload.GetProperty("cardMicaVivid").GetBoolean());
             Assert.Equal(0.08, payload.GetProperty("cardMicaTintOpacity").GetDouble());
@@ -56,6 +60,8 @@ public sealed class WinUiServiceAdapterTests
                 showLyricTranslation = true,
                 cardMaterial = "Solid",
                 cardGlassBlur = 0.78,
+                cardGlassStrength = 0.33,
+                cardGlassOpacity = 0.0,
                 cardMicaVivid = false,
                 cardMicaTintOpacity = 0.12,
                 cardMicaLuminosityOpacity = 0.34
@@ -63,6 +69,8 @@ public sealed class WinUiServiceAdapterTests
             var applied = service.ApplyServiceSettings(new AppSettings(), patch);
             Assert.Equal("Solid", applied.GetProperty("cardMaterial").GetString());
             Assert.Equal(0.78, applied.GetProperty("cardGlassBlur").GetDouble());
+            Assert.Equal(0.33, applied.GetProperty("cardGlassStrength").GetDouble());
+            Assert.Equal(0.0, applied.GetProperty("cardGlassOpacity").GetDouble());
             Assert.False(applied.GetProperty("cardMicaVivid").GetBoolean());
             Assert.Equal(0.12, applied.GetProperty("cardMicaTintOpacity").GetDouble());
             Assert.Equal(0.34, applied.GetProperty("cardMicaLuminosityOpacity").GetDouble());
@@ -71,6 +79,8 @@ public sealed class WinUiServiceAdapterTests
             Assert.True(saved.ShowLyricTranslation);
             Assert.Equal("Solid", saved.CardMaterial);
             Assert.Equal(0.78, saved.CardGlassBlur);
+            Assert.Equal(0.33, saved.CardGlassStrength);
+            Assert.Equal(0.0, saved.CardGlassOpacity);
             Assert.False(saved.CardMicaVivid);
             Assert.Equal(0.12, saved.CardMicaTintOpacity, 6);
             Assert.Equal(0.34, saved.CardMicaLuminosityOpacity, 6);

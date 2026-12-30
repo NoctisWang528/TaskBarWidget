@@ -145,6 +145,8 @@ internal sealed class CardSnapshotBuilder(AppSettings initial)
             revision,
             material = settings.CardMaterial,
             glassBlur = settings.CardGlassBlur,
+            glassStrength = settings.CardGlassStrength,
+            glassOpacity = settings.CardGlassOpacity,
             mica = new
             {
                 vivid = settings.CardMicaVivid,

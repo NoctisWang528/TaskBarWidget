@@ -89,7 +89,8 @@ public sealed partial class SettingsWindow
     internal static async Task<object> ProbeCardMaterialControlsAsync(SettingsWindow window)
     {
         var originalMaterial = window._media.Get("cardMaterial")?.DeepClone();
-        var originalBlur = window._media.Get("cardGlassBlur")?.DeepClone();
+        var glassKeys = new[] { "cardGlassBlur", "cardGlassStrength", "cardGlassOpacity" };
+        var originalGlass = glassKeys.ToDictionary(key => key, key => window._media.Get(key));
         var originalPage = window._currentPage;
         var originalHighContrast = window._probeCardHighContrast;
         var originalTheme = window._media.Get("toolWindowTheme")?.DeepClone();
@@ -101,15 +102,32 @@ public sealed partial class SettingsWindow
         window.MicaPreviewChanged += OnPreview;
         T? Find<T>(string id) where T : FrameworkElement => VisualTree.Walk(window._page, includeRoot: false).OfType<T>()
             .SingleOrDefault(element => Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(element) == id);
-        void CheckGlassPercent(int percent)
+        Slider GlassSlider(string key) => Find<Slider>("setting-" + key)
+            ?? throw new InvalidOperationException($"Missing glass control {key}.");
+        void CheckGlassPercent(int blur, int strength, int opacity)
         {
-            var slider = Find<Slider>("setting-cardGlassBlur");
-            if (slider is null || slider.Value != percent || !Equals(slider.Header, $"透明 — 模糊 · {percent}%"))
-                throw new InvalidOperationException($"Glass slider and its visible percentage must agree at {percent}%.");
+            Check("cardGlassBlur", "模糊度", blur);
+            Check("cardGlassStrength", "材质强度", strength);
+            Check("cardGlassOpacity", "不透明度", opacity);
+
+            void Check(string key, string label, int percent)
+            {
+                var slider = GlassSlider(key);
+                if (slider.Minimum != 0 || slider.Maximum != 100 || slider.StepFrequency != 1 ||
+                    slider.Value != percent || !Equals(slider.Header, $"{label} · {percent}%"))
+                    throw new InvalidOperationException($"{key} must show {percent}% on a 0–100 scale.");
+            }
+        }
+        void CheckGlassPreview(double blur, double strength, double opacity)
+        {
+            if (lastPreview?.Preview is not { Material: "LiquidGlass" } preview ||
+                preview.GlassBlur != blur || preview.GlassStrength != strength || preview.GlassOpacity != opacity ||
+                preview != window.ActiveMicaPreview?.Preview)
+                throw new InvalidOperationException("Glass preview did not preserve each draft independently.");
         }
         try
         {
-            window._media.SetNode("cardGlassBlur", null);
+            foreach (var key in glassKeys) window._media.SetNode(key, null);
             window._media.Set("toolWindowTheme", "Light");
             window.ApplyTheme();
             window.NavigateTo("quickCards");
@@ -118,27 +136,34 @@ public sealed partial class SettingsWindow
                 var picker = Find<ComboBox>("setting-cardMaterial") ?? throw new InvalidOperationException("Material picker missing.");
                 picker.SelectedItem = picker.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, id));
                 window._root.UpdateLayout();
-                var glass = Find<Slider>("setting-cardGlassBlur");
                 var mica = Find<Slider>("setting-cardMicaTintOpacity");
-                if (IsVisible(glass) != (id == "LiquidGlass") || IsVisible(mica) != (id == "Mica"))
+                if (glassKeys.Any(key => IsVisible(Find<Slider>("setting-" + key)) != (id == "LiquidGlass")) ||
+                    IsVisible(mica) != (id == "Mica"))
                     throw new InvalidOperationException("Material-specific controls were not disclosed correctly.");
-                if (glass is not null && id == "LiquidGlass")
+                if (id == "LiquidGlass")
                 {
-                    CheckGlassPercent(35);
-                    foreach (var (value, percent) in new[] { (0d, 0), (1d, 100), (0.456, 46) })
+                    CheckGlassPercent(35, 70, 100);
+                    foreach (var (value, percent) in new[] { (0d, 0), (1d, 100) })
                     {
-                        window._media.Set("cardGlassBlur", value);
+                        foreach (var key in glassKeys) window._media.Set(key, value);
                         window.RefreshSettingControls();
-                        CheckGlassPercent(percent);
-                        if (window.DraftCardGlassBlur != value)
-                            throw new InvalidOperationException("Slider readback rounded the unedited glass draft.");
+                        CheckGlassPercent(percent, percent, percent);
                     }
-                    glass.Value = 72;
-                    CheckGlassPercent(72);
+                    window._media.Set("cardGlassBlur", 0.456);
+                    window._media.Set("cardGlassStrength", 0.234);
+                    window._media.Set("cardGlassOpacity", 0.876);
+                    window.RefreshSettingControls();
+                    CheckGlassPercent(46, 23, 88);
+                    GlassSlider("cardGlassStrength").Value = 41;
                     await window.DrainDispatcherAsync();
-                    if (window.DraftCardGlassBlur != 0.72 ||
-                        lastPreview?.Preview is not { Material: "LiquidGlass", GlassBlur: 0.72 })
-                        throw new InvalidOperationException("Glass slider did not reach native preview state.");
+                    CheckGlassPreview(0.456, 0.41, 0.876);
+                    GlassSlider("cardGlassOpacity").Value = 58;
+                    await window.DrainDispatcherAsync();
+                    CheckGlassPreview(0.456, 0.41, 0.58);
+                    GlassSlider("cardGlassBlur").Value = 72;
+                    await window.DrainDispatcherAsync();
+                    CheckGlassPreview(0.72, 0.41, 0.58);
+                    CheckGlassPercent(72, 41, 58);
                 }
                 if (lastPreview?.Preview?.Material != id)
                     throw new InvalidOperationException("Material selection did not reach native preview state.");
@@ -160,17 +185,16 @@ public sealed partial class SettingsWindow
                 if (lastPreview?.Preview?.Material != id)
                     throw new InvalidOperationException("High contrast suppressed material draft preview.");
             }
-            var blurInContrast = Find<Slider>("setting-cardGlassBlur")!;
-            if (!blurInContrast.IsEnabled) throw new InvalidOperationException("High contrast disabled glass draft editing.");
-            CheckGlassPercent(72);
-            blurInContrast.Value = 63;
+            if (glassKeys.Any(key => !GlassSlider(key).IsEnabled))
+                throw new InvalidOperationException("High contrast disabled glass draft editing.");
+            CheckGlassPercent(72, 41, 58);
+            GlassSlider("cardGlassBlur").Value = 63;
             await window.DrainDispatcherAsync();
-            if (lastPreview?.Preview is not { Material: "LiquidGlass", GlassBlur: 0.63 })
-                throw new InvalidOperationException("High contrast suppressed glass adjustment preview.");
+            CheckGlassPreview(0.63, 0.41, 0.58);
 
             window._media.Set("toolWindowTheme", "Dark");
             window.ApplyTheme();
-            CheckGlassPercent(63);
+            CheckGlassPercent(63, 41, 58);
             window.OnConnectionChanged(false);
             await window.DrainDispatcherAsync();
             if (!window._notice.IsOpen || window._notice.Message != DisconnectedNotice)
@@ -182,8 +206,8 @@ public sealed partial class SettingsWindow
             await window.DrainDispatcherAsync();
             if (window._notice.IsOpen && window._notice.Message == DisconnectedNotice)
                 throw new InvalidOperationException("Reconnect left the disconnection notice on the settings page.");
-            if (lastPreview?.Preview is not { Material: "LiquidGlass", GlassBlur: 0.63 } || lastTheme != ElementTheme.Dark ||
-                window.DraftCardMaterial != "LiquidGlass" || window.DraftCardGlassBlur != 0.63)
+            CheckGlassPreview(0.63, 0.41, 0.58);
+            if (lastTheme != ElementTheme.Dark)
                 throw new InvalidOperationException("Reconnect did not restore current material and theme drafts.");
 
             window.NavigateTo("general");
@@ -195,15 +219,14 @@ public sealed partial class SettingsWindow
             if (lastPreview?.Preview is not null || window.ActiveMicaPreview is not null)
                 throw new InvalidOperationException("Reconnect outside card settings activated material preview.");
             window.NavigateTo("quickCards");
-            CheckGlassPercent(63);
-            if (window.DraftCardGlassBlur != 0.63)
-                throw new InvalidOperationException("Switching materials lost the glass draft.");
+            CheckGlassPercent(63, 41, 58);
+            CheckGlassPreview(0.63, 0.41, 0.58);
         }
         finally
         {
             window._probeCardHighContrast = originalHighContrast;
             window._media.SetNode("cardMaterial", originalMaterial);
-            window._media.SetNode("cardGlassBlur", originalBlur);
+            foreach (var pair in originalGlass) window._media.SetNode(pair.Key, pair.Value);
             window._media.SetNode("toolWindowTheme", originalTheme);
             window.ApplyTheme();
             window.NavigateTo(originalPage);
@@ -213,6 +236,7 @@ public sealed partial class SettingsWindow
 
         return new { materialSpecificControls = true, glassAdjustmentPreview = true,
             glassPercentReadback = true, sharedGlassPercentAcrossThemes = true,
+            independentGlassAdjustments = true,
             highContrastDraftPreview = true, highContrastMicaDisabled = true,
             reconnectRestoresDraftAndTheme = true, leaveResetsPreview = true,
             reconnectOutsidePageDoesNotActivate = true, draftPreserved = true,

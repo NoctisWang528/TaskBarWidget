@@ -127,8 +127,11 @@ namespace Cards::Protocol
             const auto font = Text(quickCards, L"font");
             if (!font.empty()) config.font = font;
             MicaTuningFrom(quickCards, config.mica);
+            const MaterialSettings defaults{};
             config.material.Set(Text(quickCards, L"material"),
-                Number(quickCards, L"glassBlur", 0.35));
+                Number(quickCards, L"glassBlur", defaults.glassBlur),
+                Number(quickCards, L"glassStrength", defaults.glassStrength),
+                Number(quickCards, L"glassOpacity", defaults.glassOpacity));
             config.revision = revision >= 0 ? revision : config.revision + 1;
             return true;
         }

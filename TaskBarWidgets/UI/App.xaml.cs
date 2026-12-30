@@ -152,6 +152,8 @@ public partial class App : Application
                 enabled = true,
                 material = value.Material,
                 glassBlur = value.GlassBlur,
+                glassStrength = value.GlassStrength,
+                glassOpacity = value.GlassOpacity,
                 vivid = value.Vivid,
                 tintOpacity = value.Tuning.LightTintOpacity,
                 luminosityOpacity = value.Tuning.LightLuminosityOpacity,

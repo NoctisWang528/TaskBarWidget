@@ -764,7 +764,7 @@ namespace Cards
         });
         // An exit animation keeps the glass until StopGroupMotion hides the cards.
         if ((!visible && !groupMoving) || Offscreen() || highContrast || shuttingDown ||
-            !graphics.Ready() || !device || (!cardGlass && !popupGlass))
+            !graphics.Ready() || !device || Material().glassOpacity <= 0 || (!cardGlass && !popupGlass))
         {
             const auto& material = Material();
             StopBackdrop(false, false, material.kind != MaterialKind::LiquidGlass || highContrast ||

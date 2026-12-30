@@ -40,7 +40,6 @@ namespace Cards
         CardMotion transition;
         winrt::Windows::UI::Composition::SpriteVisual content{ nullptr };
         winrt::Windows::UI::Composition::ContainerVisual background{ nullptr };
-        winrt::Windows::UI::Composition::SpriteVisual edge{ nullptr };
         winrt::Windows::UI::Composition::CompositionRoundedRectangleGeometry clip{ nullptr };
         LiquidGlassBrush glass;
         CaptureExclusion captureExclusion;
@@ -128,15 +127,14 @@ namespace Cards
         {
             const bool wantGlass = environment.material.kind == MaterialKind::LiquidGlass && !environment.highContrast &&
                 LiquidGlassBrush::EffectsEnabled();
-            glassActive = wantGlass && glass.Update(*graphics, compositor, device,
-                static_cast<float>(widthPixels), static_cast<float>(heightPixels), scale, environment.material.glassBlur, environment.dark);
+            glassActive = wantGlass && glass.Update(compositor, static_cast<float>(widthPixels),
+                static_cast<float>(heightPixels), scale, environment.material, environment.dark);
             if (!glassActive)
             {
                 controls.ClearBackdrop(); glass.Release(); captureExclusion.Restore();
             }
             background.Children().RemoveAll();
             if (glassActive) background.Children().InsertAtTop(glass.Visual());
-            edge.Brush(glassActive ? glass.Rim() : nullptr);
             clip.Size({static_cast<float>(widthPixels), static_cast<float>(heightPixels)});
             clip.CornerRadius({8 * scale, 8 * scale});
             materialWidth = static_cast<float>(widthPixels); materialHeight = static_cast<float>(heightPixels);
@@ -159,10 +157,10 @@ namespace Cards
             }
             try
             {
-                controls.Update(*graphics, compositor, device, descriptions, scale, environment.dark, environment.reducedMotion);
+                controls.Update(*graphics, compositor, device, descriptions, scale, environment.dark, environment.reducedMotion, environment.material);
                 if (glass.Scene() && environment.allowLiveCapture && captureExclusion.Active())
                     controls.RenderBackdrop(*graphics, compositor, device, glass.Scene(), glass.SceneRevision());
-                if (!controlsAttached) { motion.Children().InsertAbove(controls.Visual(), edge); controlsAttached = true; }
+                if (!controlsAttached) { motion.Children().InsertAbove(controls.Visual(), background); controlsAttached = true; }
             }
             catch (const winrt::hresult_error&)
             {
@@ -353,14 +351,20 @@ namespace Cards
                 const int index = self->ItemAt(point.y / self->scale);
                 const bool activate = GetCapture() == window && PtInRect(&client, point) &&
                     index >= 0 && index == self->pressed && self->items[static_cast<size_t>(index)].enabled;
+                const bool wasPressed = self->pressed >= 0;
                 self->pressed = -1;
                 if (GetCapture() == window) ReleaseCapture();
                 if (activate && self->activate) self->activate();
+                else if (wasPressed) self->Paint();
                 return 0;
             }
             case WM_CAPTURECHANGED:
             case WM_CANCELMODE:
-                self->pressed = -1;
+                if (self->pressed >= 0)
+                {
+                    self->pressed = -1;
+                    self->Paint();
+                }
                 if (message == WM_CANCELMODE && GetCapture() == window) ReleaseCapture();
                 return 0;
             case WM_MOUSEWHEEL:
@@ -399,7 +403,7 @@ namespace Cards
             impl->target = nullptr;
         }
         impl->root = nullptr;
-        impl->background = nullptr; impl->edge = nullptr; impl->clip = nullptr;
+        impl->background = nullptr; impl->clip = nullptr;
         impl->captureExclusion.Restore();
         impl->glass.Release(); impl->controls.Release(); impl->controlsAttached = false;
         impl->motion = nullptr;
@@ -425,7 +429,6 @@ namespace Cards
         if (impl->device != environment.device || impl->compositor != environment.compositor)
         {
             if (impl->background) impl->background.Children().RemoveAll();
-            if (impl->edge) impl->edge.Brush(nullptr);
             if (impl->controlsAttached) impl->motion.Children().Remove(impl->controls.Visual());
             impl->controlsAttached = false; impl->controls.Release(); impl->glass.Release();
             impl->surface.Release();
@@ -444,10 +447,7 @@ namespace Cards
             impl->motion.Clip(impl->compositor.CreateGeometricClip(impl->clip));
             impl->background = impl->compositor.CreateContainerVisual();
             impl->background.RelativeSizeAdjustment({1, 1});
-            impl->edge = impl->compositor.CreateSpriteVisual();
-            impl->edge.RelativeSizeAdjustment({1, 1});
             impl->motion.Children().InsertAtTop(impl->background);
-            impl->motion.Children().InsertAtTop(impl->edge);
             impl->content = impl->compositor.CreateSpriteVisual();
             impl->content.RelativeSizeAdjustment({ 1.0f, 1.0f });
             impl->motion.Children().InsertAtTop(impl->content);

@@ -198,7 +198,6 @@ namespace Cards
         ContainerVisual motion{ nullptr };
         CardMotion transition;
         SpriteVisual wash{ nullptr };
-        SpriteVisual rim{ nullptr };
         LiquidGlassBrush glass;
         CaptureExclusion captureExclusion;
         // While a menu covers this card the HWND joins the capture so the menu
@@ -400,10 +399,8 @@ namespace Cards
             impl->root.Children().InsertAtTop(impl->motion);
 
             impl->wash = MakeLayer(impl->compositor);
-            impl->rim = MakeLayer(impl->compositor);
             impl->content = MakeLayer(impl->compositor);
             impl->motion.Children().InsertAtTop(impl->wash);
-            impl->motion.Children().InsertAtTop(impl->rim);
             if (kind == Kind::Media || HasPageContent())
             {
                 impl->dynamicContent = MakeLayer(impl->compositor);
@@ -462,13 +459,11 @@ namespace Cards
         if (impl->content) impl->content.Brush(nullptr);
         impl->content = nullptr;
         if (impl->wash) { impl->wash.Brush(nullptr); impl->wash.Children().RemoveAll(); }
-        if (impl->rim) impl->rim.Brush(nullptr);
         impl->captureExclusion.Restore();
         impl->glass.Release();
         impl->glassControls.Release();
         impl->glassControlsAttached = false;
         impl->glassActive = false;
-        impl->rim = nullptr;
         impl->wash = nullptr;
         impl->motion = nullptr;
         impl->root = nullptr;
@@ -594,9 +589,9 @@ namespace Cards
         const bool wasGlass = impl->glassActive;
         impl->glassActive = environment.material.kind == MaterialKind::LiquidGlass && impl->effectsAllowed &&
             bounds.right > bounds.left && bounds.bottom > bounds.top &&
-            environment.graphics && environment.device && impl->glass.Update(*environment.graphics,
-                impl->compositor, environment.device, static_cast<float>(bounds.right - bounds.left),
-                static_cast<float>(bounds.bottom - bounds.top), scale, environment.material.glassBlur, environment.dark);
+            environment.graphics && environment.device && impl->glass.Update(impl->compositor,
+                static_cast<float>(bounds.right - bounds.left), static_cast<float>(bounds.bottom - bounds.top),
+                scale, environment.material, environment.dark);
         if (impl->glassActive)
         {
             if (!wasGlass && impl->trafficSelection.Running())
@@ -606,10 +601,8 @@ namespace Cards
             }
             impl->wash.Brush(nullptr);
             if (!impl->wash.Children().Count()) impl->wash.Children().InsertAtTop(impl->glass.Visual());
-            impl->rim.Brush(impl->glass.Rim());
             return;
         }
-        impl->rim.Brush(nullptr);
         EnableLiveBackdrop(false);
         impl->wash.Children().RemoveAll();
         impl->glass.Release();
@@ -1648,13 +1641,13 @@ namespace Cards
             try
             {
                 impl->glassControls.Update(*environment.graphics, impl->compositor, environment.device,
-                    descriptions, scale, environment.dark, environment.reducedMotion);
+                    descriptions, scale, environment.dark, environment.reducedMotion, environment.material);
                 if (impl->glass.Scene() && environment.allowLiveCapture && impl->captureExclusion.Active())
                     impl->glassControls.RenderBackdrop(*environment.graphics, impl->compositor,
                         environment.device, impl->glass.Scene(), impl->glass.SceneRevision());
                 if (!impl->glassControlsAttached)
                 {
-                    impl->motion.Children().InsertAbove(impl->glassControls.Visual(), impl->rim);
+                    impl->motion.Children().InsertAbove(impl->glassControls.Visual(), impl->wash);
                     impl->glassControlsAttached = true;
                 }
             }

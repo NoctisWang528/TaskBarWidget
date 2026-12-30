@@ -178,6 +178,8 @@ public sealed class AppSettings
 
     public string CardMaterial { get; set; } = CardMaterialRules.DefaultMaterial;
     public double CardGlassBlur { get; set; } = CardMaterialRules.DefaultGlassBlur;
+    public double CardGlassStrength { get; set; } = CardMaterialRules.DefaultGlassStrength;
+    public double CardGlassOpacity { get; set; } = CardMaterialRules.DefaultGlassOpacity;
 
     public static string NormalizeCardMaterial(string? value) => CardMaterialRules.NormalizeMaterial(value);
     public static double NormalizeCardGlassBlur(double value) => CardMaterialRules.NormalizeGlassBlur(value);
@@ -414,6 +416,8 @@ public sealed class AppSettings
         CardFontFamily = NormalizeFontFamily(CardFontFamily);
         CardMaterial = NormalizeCardMaterial(CardMaterial);
         CardGlassBlur = NormalizeCardGlassBlur(CardGlassBlur);
+        CardGlassStrength = CardMaterialRules.NormalizeOpacity(CardGlassStrength, CardMaterialRules.DefaultGlassStrength);
+        CardGlassOpacity = CardMaterialRules.NormalizeOpacity(CardGlassOpacity, CardMaterialRules.DefaultGlassOpacity);
         CardMicaTintOpacity = CardMaterialRules.NormalizeOpacity(
             CardMicaTintOpacity, DefaultCardMicaTintOpacity);
         CardMicaLuminosityOpacity = CardMaterialRules.NormalizeOpacity(

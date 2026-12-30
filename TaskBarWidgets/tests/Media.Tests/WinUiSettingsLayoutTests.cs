@@ -10,21 +10,34 @@ public sealed class WinUiSettingsLayoutTests
     public void MaterialReadbackKeepsNewerGlassAndThemeDrafts()
     {
         var state = new SettingsDraft();
-        state.Readback(new JsonObject { ["cardMaterial"] = "Mica", ["cardGlassBlur"] = 0.35, ["toolWindowTheme"] = "System" });
+        static JsonObject Saved(string material, double blur, double strength, double opacity, string theme) => new()
+        {
+            ["cardMaterial"] = material, ["cardGlassBlur"] = blur, ["cardGlassStrength"] = strength,
+            ["cardGlassOpacity"] = opacity, ["toolWindowTheme"] = theme
+        };
+        state.Readback(Saved("Mica", 0.35, 0.70, 1.0, "System"));
         state.Set("cardMaterial", "LiquidGlass");
         state.Set("cardGlassBlur", 0.55);
+        state.Set("cardGlassStrength", 0.45);
+        state.Set("cardGlassOpacity", 0.85);
         var submitted = state.Capture();
         state.Set("cardMaterial", "Solid");
         state.Set("cardGlassBlur", 0.72);
+        state.Set("cardGlassStrength", 0.26);
+        state.Set("cardGlassOpacity", 0.64);
         state.Set("toolWindowTheme", "Dark");
-        state.Readback(new JsonObject { ["cardMaterial"] = "LiquidGlass", ["cardGlassBlur"] = 0.55, ["toolWindowTheme"] = "System" }, submitted);
+        state.Readback(Saved("LiquidGlass", 0.55, 0.45, 0.85, "System"), submitted);
         Assert.Equal("Solid", state.Text("cardMaterial"));
         Assert.Equal(0.72, state.Number("cardGlassBlur"));
+        Assert.Equal(0.26, state.Number("cardGlassStrength"));
+        Assert.Equal(0.64, state.Number("cardGlassOpacity"));
         Assert.Equal("Dark", state.Text("toolWindowTheme"));
         Assert.Equal("LiquidGlass", state.GetSaved("cardMaterial")!.ToString());
         Assert.Equal(0.55, state.SavedNumber("cardGlassBlur"));
-        Assert.Equal(3, state.Pending.Count);
-        state.Readback(new JsonObject { ["cardMaterial"] = "Solid", ["cardGlassBlur"] = 0.72, ["toolWindowTheme"] = "Dark" }, state.Capture());
+        Assert.Equal(0.45, state.SavedNumber("cardGlassStrength"));
+        Assert.Equal(0.85, state.SavedNumber("cardGlassOpacity"));
+        Assert.Equal(5, state.Pending.Count);
+        state.Readback(Saved("Solid", 0.72, 0.26, 0.64, "Dark"), state.Capture());
         Assert.Empty(state.Pending);
     }
 

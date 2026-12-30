@@ -1110,6 +1110,8 @@ public sealed class MediaSettingsService : IDisposable
             CardFontFamily = _settings.CardFontFamily,
             CardMaterial = _settings.CardMaterial,
             CardGlassBlur = _settings.CardGlassBlur,
+            CardGlassStrength = _settings.CardGlassStrength,
+            CardGlassOpacity = _settings.CardGlassOpacity,
             CardMicaVivid = _settings.CardMicaVivid,
             CardMicaTintOpacity = _settings.CardMicaTintOpacity,
             CardMicaLuminosityOpacity = _settings.CardMicaLuminosityOpacity,
@@ -1510,6 +1512,14 @@ public sealed class MediaSettingsService : IDisposable
             case "cardGlassBlur":
                 _settings.CardGlassBlur = AppSettings.NormalizeCardGlassBlur(
                     ReadDouble(element, CardMaterialRules.DefaultGlassBlur));
+                break;
+            case "cardGlassStrength":
+                _settings.CardGlassStrength = CardMaterialRules.ClampOpacity(
+                    ReadDouble(element, CardMaterialRules.DefaultGlassStrength));
+                break;
+            case "cardGlassOpacity":
+                _settings.CardGlassOpacity = CardMaterialRules.ClampOpacity(
+                    ReadDouble(element, CardMaterialRules.DefaultGlassOpacity));
                 break;
             case "cardMicaVivid":
                 _settings.CardMicaVivid = ReadBool(element, _settings.CardMicaVivid);
@@ -2155,6 +2165,8 @@ public sealed class MediaSettingsService : IDisposable
         public string CardFontFamily { get; set; } = AppSettings.DefaultFontFamily;
         public string CardMaterial { get; set; } = CardMaterialRules.DefaultMaterial;
         public double CardGlassBlur { get; set; } = CardMaterialRules.DefaultGlassBlur;
+        public double CardGlassStrength { get; set; } = CardMaterialRules.DefaultGlassStrength;
+        public double CardGlassOpacity { get; set; } = CardMaterialRules.DefaultGlassOpacity;
         public bool CardMicaVivid { get; set; } = AppSettings.DefaultCardMicaVivid;
         public double CardMicaTintOpacity { get; set; } = AppSettings.DefaultCardMicaTintOpacity;
         public double CardMicaLuminosityOpacity { get; set; } = AppSettings.DefaultCardMicaLuminosityOpacity;

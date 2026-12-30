@@ -93,7 +93,7 @@ To clear a disconnected record and its preferences, use **⋯ → 忘记…** (F
 
 ## Quick cards
 
-Arrange six cards in one or two columns. Drag a card, use its menu or press Alt + arrow keys to reorder it. In Settings, choose Mica, Liquid Glass or a solid background, then adjust animation speed and frame rate. Resident mode keeps the cards ready. On-demand mode releases hidden card windows and graphics resources after ten minutes. Both modes stop desktop capture as soon as the cards close and release the glass capture buffers after 30 seconds.
+Arrange six cards in one or two columns. Drag a card, use its menu or press Alt + arrow keys to reorder it. In Settings, choose Mica, Liquid Glass or a solid background, then adjust animation speed and frame rate. Liquid Glass has separate controls for blur, material strength and opacity. Set blur to zero to keep the background sharp while retaining refraction and corner highlights. Resident mode keeps the cards ready. On-demand mode releases hidden card windows and graphics resources after ten minutes. Both modes stop desktop capture as soon as the cards close and release the glass capture buffers after 30 seconds.
 
 | Card | What you can do |
 | --- | --- |
