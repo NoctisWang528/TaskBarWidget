@@ -178,9 +178,9 @@ static void CheckStartupPreloadData(bool trafficOnly = false)
     auto initial = JsonObject::Parse(LR"({"version":1,"type":"command","action":"cardSnapshot","payload":{"quickCards":{"revision":2,"resourceMode":"OnDemand","enabled":{"weather":true}}}})");
     if (trafficOnly)
         initial.GetNamedObject(L"payload").GetNamedObject(L"quickCards").SetNamedValue(L"enabled",
-            JsonObject::Parse(LR"({"traffic":true,"device":false,"weather":false,"media":false,"peripheralBattery":false,"aiUsage":false})"));
+            JsonObject::Parse(LR"({"traffic":true,"device":false,"weather":false,"media":false,"peripheralBattery":false,"aiUsage":false,"display":false})"));
     send(initial);
-    WaitForHiddenCards(trafficOnly ? 1 : 4);
+    WaitForHiddenCards(trafficOnly ? 1 : 5);
     Require(ProbeHasDevice(hosts.front()), "late initial snapshot must resume graphics warmup");
     std::map<std::wstring, std::wstring> requests;
     bool checkingStartup = true;
@@ -248,7 +248,7 @@ static void CheckStartupPreloadData(bool trafficOnly = false)
         send(reply);
     }
     PumpFor(350);
-    WaitForHiddenCards(4);
+    WaitForHiddenCards(5);
     host.ApplyConfig(config); // Delayed older control message must not restore Resident.
     PostMessageW(hosts.front(), WM_TIMER, Cards::CardHost::ProbeIdleTimer, 0);
     WaitForHiddenCards(0);
@@ -269,10 +269,10 @@ static void CheckStartupPreloadData(bool trafficOnly = false)
     WaitForHiddenCards(0);
     config.revision = 4;
     host.ApplyConfig(config);
-    WaitForHiddenCards(4);
+    WaitForHiddenCards(5);
     PostMessageW(hosts.front(), WM_TIMER, Cards::CardHost::ProbeIdleTimer, 0);
     PumpFor(100);
-    WaitForHiddenCards(4);
+    WaitForHiddenCards(5);
     // Start with no readings, no other enabled cards and no taskbar selection.
     // The service only discovers a device after a visibility request.
     checkingStartup = false;
@@ -374,7 +374,7 @@ static void CheckGroupMotion(Cards::CardHost& host, POINT anchor, const Cards::C
     // stay outside the virtual desktop and this host has no global input hook.
     PumpFor(350);
     const auto rest = ReadGroupBounds();
-    Require(rest.size() == 4, "group has four distinct windows");
+    Require(rest.size() == 5, "group includes the display control window");
     // Enumerate the desktop once; sample only our known HWNDs during motion.
     // Repeated desktop enumeration can outlast an entire animation.
     const auto readBounds = [&rest]
@@ -462,7 +462,7 @@ static void CheckGroupMotion(Cards::CardHost& host, POINT anchor, const Cards::C
                     std::cerr << "Entry expected (" << expected.left << "," << expected.top << "," << expected.right <<
                         "," << expected.bottom << "), observed (" << bounds.left << "," << bounds.top << "," <<
                         bounds.right << "," << bounds.bottom << ")\n";
-                Require(EqualRect(&expected, &bounds), "all four full windows move by one common Y offset");
+                Require(EqualRect(&expected, &bounds), "all five full windows move by one common Y offset");
             }
             Require(dy >= 0, "entrance comes from below the final group position");
             entryTravel = std::max(entryTravel, dy);
@@ -477,19 +477,19 @@ static void CheckGroupMotion(Cards::CardHost& host, POINT anchor, const Cards::C
     host.Toggle(anchor);
     PumpFor(30);
     host.Toggle(anchor); // Reverse an in-flight exit.
-    WaitForCards(host, 4);
+    WaitForCards(host, 5);
     PumpFor(350);
-    Require(SameBounds(rest, readBounds()), "reversing exit retains all four windows and final geometry");
+    Require(SameBounds(rest, readBounds()), "reversing exit retains all five windows and final geometry");
     for (const auto& entry : rest)
         Require(Cards::CardAcceptsInput(entry.first), "reversing an exit must restore card input");
     host.Toggle(anchor);
     WaitForCards(host, 0);
     host.Toggle(anchor);
-    WaitForCards(host, 4);
+    WaitForCards(host, 5);
     host.Toggle(anchor); // Close during entrance.
     WaitForCards(host, 0);
     host.Toggle(anchor);
-    WaitForCards(host, 4);
+    WaitForCards(host, 5);
     if (motionEnabled)
     {
         const auto waitFor = [&](bool shown)
@@ -1675,11 +1675,17 @@ int wmain(int argc, wchar_t** argv)
             // Real control envelopes and card snapshots must agree even for
             // the optional cards. Keep the legacy no-revision frame accepted.
             using winrt::Windows::Data::Json::JsonObject;
+            Cards::DisplayState display;
+            Require(Cards::Protocol::ApplyDisplayReply(display, LR"({"revision":1,"monitors":[{"id":"A","showRefreshRate":true,"refreshRates":[60,144]}]})") &&
+                display.monitors.size() == 1 && display.monitors.front().showRefreshRate && display.monitors.front().refreshRates.size() == 2,
+                "display refresh selector snapshot");
+            Require(!Cards::Protocol::ApplyDisplayReply(display, LR"({"revision":1,"monitors":[]})") &&
+                display.monitors.size() == 1, "unchanged display revision must not repaint the group");
             Cards::Config control;
             const auto init = JsonObject::Parse(LR"({"type":"initialize","quickCards":{"revision":2,"resourceMode":"OnDemand","columns":{"aiUsage":0},"enabled":{"aiUsage":false}}})");
             Require(Cards::ReadCardConfiguration(init, control) && control.OnDemand() &&
                 control.revision == 2 && control.columns.at(L"aiUsage") == 0 && !control.IsEnabled(Cards::Kind::AiUsage),
-                "startup handshake must configure all six cards");
+                "startup handshake must configure ordinary cards");
             Require(!Cards::ReadCardConfiguration(JsonObject::Parse(
                 LR"({"action":"quickCards","payload":{"revision":1,"resourceMode":"Resident"}})"), control) && control.OnDemand(),
                 "older command cannot replace startup resource mode");
@@ -1775,7 +1781,7 @@ int wmain(int argc, wchar_t** argv)
                 config.enabled[L"weather"] = true;
                 early.ApplyConfig(config);
                 early.Toggle({ GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN) });
-                WaitForCards(early, 4);
+                WaitForCards(early, 5);
                 early.Stop();
                 Require(ProbeWindows(L"TaskBarWidgetsCardWindow").empty(), "stop during first animation");
             }
@@ -1792,9 +1798,9 @@ int wmain(int argc, wchar_t** argv)
                 config.enabled[L"weather"] = true;
                 const POINT anchor{GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)};
                 motion.ApplyConfig(config);
-                WaitForHiddenCards(4);
+                WaitForHiddenCards(5);
                 motion.Toggle(anchor);
-                WaitForCards(motion, 4);
+                WaitForCards(motion, 5);
                 CheckGroupMotion(motion, anchor, config);
                 auto active = ProbeWindows(L"TaskBarWidgetsCardWindow");
                 const auto sameWindows = [&] {
@@ -1809,16 +1815,16 @@ int wmain(int argc, wchar_t** argv)
                 Require(sameWindows() && motion.Visible(), "a live material change must preserve the visible group");
                 motion.Hide(L"material-switch");
                 WaitForCards(motion, 0);
-                WaitForHiddenCards(4);
+                WaitForHiddenCards(5);
                 motion.Show(anchor);
-                WaitForCards(motion, 4);
+                WaitForCards(motion, 5);
                 Require(!sameWindows(), "a quiet glass reopen must rebuild on the live device");
                 motion.Hide(L"material-switch");
                 WaitForCards(motion, 0);
                 config.material.Set(L"Solid", .35);
                 motion.ApplyConfig(config);
                 motion.Show(anchor);
-                WaitForCards(motion, 4);
+                WaitForCards(motion, 5);
                 motion.Stop();
             }
             appRuntime.Reset();
@@ -2335,20 +2341,20 @@ int wmain(int argc, wchar_t** argv)
             for (auto& [id, enabled] : config.enabled) enabled = true;
             host.ApplyConfig(config);
             const auto foreground = GetForegroundWindow();
-            WaitForHiddenCards(4);
+            WaitForHiddenCards(5);
             Require(!host.Visible(), "startup warmup must stay hidden");
             if (GetForegroundWindow() != foreground)
                 std::cout << "External foreground changed during startup warmup.\n";
             auto preparedWindows = ProbeWindows(L"TaskBarWidgetsCardWindow");
             const POINT firstAnchor{ GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN) };
             host.Toggle(firstAnchor);
-            WaitForCards(host, 4);
+            WaitForCards(host, 5);
             auto shownWindows = ProbeWindows(L"TaskBarWidgetsCardWindow");
             const auto runningHost = ProbeWindows(L"TaskBarWidgetsCardHost");
             Require(runningHost.size() == 1, "single diagnostic host");
             PostMessageW(runningHost.front(), WM_TIMER, 0xCD06, 0);
             PumpFor(40);
-            Require(host.Visible() && VisibleProbeCards() == 4, "stale backdrop timeout cannot close the reopened group");
+            Require(host.Visible() && VisibleProbeCards() == 5, "stale backdrop timeout cannot close the reopened group");
             std::sort(preparedWindows.begin(), preparedWindows.end());
             std::sort(shownWindows.begin(), shownWindows.end());
             Require(preparedWindows == shownWindows, "first open must reuse startup windows");
@@ -2356,7 +2362,7 @@ int wmain(int argc, wchar_t** argv)
             WaitForCards(host, 0);
             config.resourceMode = L"Resident";
             host.ApplyConfig(config);
-            WaitForHiddenCards(4);
+            WaitForHiddenCards(5);
             config.resourceMode = L"OnDemand";
             host.ApplyConfig(config);
             const auto hostWindows = ProbeWindows(L"TaskBarWidgetsCardHost");
@@ -2371,7 +2377,7 @@ int wmain(int argc, wchar_t** argv)
             WaitForHiddenCards(0);
             Require(!host.Visible(), "on-demand must not repeat startup preload after idle release");
             host.PrepareOpen();
-            WaitForHiddenCards(4);
+            WaitForHiddenCards(5);
             Require(!host.Visible(), "cancelled press never opens the group");
             host.ApplyConfig(config);
             host.PrepareOpen();
@@ -2385,10 +2391,10 @@ int wmain(int argc, wchar_t** argv)
             Require(!ProbeHasDevice(hostWindows.front()), "disabled release did not retire the prepared device");
             host.ApplyConfig(config);
             host.PrepareOpen();
-            WaitForHiddenCards(4);
+            WaitForHiddenCards(5);
             auto pressed = ProbeWindows(L"TaskBarWidgetsCardWindow");
             host.Toggle(firstAnchor);
-            WaitForCards(host, 4);
+            WaitForCards(host, 5);
             auto confirmed = ProbeWindows(L"TaskBarWidgetsCardWindow");
             std::sort(pressed.begin(), pressed.end());
             std::sort(confirmed.begin(), confirmed.end());
@@ -2398,26 +2404,26 @@ int wmain(int argc, wchar_t** argv)
             // Deliver a real stale message after the press timer was cancelled.
             Require(PostMessageW(hostWindows.front(), WM_TIMER, 0xCD03, 0), "stale press timer");
             PumpFor(2150);
-            WaitForHiddenCards(4); // A real open switched back to the normal retention period.
+            WaitForHiddenCards(5); // A real open switched back to the normal retention period.
             config.resourceMode = L"Resident";
             host.ApplyConfig(config);
-            WaitForHiddenCards(4);
+            WaitForHiddenCards(5);
             std::cout << "Resident hidden warmup and on-demand resource release/recovery passed.\n";
             const POINT anchor{ GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN) };
             host.Toggle(anchor);
-            WaitForCards(host, 4);
+            WaitForCards(host, 5);
             CheckGroupMotion(host, anchor, config);
             host.Toggle(anchor);
             WaitForCards(host, 0);
             host.Toggle(anchor);
-            WaitForCards(host, 4);
+            WaitForCards(host, 5);
             host.Stop();
             Require(VisibleProbeCards() == 0, "host shutdown must destroy the card windows");
             Cards::CardHost reopenedHost;
             Require(reopenedHost.Start(nullptr, GetModuleHandleW(nullptr), Cards::CardHost::Mode::Offscreen), "second card STA after full teardown");
             reopenedHost.ApplyConfig(config);
             reopenedHost.Toggle(anchor);
-            WaitForCards(reopenedHost, 4);
+            WaitForCards(reopenedHost, 5);
             reopenedHost.Stop();
 
             Cards::CardHost cancelledHost;
@@ -2425,7 +2431,7 @@ int wmain(int argc, wchar_t** argv)
             config.resourceMode = L"OnDemand";
             config.enabled[L"weather"] = false;
             cancelledHost.ApplyConfig(config);
-            WaitForHiddenCards(3);
+            WaitForHiddenCards(4);
             cancelledHost.Stop();
             Require(ProbeWindows(L"TaskBarWidgetsCardWindow").empty(), "preload shutdown releases hidden windows");
             Cards::CardHost pendingHost;
