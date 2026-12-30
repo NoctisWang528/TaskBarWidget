@@ -1379,7 +1379,8 @@ static void CheckAiUsage(Cards::CardEnvironment environment)
     Protocol::Changes changes;
     Require(Protocol::ApplySnapshot(snapshot, LR"({"quickCards":{"revision":1,"order":["media","traffic"],"enabled":{"traffic":false}},"aiUsage":{"revision":10,"providerId":"codex","status":"partial","quotas":[{"id":"weekly","label":"weekly","usedPercent":19,"windowMinutes":10080,"resetsAt":1800000000}],"days":[{"date":"2026-11-14","tokens":23000000},{"date":"2026-11-13","tokens":0}],"lifetimeTokens":2976664580,"peakDailyTokens":null}})", changes) && changes.aiUsage, "AI snapshot parse");
     Require(snapshot.aiUsage.lifetimeTokens == 2976664580LL && snapshot.aiUsage.days.at(L"2026-11-13") == 0 && !snapshot.aiUsage.days.contains(L"2026-11-12") && !snapshot.aiUsage.peakDailyTokens, "AI 64-bit, zero and unknown remain distinct");
-    Require(snapshot.config.order.front() == L"media" && snapshot.config.order.back() == L"aiUsage" && !snapshot.config.IsEnabled(Kind::Traffic), "AI migration preserves ordering and visibility");
+    Require(snapshot.config.order == std::vector<std::wstring>{ L"media", L"traffic", L"peripheralBattery", L"aiUsage", L"display" } &&
+        !snapshot.config.IsEnabled(Kind::Traffic), "migration preserves order and visibility before appending missing cards");
     Require(!Protocol::ApplyAiUsageReply(snapshot.aiUsage, LR"({"revision":9,"lifetimeTokens":0})"), "stale AI reply ignored");
     Require(Protocol::ApplyAiUsageReply(snapshot.aiUsage, LR"({"revision":11,"status":"error","error":"unavailable","days":null,"quotas":[{"usedPercent":101}],"lifetimeTokens":null})") && snapshot.aiUsage.days.empty() && snapshot.aiUsage.quotas.empty() && !snapshot.aiUsage.lifetimeTokens, "AI unavailable data does not become zero");
     Protocol::ResetRevisions(snapshot);
