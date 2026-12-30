@@ -93,7 +93,7 @@ To clear a disconnected record and its preferences, use **⋯ → 忘记…** (F
 
 ## Quick cards
 
-Arrange six cards in one or two columns. Drag a card, use its menu or press Alt + arrow keys to reorder it. In Settings, choose Mica, Liquid Glass or a solid background, then adjust animation speed and frame rate. Liquid Glass has separate controls for blur, material strength and opacity. Set blur to zero to keep the background sharp while retaining refraction and corner highlights. Resident mode keeps the cards ready. On-demand mode releases hidden card windows and graphics resources after ten minutes. Both modes stop desktop capture as soon as the cards close and release the glass capture buffers after 30 seconds.
+Arrange seven cards in one or two columns. Drag a card, use its menu or press Alt + arrow keys to reorder it. In Settings, choose Mica, Liquid Glass or a solid background, then adjust animation speed and frame rate. Liquid Glass has separate controls for blur, material strength and opacity. Set blur to zero to keep the background sharp while retaining refraction and corner highlights. Resident mode keeps the cards ready. On-demand mode releases hidden card windows and graphics resources after ten minutes. Both modes stop desktop capture as soon as the cards close and release the glass capture buffers after 30 seconds.
 
 | Card | What you can do |
 | --- | --- |
@@ -102,6 +102,7 @@ Arrange six cards in one or two columns. Drag a card, use its menu or press Alt 
 | Media | Follow lyrics from QQ Music and NetEase Cloud Music, choose a media session, control playback and seek where supported |
 | Audio devices | Switch input and output, adjust each volume and mute independently. Switching also sets the default communications device |
 | Peripheral battery | Compare devices, see charging state and distinguish current readings from history |
+| Display control | Adjust brightness, link multiple monitors and switch profiles. Available options such as input source, rotation and refresh rate depend on your hardware and display configuration. |
 | AI usage | Opt into ChatGPT, DeepSeek, Gemini or Claude. View quotas, balances and 12 weeks of activity. Subscription, API and manual records stay separate |
 
 Browser and Douyin sessions show track information and controls without looking up lyrics. For audio visualization, choose a spectrum preset and review the system audio permission in Settings. AI services are off by default. Lyrics, forecasts and online usage reports depend on their providers. Settings save automatically. If the app cannot save a change, keep the window open and review the error.

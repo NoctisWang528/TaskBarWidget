@@ -46,13 +46,15 @@ namespace Cards::Layout
         case Kind::Weather: return HeightWeather;
         case Kind::Update: return HeightUpdate;
         case Kind::PeripheralBattery: return HeightPeripheralCompact;
+        case Kind::Display: return HeightDisplay;
         }
         return HeightMedia;
     }
 
     bool AutoHeight(Kind kind)
     {
-        return kind == Kind::Weather || kind == Kind::Device || kind == Kind::PeripheralBattery;
+        return kind == Kind::Weather || kind == Kind::Device || kind == Kind::PeripheralBattery ||
+            kind == Kind::Display;
     }
 
     float WidthDip(Kind kind)

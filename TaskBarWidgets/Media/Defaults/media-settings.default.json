@@ -163,7 +163,8 @@
     "media",
     "weather",
     "peripheralBattery",
-    "aiUsage"
+    "aiUsage",
+    "display"
   ],
   "QuickCardColumns": {
     "traffic": 0,
@@ -171,7 +172,8 @@
     "media": 0,
     "weather": 1,
     "peripheralBattery": 1,
-    "aiUsage": 1
+    "aiUsage": 1,
+    "display": 0
   },
   "QuickCardEnabled": {
     "weather": true,
@@ -179,7 +181,8 @@
     "device": true,
     "media": true,
     "peripheralBattery": true,
-    "aiUsage": true
+    "aiUsage": true,
+    "display": true
   },
   "PeripheralBattery": {
     "Mode": "compact",
@@ -189,6 +192,19 @@
     "AirPodsAdvertisementEnabled": true,
     "Order": [],
     "CardVisibility": {}
+  },
+  "DisplayControl": {
+    "MonitorRefreshDelaySeconds": 5,
+    "MaxCompatibilityMode": false,
+    "RestoreSettingsOnStartup": false,
+    "ShowProfileSwitcher": true,
+    "ShowIdentifyMonitorsButton": true,
+    "LinkedLevelsActive": false,
+    "ExcludedFromSyncMonitorIds": [],
+    "Monitors": [],
+    "CustomVcpMappings": [],
+    "Profiles": [],
+    "NextProfileId": 1
   },
   "QuickCardResourceMode": 0,
   "QuickCardAnimationSpeedPercent": 150,

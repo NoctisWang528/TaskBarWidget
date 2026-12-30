@@ -23,6 +23,7 @@ public sealed partial class SettingsWindow
         "media" => ("媒体", "\uE8D6"),
         "peripheralBattery" => ("外设电量", "\uE996"),
         "aiUsage" => ("AI 用量", "\uE9D9"),
+        "display" => ("显示器控制", "\uE7F4"),
         _ => throw new ArgumentOutOfRangeException(nameof(id))
     };
 
@@ -88,6 +89,11 @@ public sealed partial class SettingsWindow
         if (_currentPage == "quickCardsWeather")
         {
             RenderQuickCardsWeather();
+            return;
+        }
+        if (_currentPage == "quickCardsDisplay")
+        {
+            RenderDisplayControl();
             return;
         }
 

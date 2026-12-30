@@ -36,6 +36,7 @@ namespace Cards
         constexpr float HeightUpdate{ 180.0f };
         constexpr float HeightPeripheralCompact{ 200.f };
         constexpr float HeightPeripheralDetailed{ 300.f };
+        constexpr float HeightDisplay{ 232.0f };
         constexpr float PeripheralRowTop{ HeaderBottom + 8.f };
         constexpr float PeripheralCompactNameTop{ PeripheralRowTop + 48.f };
         constexpr float PeripheralCompactNameHeight{ 16.0f };

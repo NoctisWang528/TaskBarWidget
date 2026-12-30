@@ -9,6 +9,7 @@ using TaskBarWidgets.Media.Integration;
 using TaskbarLyrics.Core.Utilities;
 using TaskBarWidgets.Media.Updates;
 using TaskBarWidgets.Media.Peripherals;
+using TaskBarWidgets.Media.DisplayControl;
 using System.Reflection;
 
 namespace TaskbarLyrics.App;
@@ -29,6 +30,7 @@ public partial class App : System.Windows.Application
     private PeripheralBatteryService? _peripherals;
     private HidPeripheralBatteryProvider? _hidPeripherals;
     private AiUsageHub _aiUsage = null!;
+    private DisplayControlService? _display;
     private int _peripheralPublishPending;
     private AudioSnapshot? _lastAudio;
     private readonly SemaphoreSlim _audioRequests = new(1, 1);
@@ -96,6 +98,13 @@ public partial class App : System.Windows.Application
                 token => Dispatcher.InvokeAsync(BuildCardSnapshot, System.Windows.Threading.DispatcherPriority.Background, token).Task,
                 (request, generation, token) => Dispatcher.InvokeAsync(() =>
                     HandleCardRequestAsync(request, generation, token)).Task.Unwrap());
+            _display = new DisplayControlService(
+                () => Settings,
+                updated => SaveSettings(updated),
+                () => { if (!_shutdownRequested && !Dispatcher.HasShutdownStarted) _cards?.PublishSnapshot(); },
+                action => Dispatcher.InvokeAsync(action).Task,
+                Path.Combine(AppDataPaths.CacheDirectory, "display-control-state.json"),
+                AppDataPaths.CacheDirectory);
             _cards.VisibilityChanged += () => _ = Dispatcher.InvokeAsync(ApplyCardLyricsVisibility);
             _cards.Start();
             _cardTimer = new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(400),
@@ -141,6 +150,7 @@ public partial class App : System.Windows.Application
                 if (CardConsumers.KeepMediaWarm) _cards?.PublishSnapshot();
             };
             _pipe.Start();
+            _display.Start();
             var peripheralCatalog = new WindowsPeripheralCatalog();
             _hidPeripherals = new HidPeripheralBatteryProvider(_applicationRoot);
             _peripherals = new PeripheralBatteryService(
@@ -238,7 +248,8 @@ public partial class App : System.Windows.Application
     private object BuildCardSnapshot() => _media is null
         ? new { connected = false }
         : _cardSnapshot.Build(Settings, _media.CaptureControls(), _media.CardFrame, _lastAudio,
-            _updates?.Snapshot ?? _updateUnavailable, _cards?.Connected == true, _peripherals?.Snapshot, _aiUsage.Snapshot);
+            _updates?.Snapshot ?? _updateUnavailable, _cards?.Connected == true, _peripherals?.Snapshot,
+            _aiUsage.Snapshot, _display?.BuildCardSnapshot());
 
     // The native card front-end only gets the actions its widgets need: audio,
     // media transport, weather status/refresh, history, lyrics, update and the
@@ -258,6 +269,9 @@ public partial class App : System.Windows.Application
         {
             case "getPeripheralDiagnostics": return new { report = PeripheralDiagnostics.Export(
                 salt => _peripherals?.ExportDiagnostics(salt) ?? "{}", _hidPeripherals?.Diagnostics ?? []) };
+            case "displayCommand":
+                if (_display is null) throw new InvalidOperationException("显示器控制服务尚未准备好。");
+                return await _display.ExecuteCardCommandAsync(payload, token);
             case "setAiUsagePreferences": return SetAiUsagePreferences(payload);
             case "getAiUsage": return CardSnapshotBuilder.DescribeAiUsage(_aiUsage.Read(
                 AiUsageHub.Text(payload, "providerId") is { Length: > 0 } aiId ? aiId : null, payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("force", out var forceAi) && forceAi.ValueKind == JsonValueKind.True));
@@ -506,6 +520,9 @@ public partial class App : System.Windows.Application
         {
             case "getPeripheralDiagnostics": return new { report = PeripheralDiagnostics.Export(
                 salt => _peripherals?.ExportDiagnostics(salt) ?? "{}", _hidPeripherals?.Diagnostics ?? []) };
+            case "displayCommand":
+                if (_display is null) throw new InvalidOperationException("显示器控制服务尚未准备好。");
+                return await _display.ExecuteUiCommandAsync(payload, token);
             case "setAiUsagePreferences": return SetAiUsagePreferences(payload);
             case "configureAiUsage": return CardSnapshotBuilder.DescribeAiUsage(await _aiUsage.ConfigureAsync(payload, token));
             case "saveAiUsageManual": return CardSnapshotBuilder.DescribeAiUsage(await _aiUsage.SaveManualAsync(payload, token));
@@ -796,6 +813,7 @@ public partial class App : System.Windows.Application
         ApplyCardSchedule();
         _cardSnapshot.SetConfiguration(Settings);
         PublishCardConfiguration();
+        _display?.ApplyConfiguration(Settings.DisplayControl);
         _cards?.PublishSnapshot();
         return true;
     }
@@ -828,6 +846,7 @@ public partial class App : System.Windows.Application
         if (_updates is not null) TaskObserver.Observe(_updates.DisposeAsync().AsTask(), "update service shutdown");
         if (_peripherals is not null) TaskObserver.Observe(_peripherals.DisposeAsync().AsTask(), "peripheral service shutdown");
         _settingsService?.Dispose();
+        _display?.Dispose();
         _audio.Dispose();
         if (_ui is not null) TaskObserver.Observe(_ui.DisposeAsync().AsTask(), "WinUI shutdown");
         _media?.Dispose();
@@ -850,6 +869,7 @@ public partial class App : System.Windows.Application
         if (_peripherals is not null) await _peripherals.DisposeAsync();
         // Stop input producers before releasing the media services they call into.
         _settingsService?.Dispose();
+        _display?.Dispose();
         if (_ui is not null) await _ui.DisposeAsync();
         if (_cards is not null) await _cards.DisposeAsync();
         await _audio.DisposeAsync();

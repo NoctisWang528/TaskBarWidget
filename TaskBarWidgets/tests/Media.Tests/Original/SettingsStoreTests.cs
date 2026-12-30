@@ -17,8 +17,8 @@ public sealed class SettingsStoreTests
         for (var pass = 0; pass < 2; pass++)
         {
             settings.NormalizeQuickCards();
-            Assert.Equal(["aiUsage", "weather", "traffic", "media", "device", "peripheralBattery"], settings.QuickCardOrder);
-            Assert.Equal([0, 0, 0, 1, 1, 1], settings.QuickCardOrder.Select(id => settings.QuickCardColumns[id]));
+            Assert.Equal(["aiUsage", "weather", "traffic", "display", "media", "device", "peripheralBattery"], settings.QuickCardOrder);
+            Assert.Equal([0, 0, 0, 0, 1, 1, 1], settings.QuickCardOrder.Select(id => settings.QuickCardColumns[id]));
             Assert.Equal(settings.QuickCardOrder.Order(), settings.QuickCardColumns.Keys.Order());
             Assert.Equal(settings.QuickCardOrder.Order(), settings.QuickCardEnabled.Keys.Order());
             Assert.False(settings.QuickCardEnabled["media"]);
@@ -76,7 +76,8 @@ public sealed class SettingsStoreTests
             var loaded = store.Load();
             Assert.Equal(expectedSpeedPercent, loaded.QuickCardAnimationSpeedPercent);
             Assert.Equal(expectedFps, loaded.QuickCardAnimationFps);
-            Assert.Equal(["media", "traffic", "weather", "device", "peripheralBattery", "aiUsage"], loaded.QuickCardOrder);
+            Assert.Equal(["media", "traffic", "display", "weather", "device", "peripheralBattery", "aiUsage"], loaded.QuickCardOrder);
+            Assert.True(loaded.QuickCardEnabled["display"]);
             Assert.True(loaded.QuickCardEnabled["aiUsage"]);
             Assert.All(loaded.AiUsageEnabledServices.Values, enabled => Assert.False(enabled));
             Assert.False(loaded.QuickCardEnabled["media"]);
@@ -434,7 +435,8 @@ public sealed class SettingsStoreTests
             Assert.True(loaded.QuickCardEnabled["traffic"]);
             Assert.True(loaded.QuickCardEnabled["device"]);
             Assert.True(loaded.QuickCardEnabled["media"]);
-            Assert.Equal(["weather", "device", "traffic", "media", "peripheralBattery", "aiUsage"], loaded.QuickCardOrder);
+            Assert.Equal(["weather", "device", "display", "traffic", "media", "peripheralBattery", "aiUsage"], loaded.QuickCardOrder);
+            Assert.True(loaded.QuickCardEnabled["display"]);
             Assert.True(loaded.QuickCardEnabled["aiUsage"]);
             Assert.All(loaded.AiUsageEnabledServices.Values, enabled => Assert.False(enabled));
             Assert.Equal(150, loaded.QuickCardAnimationSpeedPercent);

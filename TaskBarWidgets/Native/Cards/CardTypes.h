@@ -22,10 +22,11 @@ namespace Cards
         Update = 4,
         PeripheralBattery = 5,
         AiUsage = 6,
+        Display = 7,
     };
 
     inline constexpr Kind AllKinds[]{ Kind::Weather, Kind::Traffic, Kind::Device, Kind::Media,
-        Kind::Update, Kind::PeripheralBattery, Kind::AiUsage };
+        Kind::Update, Kind::PeripheralBattery, Kind::AiUsage, Kind::Display };
 
     const wchar_t* IdOf(Kind kind);
     bool KindFromId(const std::wstring& id, Kind& kind);
@@ -59,9 +60,9 @@ namespace Cards
     // parameters all come from here; none of it is re-derived natively.
     struct Config
     {
-        std::vector<std::wstring> order{ L"weather", L"traffic", L"device", L"media", L"peripheralBattery", L"aiUsage" };
-        std::map<std::wstring, int> columns{ { L"weather", 0 }, { L"traffic", 1 }, { L"device", 0 }, { L"media", 1 }, { L"peripheralBattery", 0 }, { L"aiUsage", 1 } };
-        std::map<std::wstring, bool> enabled{ { L"weather", false }, { L"traffic", true }, { L"device", true }, { L"media", true }, { L"peripheralBattery", true }, { L"aiUsage", true } };
+        std::vector<std::wstring> order{ L"weather", L"traffic", L"device", L"media", L"peripheralBattery", L"aiUsage", L"display" };
+        std::map<std::wstring, int> columns{ { L"weather", 0 }, { L"traffic", 1 }, { L"device", 0 }, { L"media", 1 }, { L"peripheralBattery", 0 }, { L"aiUsage", 1 }, { L"display", 0 } };
+        std::map<std::wstring, bool> enabled{ { L"weather", false }, { L"traffic", true }, { L"device", true }, { L"media", true }, { L"peripheralBattery", true }, { L"aiUsage", true }, { L"display", true } };
         std::wstring resourceMode{ L"Resident" };
         int animationSpeedPercent{150};
         int animationFps{0}; // 0 follows the monitor refresh rate.
@@ -390,6 +391,68 @@ namespace Cards
         int ProgressPercent() const;
     };
 
+    struct DisplayOption
+    {
+        int value{ 0 };
+        std::wstring label;
+    };
+
+    struct DisplayState;
+
+    struct DisplayMonitorState
+    {
+        std::wstring id;
+        int number{ 0 };
+        std::wstring name;
+        std::wstring communication;
+        bool supportsBrightness{ false }, supportsContrast{ false }, supportsVolume{ false };
+        bool supportsInputSource{ false }, supportsRotation{ false }, supportsRefreshRate{ false };
+        bool supportsColorTemperature{ false }, supportsPowerState{ false };
+        bool showBrightness{ false }, showContrast{ false }, showVolume{ false };
+        bool showInputSource{ false }, showRotation{ false }, showRefreshRate{ false };
+        bool showColorTemperature{ false }, showPowerState{ false };
+        int brightness{ 0 }, contrast{ 0 }, volume{ 0 };
+        bool hasBrightness{ false }, hasContrast{ false }, hasVolume{ false };
+        int inputSource{ 0 };
+        std::wstring inputSourceLabel;
+        std::vector<DisplayOption> inputSources;
+        int colorTemperature{ 0 };
+        std::wstring colorTemperatureLabel;
+        std::vector<DisplayOption> colorTemperatures;
+        int powerState{ 0 };
+        std::wstring powerStateLabel;
+        std::vector<DisplayOption> powerStates;
+        int orientation{ 0 };
+        int refreshRate{ -1 };
+        std::vector<int> refreshRates;
+        bool excludedFromSync{ false };
+        bool brightnessLinked{ false };
+        bool sharesDisplaySource{ false };
+        bool IsLinkedTarget(const DisplayState& state) const;
+    };
+
+    struct DisplayProfileSummary
+    {
+        int id{ 0 };
+        std::wstring name;
+    };
+
+    struct DisplayState
+    {
+        long long revision{ -1 };
+        std::wstring status;
+        bool refreshing{ false };
+        bool linked{ false };
+        bool linkedAvailable{ false };
+        int linkedBrightness{ 0 };
+        int linkedCount{ 0 };
+        int excludedCount{ 0 };
+        bool showProfileSwitcher{ true };
+        bool showIdentify{ true };
+        std::vector<DisplayProfileSummary> profiles;
+        std::vector<DisplayMonitorState> monitors;
+    };
+
     // Whole replaceable snapshot: new lyrics can never evict audio state because
     // every part carries its own revision.
     struct Snapshot
@@ -403,6 +466,7 @@ namespace Cards
         UpdateState update;
         PeripheralBatteryState peripheralBattery;
         AiUsageState aiUsage;
+        DisplayState display;
         std::wstring statusText;
         int toolWindowTheme{ 0 }; // AppSettings: System=0, Light=1, Dark=2.
         bool connected{ false };

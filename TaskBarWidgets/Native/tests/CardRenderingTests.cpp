@@ -127,6 +127,7 @@ namespace
                 trafficLayer, selection);
             break;
         case Kind::AiUsage: Paint::AiUsage(context.Get(), snapshot, environment, frame.regions, width, height, interaction); break;
+        case Kind::Display: Paint::Display(context.Get(), snapshot, environment, frame.regions, width, height, interaction, false); break;
         case Kind::Device: Paint::Device(context.Get(), snapshot, environment, frame.regions, width, height, interaction); break;
         case Kind::Media: Paint::Media(context.Get(), snapshot, coverTransition, {}, environment, frame.regions, width, height, interaction); break;
         case Kind::PeripheralBattery: Paint::PeripheralBattery(context.Get(), snapshot, environment, frame.regions, width, height, interaction, peripheralPage); break;
@@ -571,6 +572,22 @@ namespace
         devices[2].batteries = {{L"left", 72, L"", false, false},
             {L"right", 85, L"", false, false}, {L"case", 50, L"", false, true}};
         for (auto& device : devices) device.updatedAt = weather.observedAt;
+        auto& monitor = snapshot.display.monitors.emplace_back();
+        monitor.id = L"gallery";
+        monitor.name = L"桌面显示器";
+        monitor.number = 1;
+        monitor.communication = L"DDC/CI";
+        monitor.showBrightness = monitor.supportsBrightness = monitor.hasBrightness = true;
+        monitor.brightness = 65;
+        monitor.showContrast = monitor.supportsContrast = monitor.hasContrast = true;
+        monitor.contrast = 50;
+        monitor.showInputSource = monitor.supportsInputSource = true;
+        monitor.inputSources = {{15, L"DisplayPort"}, {17, L"HDMI"}};
+        monitor.inputSource = 15;
+        monitor.inputSourceLabel = L"DisplayPort";
+        monitor.showRefreshRate = monitor.supportsRefreshRate = true;
+        monitor.refreshRate = 144;
+        monitor.refreshRates = {60, 120, 144};
         snapshot.update.message = L"更新包已通过校验";
         return snapshot;
     }
@@ -584,6 +601,21 @@ namespace
         const auto background = frame.Pixel(frame.width / 2, 2)[1];
         Require(frame.Pixel(0, 0)[1] != background, label + ": missing rounded fallback background");
         Require(!frame.regions.All().empty(), label + ": painter produced no regions");
+        if (frame.kind == Kind::Display)
+        {
+            for (int id : {800, 802, 803})
+            {
+                const auto* button = frame.regions.Find(id);
+                Require(button != nullptr, label + ": missing display header button");
+                const auto& rect = button->bounds;
+                const auto shade = frame.Pixel(static_cast<UINT>((rect.left + 3) * scale),
+                    static_cast<UINT>((rect.top + rect.bottom) * 0.5f * scale))[1];
+                Require(std::abs(shade - background) < 40, label + ": display header fill obscures foreground");
+            }
+            Require(std::any_of(frame.regions.All().begin(), frame.regions.All().end(), [](const auto& region)
+                { return region.enabled && region.action == L"displayMenu:gallery:refreshRate"; }),
+                label + ": refresh rate selector unavailable");
+        }
 
         // In gallery mode the area outside the common inset is the flat card fill.
         // Ignore rounded corners and allow one physical pixel for shape antialiasing.

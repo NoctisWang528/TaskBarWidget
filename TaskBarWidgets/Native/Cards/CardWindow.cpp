@@ -42,12 +42,48 @@ namespace Cards
             return AudioState::ActiveEndpoint(action == L"setVolume:input" ? audio.inputs : audio.outputs);
         }
 
+        const DisplayMonitorState* DisplaySliderMonitor(const DisplayState& display, const std::wstring& action)
+        {
+            const auto colon = action.find(L':');
+            if (colon == std::wstring::npos) return nullptr;
+            const auto id = action.substr(colon + 1);
+            for (const auto& monitor : display.monitors)
+                if (monitor.id == id) return &monitor;
+            return nullptr;
+        }
+
+        std::optional<double> DisplaySliderValue(const DisplayState& display, const std::wstring& action)
+        {
+            if (action == L"displayLinkedBrightness")
+                return display.linked ? std::optional<double>(display.linkedBrightness / 100.0) : std::nullopt;
+            const auto* monitor = DisplaySliderMonitor(display, action);
+            if (!monitor) return std::nullopt;
+            if (action.rfind(L"displayBrightness:", 0) == 0) return monitor->brightness / 100.0;
+            if (action.rfind(L"displayContrast:", 0) == 0) return monitor->contrast / 100.0;
+            if (action.rfind(L"displayVolume:", 0) == 0) return monitor->volume / 100.0;
+            return std::nullopt;
+        }
+
         bool SameSliderTarget(const Snapshot& before, const Snapshot& after, const std::wstring& action)
         {
             if (action == L"seek")
                 return after.media.canSeek && after.media.duration > 0 &&
                     before.media.selectedSourceId == after.media.selectedSourceId &&
                     (!after.media.selectedSourceId.empty() || before.media.source == after.media.source);
+            if (action.rfind(L"display", 0) == 0)
+            {
+                if (!DisplaySliderValue(before.display, action) || !DisplaySliderValue(after.display, action))
+                    return false;
+                if (action == L"displayLinkedBrightness")
+                    return after.display.linked && after.display.linkedCount > 0;
+                const auto* previousMonitor = DisplaySliderMonitor(before.display, action);
+                const auto* nextMonitor = DisplaySliderMonitor(after.display, action);
+                if (!previousMonitor || !nextMonitor || previousMonitor->id != nextMonitor->id) return false;
+                if (action.rfind(L"displayBrightness:", 0) == 0)
+                    return nextMonitor->showBrightness && !nextMonitor->brightnessLinked;
+                if (action.rfind(L"displayContrast:", 0) == 0) return nextMonitor->showContrast;
+                return nextMonitor->showVolume;
+            }
             const auto* previous = SliderEndpoint(before.audio, action);
             const auto* next = SliderEndpoint(after.audio, action);
             return previous && next && next->canControl && previous->id == next->id &&
@@ -271,6 +307,7 @@ namespace Cards
         float sliderRatio{};
         float sliderPointerOffset{};
         bool sliderSeeking{};
+        bool displayIndividualsExpanded{};
         double seekStartPosition{};
         bool waitingForSeekSample{};
         ULONGLONG lastSliderSent{};
@@ -349,6 +386,7 @@ namespace Cards
                 const auto* region = regions.Find(id);
                 if (!region) return 0.0;
                 if (region->action == L"seek") return snapshot.media.duration > 0 ? snapshot.media.position / snapshot.media.duration : 0.0;
+                if (const auto display = DisplaySliderValue(snapshot.display, region->action)) return *display;
                 const auto* endpoint = SliderEndpoint(snapshot.audio, region->action);
                 return endpoint ? endpoint->volume : 0.0;
             },
@@ -792,6 +830,10 @@ namespace Cards
             case Kind::Traffic: snapshot.traffic = value.traffic; break;
             case Kind::AiUsage: snapshot.aiUsage = value.aiUsage; break;
             case Kind::Update: snapshot.update = value.update; break;
+            case Kind::Display:
+                if (value.display.linked && !snapshot.display.linked) impl->displayIndividualsExpanded = false;
+                snapshot.display = value.display;
+                break;
             default: return;
             }
             snapshot.statusText = value.statusText;
@@ -1067,6 +1109,20 @@ namespace Cards
         host.OnPageLayoutChanged();
         if (visible) Paint();
         AnimatePageContent(direction);
+    }
+
+    void CardWindow::SetDisplayIndividuals(bool expanded)
+    {
+        if (kind != Kind::Display || impl->displayIndividualsExpanded == expanded) return;
+        impl->displayIndividualsExpanded = expanded;
+        impl->dirty = true;
+        host.OnPageLayoutChanged();
+        if (visible) Paint();
+    }
+
+    bool CardWindow::DisplayIndividualsExpanded() const
+    {
+        return impl->displayIndividualsExpanded;
     }
 
     void CardWindow::TurnPage(int direction)
@@ -1603,6 +1659,10 @@ namespace Cards
                 case Kind::Update:
                     Paint::Update(context, painted, environment, regions, widthDip, heightDip, interaction);
                     break;
+                case Kind::Display:
+                    Paint::Display(context, painted, environment, regions, widthDip, heightDip, interaction,
+                        impl->displayIndividualsExpanded);
+                    break;
                 }
                 // The glass selection ring sits above the calendar on the summary surface.
                 const bool glassSummary = kind == Kind::Traffic && layer == 0 && interaction.compositedGlass;
@@ -2010,6 +2070,8 @@ namespace Cards
                         value = impl->sliderRatio;
                     else if (copy.action == L"seek")
                         value = snapshot.media.duration > 0 ? snapshot.media.position / snapshot.media.duration : 0;
+                    else if (const auto display = DisplaySliderValue(snapshot.display, copy.action))
+                        value = *display;
                     else if (const auto* endpoint = SliderEndpoint(snapshot.audio, copy.action))
                         value = endpoint->volume;
                     UpdateSlider(copy, static_cast<float>(std::clamp(value + (virtualKey == VK_LEFT ? -0.05 : 0.05), 0.0, 1.0)));
@@ -2051,6 +2113,7 @@ namespace Cards
         case Kind::Media: name = L"媒体"; break;
         case Kind::Update: name = L"更新"; break;
         case Kind::PeripheralBattery: name = L"外设电量"; break;
+        case Kind::Display: name = L"显示器"; break;
         }
         return name;
     }

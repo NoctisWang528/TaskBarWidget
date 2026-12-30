@@ -82,6 +82,23 @@ namespace Cards::Protocol
             return result;
         }
 
+        std::vector<DisplayOption> Options(const JsonObject& parent, const wchar_t* key)
+        {
+            std::vector<DisplayOption> result;
+            const auto array = Array(parent, key);
+            if (!array) return result;
+            for (const auto& entry : array)
+            {
+                if (entry.ValueType() != JsonValueType::Object) continue;
+                const auto item = entry.GetObject();
+                DisplayOption option;
+                option.value = Integer(item, L"value");
+                option.label = Text(item, L"label");
+                result.push_back(std::move(option));
+            }
+            return result;
+        }
+
         bool MicaTuningFrom(const JsonObject& parent, MicaTuning& tuning)
         {
             const auto mica = Object(parent, L"mica");
@@ -110,6 +127,8 @@ namespace Cards::Protocol
                 config.order.push_back(L"peripheralBattery");
             if (std::find(config.order.begin(), config.order.end(), L"aiUsage") == config.order.end())
                 config.order.push_back(L"aiUsage");
+            if (std::find(config.order.begin(), config.order.end(), L"display") == config.order.end())
+                config.order.push_back(L"display");
             if (const auto columns = Object(quickCards, L"columns"))
             {
                 for (auto& [id, column] : config.columns)
@@ -621,6 +640,98 @@ namespace Cards::Protocol
             state.canInstall = Boolean(update, L"canInstall");
             return true;
         }
+
+        bool DisplayFrom(const JsonObject& display, DisplayState& state)
+        {
+            if (!display) return false;
+            const long long revision = static_cast<long long>(Number(display, L"revision", -1));
+            if (revision >= 0 && revision <= state.revision) return false;
+            if (revision >= 0) state.revision = revision;
+            state.status = Text(display, L"status");
+            state.refreshing = Boolean(display, L"refreshing");
+            state.linked = Boolean(display, L"linked");
+            state.linkedAvailable = Boolean(display, L"linkedAvailable");
+            state.linkedBrightness = std::clamp(Integer(display, L"linkedBrightness"), 0, 100);
+            state.linkedCount = (std::max)(0, Integer(display, L"linkedCount"));
+            state.excludedCount = (std::max)(0, Integer(display, L"excludedCount"));
+            state.showProfileSwitcher = Boolean(display, L"showProfileSwitcher", true);
+            state.showIdentify = Boolean(display, L"showIdentify", true);
+            state.profiles.clear();
+            if (const auto profiles = Array(display, L"profiles"))
+            {
+                for (const auto& entry : profiles)
+                {
+                    if (entry.ValueType() != JsonValueType::Object) continue;
+                    const auto item = entry.GetObject();
+                    DisplayProfileSummary profile;
+                    profile.id = Integer(item, L"id");
+                    profile.name = Text(item, L"name");
+                    if (profile.id > 0) state.profiles.push_back(std::move(profile));
+                }
+            }
+            state.monitors.clear();
+            if (const auto monitors = Array(display, L"monitors"))
+            {
+                for (const auto& entry : monitors)
+                {
+                    if (entry.ValueType() != JsonValueType::Object) continue;
+                    const auto item = entry.GetObject();
+                    DisplayMonitorState monitor;
+                    monitor.id = Text(item, L"id");
+                    if (monitor.id.empty()) continue;
+                    monitor.number = Integer(item, L"number");
+                    monitor.name = Text(item, L"name");
+                    monitor.communication = Text(item, L"communication");
+                    monitor.supportsBrightness = Boolean(item, L"supportsBrightness");
+                    monitor.supportsContrast = Boolean(item, L"supportsContrast");
+                    monitor.supportsVolume = Boolean(item, L"supportsVolume");
+                    monitor.supportsInputSource = Boolean(item, L"supportsInputSource");
+                    monitor.supportsRotation = Boolean(item, L"supportsRotation");
+                    monitor.supportsRefreshRate = Boolean(item, L"supportsRefreshRate");
+                    monitor.supportsColorTemperature = Boolean(item, L"supportsColorTemperature");
+                    monitor.supportsPowerState = Boolean(item, L"supportsPowerState");
+                    monitor.showBrightness = Boolean(item, L"showBrightness");
+                    monitor.showContrast = Boolean(item, L"showContrast");
+                    monitor.showVolume = Boolean(item, L"showVolume");
+                    monitor.showInputSource = Boolean(item, L"showInputSource");
+                    monitor.showRotation = Boolean(item, L"showRotation");
+                    monitor.showRefreshRate = Boolean(item, L"showRefreshRate");
+                    monitor.showColorTemperature = Boolean(item, L"showColorTemperature");
+                    monitor.showPowerState = Boolean(item, L"showPowerState");
+                    monitor.brightness = std::clamp(Integer(item, L"brightness"), 0, 100);
+                    monitor.contrast = std::clamp(Integer(item, L"contrast"), 0, 100);
+                    monitor.volume = std::clamp(Integer(item, L"volume"), 0, 100);
+                    monitor.hasBrightness = Boolean(item, L"hasBrightness");
+                    monitor.hasContrast = Boolean(item, L"hasContrast");
+                    monitor.hasVolume = Boolean(item, L"hasVolume");
+                    monitor.inputSource = Integer(item, L"inputSource");
+                    monitor.inputSourceLabel = Text(item, L"inputSourceLabel");
+                    monitor.inputSources = Options(item, L"inputSources");
+                    monitor.colorTemperature = Integer(item, L"colorTemperature");
+                    monitor.colorTemperatureLabel = Text(item, L"colorTemperatureLabel");
+                    monitor.colorTemperatures = Options(item, L"colorTemperatures");
+                    monitor.powerState = Integer(item, L"powerState");
+                    monitor.powerStateLabel = Text(item, L"powerStateLabel");
+                    monitor.powerStates = Options(item, L"powerStates");
+                    monitor.orientation = std::clamp(Integer(item, L"orientation"), 0, 3);
+                    monitor.refreshRate = Integer(item, L"refreshRate", -1);
+                    if (const auto rates = Array(item, L"refreshRates"))
+                    {
+                        for (const auto& rate : rates)
+                        {
+                            if (rate.ValueType() != JsonValueType::Number) continue;
+                            try { monitor.refreshRates.push_back(static_cast<int>(rate.GetNumber())); }
+                            catch (...) {}
+                        }
+                    }
+                    monitor.excludedFromSync = Boolean(item, L"excludedFromSync");
+                    monitor.brightnessLinked = Boolean(item, L"brightnessLinked");
+                    monitor.sharesDisplaySource = Boolean(item, L"sharesDisplaySource");
+                    state.monitors.push_back(std::move(monitor));
+                }
+            }
+            return true;
+        }
     }
 
     std::wstring JsonString(const std::wstring& value)
@@ -690,6 +801,7 @@ namespace Cards::Protocol
         target.update.revision = -1;
         target.peripheralBattery.revision = -1;
         target.aiUsage.revision = -1;
+        target.display.revision = -1;
     }
 
     bool ApplySnapshot(Snapshot& target, const std::wstring& payloadJson, Changes& changes)
@@ -716,6 +828,8 @@ namespace Cards::Protocol
                 changes.peripheralBattery = PeripheralFrom(peripherals, target.peripheralBattery);
             if (const auto aiUsage = Object(payload, L"aiUsage"))
                 changes.aiUsage = AiUsageFrom(aiUsage, target.aiUsage);
+            if (const auto display = Object(payload, L"display"))
+                changes.display = DisplayFrom(display, target.display);
             const auto status = Text(payload, L"statusText");
             if (status != target.statusText) { target.statusText = status; changes.status = true; }
             const int theme = std::clamp(Integer(payload, L"toolWindowTheme", target.toolWindowTheme), 0, 2);
@@ -792,6 +906,12 @@ namespace Cards::Protocol
     bool ApplyAiUsageReply(AiUsageState& target, const std::wstring& payloadJson)
     {
         try { return AiUsageFrom(JsonObject::Parse(payloadJson), target); }
+        catch (...) { return false; }
+    }
+
+    bool ApplyDisplayReply(DisplayState& target, const std::wstring& payloadJson)
+    {
+        try { return DisplayFrom(JsonObject::Parse(payloadJson), target); }
         catch (...) { return false; }
     }
 

@@ -100,6 +100,8 @@ namespace Cards
         void CommitGroupBounds(const RECT& bounds);
         void SetWeatherView(bool forecast, int offset = 0);
         void SetPeripheralPage(int page);
+        void SetDisplayIndividuals(bool expanded);
+        bool DisplayIndividualsExpanded() const;
         void TurnPage(int direction);
         bool PageTransitionRunning() const;
         int PeripheralPage() const { return peripheralPage; }
@@ -292,9 +294,12 @@ namespace Cards
         void PeripheralBattery(ID2D1DeviceContext* context, const Snapshot& snapshot,
             const CardEnvironment& environment, Layout::Table& regions, float widthDip, float heightDip,
             const Interaction& interaction = {}, int page = 0, std::vector<PeripheralName>* names = nullptr);
+        void Display(ID2D1DeviceContext* context, const Snapshot& snapshot,
+            const CardEnvironment& environment, Layout::Table& regions, float widthDip, float heightDip,
+            const Interaction& interaction = {}, bool individualsExpanded = false);
 
         // Auto-height measurement for the weather and device cards.
         float MeasureHeight(Kind kind, const Snapshot& snapshot, const CardEnvironment& environment,
-            float widthDip, int peripheralPage = 0);
+            float widthDip, int peripheralPage = 0, bool displayIndividualsExpanded = false);
     }
 }

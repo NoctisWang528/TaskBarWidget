@@ -10,14 +10,14 @@ namespace TaskBarWidgets.Media.Integration;
 internal sealed record CardStatePayload(
     string statusText, bool connected, int toolWindowTheme, object? quickCards, MediaControlPayload media,
     object lyrics, object audio, object? traffic, object? weather, object update,
-    PeripheralBatterySnapshot? peripheralBattery, object? aiUsage);
+    PeripheralBatterySnapshot? peripheralBattery, object? aiUsage, object? display);
 
 // A writer owns one instance per pipe connection. These immutable sections are
 // replaced as a unit by their owners. Null in a negotiated push means retain
 // the previous section. A real reset is represented by a new, empty section.
 internal sealed class CardSectionDelta
 {
-    private object? _configuration, _traffic, _weather, _aiUsage;
+    private object? _configuration, _traffic, _weather, _aiUsage, _display;
     private PeripheralBatterySnapshot? _peripherals;
 
     internal CardStatePayload Filter(CardStatePayload state) => state with
@@ -26,7 +26,8 @@ internal sealed class CardSectionDelta
         traffic = Changed(ref _traffic, state.traffic),
         weather = Changed(ref _weather, state.weather),
         peripheralBattery = Changed(ref _peripherals, state.peripheralBattery),
-        aiUsage = Changed(ref _aiUsage, state.aiUsage)
+        aiUsage = Changed(ref _aiUsage, state.aiUsage),
+        display = Changed(ref _display, state.display)
     };
 
     private static T? Changed<T>(ref T? previous, T? next) where T : class
@@ -90,7 +91,8 @@ internal sealed class CardSnapshotBuilder(AppSettings initial)
 
     internal CardStatePayload Build(AppSettings settings, MediaControlPayload controls, CardFrame? frame,
         AudioSnapshot? audio, UpdateSnapshot? update, bool connected,
-        PeripheralBatterySnapshot? peripherals = null, AiUsageSnapshot? aiUsage = null) => new(
+        PeripheralBatterySnapshot? peripherals = null, AiUsageSnapshot? aiUsage = null,
+        object? display = null) => new(
             statusText: connected ? "" : "媒体服务正在连接…",
             connected: connected,
             toolWindowTheme: (int)settings.ToolWindowTheme,
@@ -102,7 +104,8 @@ internal sealed class CardSnapshotBuilder(AppSettings initial)
             weather: _lastWeather,
             update: DescribeUpdate(update),
             peripheralBattery: peripherals ?? new PeripheralBatterySnapshot(),
-            aiUsage: CachedAiUsage(aiUsage));
+            aiUsage: CachedAiUsage(aiUsage),
+            display: display);
 
     private object? CachedAiUsage(AiUsageSnapshot? snapshot)
     {

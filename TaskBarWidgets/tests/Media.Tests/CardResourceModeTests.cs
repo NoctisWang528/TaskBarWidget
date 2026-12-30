@@ -22,7 +22,7 @@ public sealed class CardResourceModeTests : IDisposable
         var settings = new AppSettings {
             QuickCardResourceMode = resident ? QuickCardResourceMode.Resident : QuickCardResourceMode.OnDemand
         };
-        foreach (var id in new[] { "media", "device", "weather", "traffic", "peripheralBattery", "aiUsage", "" })
+        foreach (var id in new[] { "media", "device", "weather", "traffic", "peripheralBattery", "aiUsage", "display", "" })
         {
             settings.QuickCardEnabled.Clear();
             if (id.Length > 0) settings.QuickCardEnabled[id] = true;

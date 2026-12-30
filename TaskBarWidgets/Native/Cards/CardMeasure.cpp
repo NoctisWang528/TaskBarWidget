@@ -7,7 +7,7 @@ namespace Cards::Paint
     // content exactly like the WinUI versions (padding plus measured rows); the
     // fixed cards report their constant height.
     float MeasureHeight(Kind kind, const Snapshot& snapshot, const CardEnvironment& environment,
-        float widthDip, int peripheralPage)
+        float widthDip, int peripheralPage, bool displayIndividualsExpanded)
     {
         switch (kind)
         {
@@ -25,6 +25,8 @@ namespace Cards::Paint
         }
         case Kind::Device:
             return DeviceHeight(snapshot, environment, widthDip);
+        case Kind::Display:
+            return DisplayHeight(snapshot, environment, widthDip, displayIndividualsExpanded);
         default:
             return Layout::DefaultHeightDip(kind);
         }

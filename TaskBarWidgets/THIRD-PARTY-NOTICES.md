@@ -10,6 +10,10 @@ Binary distributions include the product `LICENSE` and `NOTICE`, this file, and 
 
 Quick-card liquid glass adapts the circular lens and rounded-edge highlight profiles from [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass/tree/eb4a0ea2e17542ea28c2e71088f7dd9acf77aad5), Copyright 2025 Kyant, under Apache-2.0. The license text, source and modification notices are in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt). The native Windows renderer does not bundle Compose or Android binaries.
 
+Display control adapts Windows display configuration, DDC/CI operations, the MCCS parser and monitor tables from
+[Microsoft PowerToys Power Display](https://github.com/microsoft/PowerToys/tree/997649d1a9a3b01f0bad83d4f06e0de38f2cd53b/src/modules/powerdisplay),
+Copyright (c) Microsoft Corporation. All rights reserved. See the [MIT license](licenses/MIT.txt).
+
 The single-battery Beats product ID list is adapted from
 [taskbar-battery, AppleEarbuds.cs](https://github.com/DaniChimi/taskbar-battery/blob/f2adfaf0c5358c5980ee3503655964a94693c6cc/src/AppleEarbuds.cs),
 Copyright (c) 2026 Daniele Chiminelli, under [MIT](licenses/MIT.txt).

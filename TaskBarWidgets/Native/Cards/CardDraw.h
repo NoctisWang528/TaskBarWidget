@@ -93,4 +93,6 @@ namespace Cards::Paint
 {
     float WeatherHeight(const Snapshot& snapshot, const CardEnvironment& environment, float widthDip);
     float DeviceHeight(const Snapshot& snapshot, const CardEnvironment& environment, float widthDip);
+    float DisplayHeight(const Snapshot& snapshot, const CardEnvironment& environment, float widthDip,
+        bool individualsExpanded = false);
 }

@@ -17,9 +17,9 @@ public sealed partial class SettingsWindow
         var lyricsGroup = top.Single(item => Equals(item.Tag, "lyricsGroup"));
         var quickCards = top.Single(item => Equals(item.Tag, "quickCards"));
         if (top.Length != 8 || top.Count(item => Equals(item.Tag, "statusRing")) != 1 || top.Any(item => Equals(item.Tag, "audio") || Equals(item.Tag, "shortcuts")) ||
-            lyricsGroup.MenuItems.Count != 5 || quickCards.MenuItems.Count != 4 ||
+            lyricsGroup.MenuItems.Count != 5 || quickCards.MenuItems.Count != 5 ||
             !quickCards.MenuItems.OfType<NavigationViewItem>().Select(item => item.Tag as string)
-                .SequenceEqual(new[] { "quickCards", "quickCardsWeather", "peripheralBattery", "aiUsage" }))
+                .SequenceEqual(new[] { "quickCards", "quickCardsWeather", "quickCardsDisplay", "peripheralBattery", "aiUsage" }))
             throw new InvalidOperationException("Simplified settings navigation did not group lyrics or remove obsolete pages.");
         foreach (var child in lyricsGroup.MenuItems.OfType<NavigationViewItem>())
         {
@@ -29,7 +29,8 @@ public sealed partial class SettingsWindow
         }
         foreach (var child in quickCards.MenuItems.OfType<NavigationViewItem>())
         {
-            window.NavigateTo((string)child.Tag);
+            if (Equals(child.Tag, "quickCardsDisplay")) await window.ProbeDisplayControlsAsync();
+            else window.NavigateTo((string)child.Tag);
             if (window._currentPage != (string)child.Tag || !quickCards.IsExpanded)
                 throw new InvalidOperationException("Nested quick-card navigation failed.");
         }
@@ -84,6 +85,94 @@ public sealed partial class SettingsWindow
             window._split.IsPaneOpen = false;
         }
         return new { checks, systemThemeModified = false, previewUserColorsUntouched = true };
+    }
+
+    private async Task ProbeDisplayControlsAsync()
+    {
+        var previous = ProbeRequestHandler;
+        var state = JsonNode.Parse("""
+            {"revision":1,"options":{"showIdentifyMonitorsButton":true},"monitors":[{"id":"fixture","number":1,
+              "supportsContrast":true,"supportsInputSource":true,"supportsRefreshRate":true,
+              "isDisplaySourceVerified":true,"refreshRate":144,"refreshRates":[60,120,144]}]}
+            """)!.AsObject();
+        var writes = 0;
+        var noticeOpen = _notice.IsOpen;
+        var message = _notice.Message;
+        ToggleSwitch Find(string id)
+        {
+            _root.UpdateLayout();
+            return VisualTree.Walk(_page, includeRoot: false).OfType<ToggleSwitch>()
+                .Single(toggle => Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(toggle) == id);
+        }
+        try
+        {
+            _notice.IsOpen = false;
+            ProbeRequestHandler = (action, body) =>
+            {
+                if (action != "displayCommand") return previous?.Invoke(action, body) ?? Task.FromResult(new JsonObject());
+                var command = Text(body?["action"]);
+                if (command != "getState")
+                {
+                    var target = command == "setOption" ? state["options"] :
+                        command == "setMonitorOption" && Text(body?["monitorId"]) == "fixture" ? state["monitors"]![0] : null;
+                    if (target is null) throw new InvalidOperationException("Invalid display settings command.");
+                    target[Text(body?["option"])] = body!["value"]!.DeepClone();
+                    writes++;
+                }
+                return Task.FromResult(state.DeepClone().AsObject());
+            };
+            NavigateTo("quickCardsDisplay");
+            await DrainDispatcherAsync();
+            if (_notice.IsOpen) throw new InvalidOperationException("Display page failed to load: " + _notice.Message);
+            foreach (var id in new[] { "display-enableRefreshRate-fixture", "display-enableContrast-fixture",
+                "display-option-showIdentifyMonitorsButton", "display-enableRefreshRate-fixture" })
+            {
+                var toggle = Find(id);
+                var next = !toggle.IsOn;
+                var before = writes;
+                toggle.IsOn = next;
+                await DrainDispatcherAsync();
+                if (writes != before + 1 || _notice.IsOpen || Find(id).IsOn != next)
+                    throw new InvalidOperationException("Display toggle did not survive readback: " + id + " " + _notice.Message);
+            }
+            var cancelled = new ToggleSwitch();
+            BindDisplayToggle(cancelled, _ => throw new InvalidOperationException("Cancelled toggle sent a command."),
+                () => Task.FromResult(false));
+            cancelled.IsOn = true;
+            await DrainDispatcherAsync();
+            if (cancelled.IsOn || !cancelled.IsEnabled || _notice.IsOpen || writes != 4)
+                throw new InvalidOperationException("Cancelled display toggle failed to revert.");
+            if (Find("display-enableInputSource-fixture").IsEnabled)
+                throw new InvalidOperationException("Input selector with no supported choices was enabled.");
+
+            // A readback can rebuild the page before a second switch's prompt returns.
+            var prompt = new TaskCompletionSource<bool>();
+            var confirmed = new ToggleSwitch();
+            BindDisplayToggle(confirmed, value => new { action = "setOption", option = "showProfileSwitcher", value },
+                () => prompt.Task);
+            confirmed.IsOn = true;
+            state["revision"] = 2;
+            await SendDisplayAsync(new { action = "getState" });
+            prompt.SetResult(true);
+            await DrainDispatcherAsync();
+            if (writes != 5 || !Bool(state["options"]?["showProfileSwitcher"]))
+                throw new InvalidOperationException("A concurrent readback lost a confirmed toggle.");
+            state["revision"] = 1;
+            await SendDisplayAsync(new { action = "getState" });
+            if (Number(_displayState?["revision"]) != 2)
+                throw new InvalidOperationException("Older display settings replaced a newer reply.");
+            state["revision"] = 3;
+            state["monitors"]![0]!["sharesDisplaySource"] = true;
+            await SendDisplayAsync(new { action = "getState" });
+            if (Find("display-enableRefreshRate-fixture").IsEnabled)
+                throw new InvalidOperationException("A cloned display offered independent refresh control.");
+        }
+        finally
+        {
+            ProbeRequestHandler = previous;
+            _notice.Message = message;
+            _notice.IsOpen = noticeOpen;
+        }
     }
 
     internal static async Task<object> ProbeCardMaterialControlsAsync(SettingsWindow window)

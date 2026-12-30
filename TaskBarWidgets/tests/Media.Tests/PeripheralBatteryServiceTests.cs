@@ -665,7 +665,8 @@ public sealed class PeripheralBatteryServiceTests
             QuickCardColumns = new() { ["media"] = 0, ["traffic"] = 0, ["weather"] = 1, ["device"] = 1 },
             PeripheralBattery = new() { Mode = "detailed", CardVisibility = new() { [Id] = false }, Order = [Id] } };
         settings.NormalizeQuickCards();
-        Assert.Equal(new[] { "media", "traffic", "weather", "device", "peripheralBattery", "aiUsage" }, settings.QuickCardOrder);
+        Assert.Equal(new[] { "media", "traffic", "display", "weather", "device", "peripheralBattery", "aiUsage" }, settings.QuickCardOrder);
+        Assert.Equal(0, settings.QuickCardColumns["display"]);
         Assert.Equal(1, settings.QuickCardColumns["peripheralBattery"]);
         Assert.Equal(1, settings.QuickCardColumns["aiUsage"]);
         Assert.True(settings.QuickCardEnabled["aiUsage"]);

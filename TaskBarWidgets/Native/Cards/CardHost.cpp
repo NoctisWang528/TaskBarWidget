@@ -277,7 +277,8 @@ namespace Cards
         {
             if (!popup || !popup->Visible()) return false;
             return (action == L"showSources" && popupMenu == L"sources") ||
-                (action.starts_with(L"showDevices:") && popupMenu == action.substr(12));
+                (action.starts_with(L"showDevices:") && popupMenu == action.substr(12)) ||
+                (action.starts_with(L"displayMenu:") && popupMenu == action);
         }
         bool OnMenuKey(UINT key) override
         {
@@ -438,6 +439,7 @@ namespace Cards
         void OpenMenu(const std::wstring& menu, const std::vector<Layout::Region>& items, RECT anchor);
         void ShowDeviceMenu(const std::wstring& flow);
         void ShowSourceMenu();
+        void ShowDisplayMenu(const std::wstring& menu);
         void OnCardAction(const std::wstring& action, const std::wstring& name);
         void ActivateMenu();
         void CloseMenu(bool animate = true);
@@ -1263,7 +1265,8 @@ namespace Cards
         for (const auto& [kind, card] : cards)
         {
             if (Layout::AutoHeight(kind))
-                heights[kind] = Paint::MeasureHeight(kind, snapshot, environment, Layout::WidthDip(kind), card->PeripheralPage());
+                heights[kind] = Paint::MeasureHeight(kind, snapshot, environment, Layout::WidthDip(kind),
+                    card->PeripheralPage(), kind == Kind::Display && card->DisplayIndividualsExpanded());
         }
         const bool updateVisible = snapshot.CanDisplay(Kind::Update);
         auto visibleConfig = config;
@@ -1342,9 +1345,11 @@ namespace Cards
         }
         if (popup && popup->Visible())
         {
-            const auto* ownerCard = Card(popupMenu == L"sources" ? Kind::Media : Kind::Device);
+            const bool displayMenu = popupMenu.starts_with(L"displayMenu:");
+            const auto* ownerCard = Card(popupMenu == L"sources" ? Kind::Media :
+                displayMenu ? Kind::Display : Kind::Device);
             const auto current = ownerCard ? MenuAnchor(*ownerCard,
-                popupMenu == L"sources" ? L"showSources" : L"showDevices:" + popupMenu) : RECT{};
+                popupMenu == L"sources" ? L"showSources" : displayMenu ? popupMenu : L"showDevices:" + popupMenu) : RECT{};
             if (!ownerCard || !ownerCard->Visible() || !EqualRect(&current, &popupAnchor)) CloseMenu();
         }
         if (!groupReflowFrom.empty())
@@ -1595,7 +1600,8 @@ namespace Cards
                 (kind == Kind::Device && changes.audio) || (kind == Kind::Traffic && changes.traffic) ||
                 (kind == Kind::Weather && changes.weather) || (kind == Kind::Update && changes.update) ||
                 (kind == Kind::PeripheralBattery && changes.peripheralBattery) ||
-                (kind == Kind::AiUsage && changes.aiUsage);
+                (kind == Kind::AiUsage && changes.aiUsage) ||
+                (kind == Kind::Display && changes.display);
             if (!changed) continue;
             card->SetSnapshot(snapshot);
         }
@@ -1606,8 +1612,9 @@ namespace Cards
         {
             if (EnsureGraphics()) CreateCards();
         }
-        if (visible && (changes.config || changes.update || changes.weather || changes.audio || peripheralLayout || aiLayout))
-            PlaceGroup(false, true, peripheralLayout || aiLayout || !groupReflowFrom.empty());
+        if (visible && (changes.config || changes.update || changes.weather || changes.audio ||
+            changes.display || peripheralLayout || aiLayout))
+            PlaceGroup(false, true, changes.display || peripheralLayout || aiLayout || !groupReflowFrom.empty());
         ScheduleWarmup();
     }
 
@@ -1636,6 +1643,7 @@ namespace Cards
                     accumulated.update |= changes.update;
                     accumulated.peripheralBattery |= changes.peripheralBattery;
                     accumulated.aiUsage |= changes.aiUsage;
+                    accumulated.display |= changes.display;
                     accumulated.status |= changes.status;
                 }
             }
@@ -1654,7 +1662,9 @@ namespace Cards
                 for (auto iter = pendingSliders.begin(); iter != pendingSliders.end();)
                 {
                     if (iter->second != reply.requestId) { ++iter; continue; }
-                    if (auto* card = Card(iter->first == L"seek" ? Kind::Media : Kind::Device))
+                    const Kind sliderKind = iter->first == L"seek" ? Kind::Media :
+                        iter->first.starts_with(L"display") ? Kind::Display : Kind::Device;
+                    if (auto* card = Card(sliderKind))
                         card->AcknowledgeSlider(iter->first, reply.success);
                     iter = pendingSliders.erase(iter);
                 }
@@ -1700,6 +1710,11 @@ namespace Cards
                     if (Protocol::ApplyAiUsageReply(snapshot.aiUsage, reply.payloadJson))
                     { accumulated.aiUsage = true; changed = true; }
                 }
+                else if (reply.requestId.rfind(L"display", 0) == 0)
+                {
+                    if (Protocol::ApplyDisplayReply(snapshot.display, reply.payloadJson))
+                    { accumulated.display = true; changed = true; }
+                }
                 else if (reply.requestId.rfind(L"media", 0) == 0)
                 {
                     if (Protocol::ApplyMediaReply(snapshot.media, reply.payloadJson))
@@ -1724,6 +1739,7 @@ namespace Cards
                         accumulated.update |= stateChanges.update;
                         accumulated.peripheralBattery |= stateChanges.peripheralBattery;
                         accumulated.aiUsage |= stateChanges.aiUsage;
+                        accumulated.display |= stateChanges.display;
                         accumulated.status |= stateChanges.status;
                         changed = true;
                     }
@@ -2177,10 +2193,100 @@ namespace Cards
             ShowSourceMenu();
             return;
         }
+        else if (action == L"display:refresh")
+        {
+            request = L"displayCommand";
+            payload = L"{\"action\":\"refresh\"}";
+            kind = L"display";
+        }
+        else if (action == L"display:identify")
+        {
+            request = L"displayCommand";
+            payload = L"{\"action\":\"identify\"}";
+            kind = L"display";
+        }
+        else if (action == L"display:settings")
+        {
+            HideAll(L"display-settings", false);
+            client.Request(L"openSettings", "{\"page\":\"quickCardsDisplay\"}");
+            return;
+        }
+        else if (action == L"displayLinkedToggle")
+        {
+            payload = std::wstring(L"{\"action\":\"setOption\",\"option\":\"linkedLevelsActive\",\"value\":") +
+                (snapshot.display.linked ? L"false}" : L"true}");
+            request = L"displayCommand";
+            kind = L"display";
+        }
+        else if (action == L"displayToggleIndividuals")
+        {
+            if (auto* card = Card(Kind::Display))
+                card->SetDisplayIndividuals(!card->DisplayIndividualsExpanded());
+            return;
+        }
+        else if (action == L"displayLinkedBrightness" || action.starts_with(L"displayBrightness:") ||
+            action.starts_with(L"displayContrast:") || action.starts_with(L"displayVolume:"))
+        {
+            const double ratio = std::clamp(_wtof(jsonPayload.c_str()), 0.0, 1.0);
+            const int value = static_cast<int>(std::lround(ratio * 100.0));
+            if (action == L"displayLinkedBrightness")
+                payload = L"{\"action\":\"setLinkedBrightness\",\"value\":" + std::to_wstring(value) + L"}";
+            else
+            {
+                const auto colon = action.find(L':');
+                const auto setting = action.starts_with(L"displayBrightness:") ? L"Brightness" :
+                    action.starts_with(L"displayContrast:") ? L"Contrast" : L"Volume";
+                payload = std::wstring(L"{\"action\":\"set") + setting + L"\",\"monitorId\":" +
+                    quote(action.substr(colon + 1)) + L",\"value\":" + std::to_wstring(value) + L"}";
+            }
+            request = L"displayCommand";
+            kind = L"display";
+        }
+        else if (action.starts_with(L"displayExclude:"))
+        {
+            const auto id = action.substr(15);
+            bool excluded = true;
+            for (const auto& monitor : snapshot.display.monitors)
+                if (monitor.id == id) { excluded = !monitor.excludedFromSync; break; }
+            payload = L"{\"action\":\"setMonitorExcluded\",\"monitorId\":" + quote(id) +
+                L",\"excluded\":" + (excluded ? L"true" : L"false") + L"}";
+            request = L"displayCommand";
+            kind = L"display";
+        }
+        else if (action.starts_with(L"displayMenu:"))
+        {
+            if (jsonPayload == L"collapse" || IsMenuExpanded(action)) { CloseMenu(); return; }
+            ShowDisplayMenu(action);
+            return;
+        }
+        else if (action.starts_with(L"displaySet:"))
+        {
+            const auto rest = action.substr(11);
+            const auto valueColon = rest.rfind(L':');
+            if (valueColon == std::wstring::npos) return;
+            const auto fieldColon = rest.rfind(L':', valueColon - 1);
+            if (fieldColon == std::wstring::npos) return;
+            const auto monitorId = rest.substr(0, fieldColon);
+            const auto field = rest.substr(fieldColon + 1, valueColon - fieldColon - 1);
+            const auto value = _wtoi(rest.substr(valueColon + 1).c_str());
+            payload = L"{\"action\":\"setDiscrete\",\"monitorId\":" + quote(monitorId) +
+                L",\"setting\":" + quote(field) + L",\"value\":" + std::to_wstring(value) + L"}";
+            request = L"displayCommand";
+            kind = L"display";
+        }
+        else if (action.starts_with(L"displayApplyProfile:"))
+        {
+            const auto profileId = _wtoi(action.substr(20).c_str());
+            payload = L"{\"action\":\"applyProfile\",\"profileId\":" + std::to_wstring(profileId) + L"}";
+            request = L"displayCommand";
+            kind = L"display";
+        }
         if (!request.empty())
         {
             const auto id = client.Request(request, Cards::WideToUtf8(payload), kind);
-            if (action == L"seek" || action.rfind(L"setVolume:", 0) == 0)
+            if (action == L"seek" || action.rfind(L"setVolume:", 0) == 0 ||
+                action == L"displayLinkedBrightness" || action.rfind(L"displayBrightness:", 0) == 0 ||
+                action.rfind(L"displayContrast:", 0) == 0 || action.rfind(L"displayVolume:", 0) == 0)
                 pendingSliders[action] = id;
         }
     }
@@ -2264,10 +2370,95 @@ namespace Cards
         OpenMenu(L"sources", items, MenuAnchor(*card, L"showSources"));
     }
 
+    void CardHost::Impl::ShowDisplayMenu(const std::wstring& menu)
+    {
+        auto* card = Card(Kind::Display);
+        if (!card || !card->Visible()) return;
+        if (groupMoving) StopGroupMotion(true);
+        std::vector<Layout::Region> items;
+        const auto addItem = [&](const std::wstring& action, const std::wstring& name, bool selected)
+        {
+            Layout::Region item;
+            item.id = static_cast<int>(items.size()) + 1;
+            item.type = Layout::RegionType::MenuItem;
+            item.enabled = true;
+            item.selected = selected;
+            item.focusable = true;
+            item.action = action;
+            item.name = name;
+            items.push_back(std::move(item));
+        };
+        if (menu == L"displayMenu:profiles")
+        {
+            for (const auto& profile : snapshot.display.profiles)
+                addItem(L"displayApplyProfile:" + std::to_wstring(profile.id),
+                    profile.name.empty() ? L"配置 " + std::to_wstring(profile.id) : profile.name, false);
+        }
+        else if (menu.starts_with(L"displayMenu:"))
+        {
+            const auto rest = menu.substr(12);
+            const auto colon = rest.rfind(L':');
+            const auto monitorId = colon == std::wstring::npos ? rest : rest.substr(0, colon);
+            const auto field = colon == std::wstring::npos ? std::wstring{} : rest.substr(colon + 1);
+            const DisplayMonitorState* monitor = nullptr;
+            for (const auto& candidate : snapshot.display.monitors)
+                if (candidate.id == monitorId) { monitor = &candidate; break; }
+            if (monitor)
+            {
+                const auto addOption = [&](int value, const std::wstring& label, bool selected)
+                {
+                    addItem(L"displaySet:" + monitor->id + L":" + field + L":" + std::to_wstring(value),
+                        label, selected);
+                };
+                if (field == L"inputSource")
+                {
+                    for (const auto& option : monitor->inputSources)
+                        addOption(option.value, option.label, option.value == monitor->inputSource);
+                }
+                else if (field == L"colorTemperature")
+                {
+                    for (const auto& option : monitor->colorTemperatures)
+                        addOption(option.value, option.label, option.value == monitor->colorTemperature);
+                }
+                else if (field == L"powerState")
+                {
+                    for (const auto& option : monitor->powerStates)
+                        addOption(option.value, option.label, option.value == monitor->powerState);
+                }
+                else if (field == L"orientation")
+                {
+                    const wchar_t* labels[] = { L"横向", L"纵向", L"横向（翻转）", L"纵向（翻转）" };
+                    for (int value = 0; value < 4; ++value)
+                        addOption(value, labels[value], value == monitor->orientation);
+                }
+                else if (field == L"refreshRate")
+                {
+                    for (const int rate : monitor->refreshRates)
+                        addOption(rate, std::to_wstring(rate) + L" Hz", rate == monitor->refreshRate);
+                }
+            }
+        }
+        if (items.empty())
+        {
+            Layout::Region item;
+            item.id = 1;
+            item.type = Layout::RegionType::MenuItem;
+            item.enabled = false;
+            item.name = L"没有可用选项";
+            items.push_back(std::move(item));
+        }
+        OpenMenu(menu, items, MenuAnchor(*card, menu));
+    }
+
     // A menu selection re-enters the ordinary card action path.
     void CardHost::Impl::OnCardAction(const std::wstring& action, const std::wstring& name)
     {
         UNREFERENCED_PARAMETER(name);
+        if (action.rfind(L"display", 0) == 0)
+        {
+            OnRequest(action, L"");
+            return;
+        }
         if (action.rfind(L"selectDevice:", 0) == 0)
         {
             const std::wstring rest = action.substr(13);

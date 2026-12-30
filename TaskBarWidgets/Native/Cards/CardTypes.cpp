@@ -46,6 +46,7 @@ namespace Cards
         case Kind::Update: return L"update";
         case Kind::PeripheralBattery: return L"peripheralBattery";
         case Kind::AiUsage: return L"aiUsage";
+        case Kind::Display: return L"display";
         }
         return L"media";
     }
@@ -280,5 +281,10 @@ namespace Cards
         if (totalBytes <= 0) return 0;
         const double ratio = static_cast<double>(bytesDownloaded) / static_cast<double>(totalBytes);
         return static_cast<int>(std::clamp(ratio, 0.0, 1.0) * 100.0 + 0.5);
+    }
+
+    bool DisplayMonitorState::IsLinkedTarget(const DisplayState& state) const
+    {
+        return state.linked && supportsBrightness && !excludedFromSync;
     }
 }

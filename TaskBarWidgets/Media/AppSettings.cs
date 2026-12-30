@@ -157,6 +157,7 @@ public sealed class AppSettings
         ["openai"] = false, ["deepseek"] = false, ["gemini"] = false, ["claude"] = false
     };
     public PeripheralBatterySettings PeripheralBattery { get; set; } = new();
+    public DisplayControlSettings DisplayControl { get; set; } = new();
 
     // Device identity decisions can only be changed by a confirmed settings command.
     [System.Text.Json.Serialization.JsonInclude]
@@ -310,6 +311,7 @@ public sealed class AppSettings
         cloned.AiUsageEnabledServices = new[] { "openai", "deepseek", "gemini", "claude" }.ToDictionary(
             id => id, id => AiUsageEnabledServices?.GetValueOrDefault(id) == true, StringComparer.Ordinal);
         cloned.PeripheralBattery = (PeripheralBattery ?? new()).Clone();
+        cloned.DisplayControl = (DisplayControl ?? new()).Clone();
         cloned.PeripheralDevices = PeripheralDevices?.Clone();
         return cloned;
     }
@@ -403,6 +405,8 @@ public sealed class AppSettings
     {
         PeripheralBattery ??= new();
         PeripheralBattery.Normalize();
+        DisplayControl ??= new();
+        DisplayControl.Normalize();
         var (left, right) = QuickCards.Layout(QuickCardOrder, QuickCardColumns);
         QuickCardOrder = [.. left, .. right];
         QuickCardColumns = QuickCards.Columns(left, right);

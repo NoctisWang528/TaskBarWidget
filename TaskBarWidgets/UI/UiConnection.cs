@@ -38,7 +38,7 @@ public sealed class UiConnection : IDisposable
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(action is "settingsCommand" or "storageCommand" or "configureAiUsage" ? 90 : 15));
+            timeout.CancelAfter(TimeSpan.FromSeconds(action is "settingsCommand" or "storageCommand" or "configureAiUsage" or "displayCommand" ? 90 : 15));
             var id = Guid.NewGuid().ToString("N");
             var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
             var frame = JsonPipeFrame.Encode(new { version = 1, type = "command", action, requestId = id, payload },

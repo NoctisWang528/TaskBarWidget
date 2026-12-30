@@ -55,11 +55,12 @@ namespace Cards::Protocol
         bool update{ false };
         bool peripheralBattery{ false };
         bool aiUsage{ false };
+        bool display{ false };
         bool status{ false };
         bool theme{ false };
         bool Any() const
         {
-            return config || media || audio || lyrics || traffic || weather || update || peripheralBattery || aiUsage || status || theme;
+            return config || media || audio || lyrics || traffic || weather || update || peripheralBattery || aiUsage || display || status || theme;
         }
     };
 
@@ -83,6 +84,7 @@ namespace Cards::Protocol
     bool ApplyUpdateReply(UpdateState& target, const std::wstring& payloadJson);
     bool ApplyPeripheralBatteryReply(PeripheralBatteryState& target, const std::wstring& payloadJson);
     bool ApplyAiUsageReply(AiUsageState& target, const std::wstring& payloadJson);
+    bool ApplyDisplayReply(DisplayState& target, const std::wstring& payloadJson);
     bool ApplyMediaReply(MediaState& target, const std::wstring& payloadJson);
 
     std::wstring JsonString(const std::wstring& value);

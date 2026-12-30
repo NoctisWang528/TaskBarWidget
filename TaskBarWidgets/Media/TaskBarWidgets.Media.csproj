@@ -12,6 +12,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>..\assets\app-icon.ico</ApplicationIcon>
     <Version>0.1.0</Version><AssemblyName>TaskBarWidgets.Media</AssemblyName>
     <StartupObject>TaskbarLyrics.App.Program</StartupObject>

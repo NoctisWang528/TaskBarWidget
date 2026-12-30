@@ -6,7 +6,7 @@ namespace TaskBarWidgets.Contracts;
 internal static class QuickCards
 {
     internal static ReadOnlyCollection<string> Ids { get; } =
-        Array.AsReadOnly<string>(["weather", "traffic", "device", "media", "peripheralBattery", "aiUsage"]);
+        Array.AsReadOnly<string>(["weather", "traffic", "device", "media", "peripheralBattery", "aiUsage", "display"]);
 
     internal const int MinimumSpeed = 50;
     internal const int DefaultSpeed = 150;

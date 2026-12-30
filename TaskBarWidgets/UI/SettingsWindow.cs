@@ -130,7 +130,7 @@ public sealed partial class SettingsWindow : Window
             if (page.Id == "quickCards")
             {
                 item.SelectsOnInvoked = false;
-                foreach (var child in new[] { ("quickCards", "卡片与顺序"), ("quickCardsWeather", "天气"), ("peripheralBattery", "外设电量"), ("aiUsage", "AI 用量") })
+                foreach (var child in new[] { ("quickCards", "卡片与顺序"), ("quickCardsWeather", "天气"), ("quickCardsDisplay", "显示器控制"), ("peripheralBattery", "外设电量"), ("aiUsage", "AI 用量") })
                     item.MenuItems.Add(new NavigationViewItem { Content = child.Item2, Tag = child.Item1 });
             }
             _navigation.MenuItems.Add(item);
@@ -228,6 +228,7 @@ public sealed partial class SettingsWindow : Window
             _conditionalFields.Clear();
             _storageStatus = null;
             LeaveAiUsagePage();
+            LeaveDisplayControlPage();
             LeavePeripheralBatteryPage();
             _cardMicaPreviewBackdrop.StatusChanged -= OnMicaStatusChanged;
             CancelWeatherPage();
@@ -280,6 +281,7 @@ public sealed partial class SettingsWindow : Window
     {
         if (page is "audio" or "shortcuts") page = "general";
         if (page is "weather") page = "quickCardsWeather";
+        if (page is "display" or "powerDisplay") page = "quickCardsDisplay";
         var item = NavigationPages().FirstOrDefault(item => (string)item.Tag == page)
             ?? NavigationPages().First();
         foreach (var parent in _navigation.MenuItems.OfType<NavigationViewItem>())
@@ -743,6 +745,7 @@ public sealed partial class SettingsWindow : Window
         // credentials and selected service-account contents, only in memory.
         if (_loaded && _currentPage == "aiUsage" && _aiUsageCancellation is not null) return;
         LeaveAiUsagePage();
+        LeaveDisplayControlPage();
         if (_loaded && _currentPage == "peripheralBattery" && _peripheralPage is { } peripheral)
         {
             UpdatePeripheralControls(peripheral);
@@ -773,6 +776,7 @@ public sealed partial class SettingsWindow : Window
         else if (_currentPage is "quickCards" or "quickCardsWeather") RenderQuickCards();
         else if (_currentPage == "peripheralBattery") RenderPeripheralBattery();
         else if (_currentPage == "aiUsage") RenderAiUsage();
+        else if (_currentPage == "quickCardsDisplay") RenderDisplayControl();
         else if (_currentPage is "hardware" or "general") { RenderNativeGroups(_currentPage); if (_currentPage == "general") RenderGeneral(); }
         else RenderMediaPage(_currentPage);
     }

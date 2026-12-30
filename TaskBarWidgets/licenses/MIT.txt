@@ -2,6 +2,7 @@
 
 This consolidated notice covers the MIT-licensed components listed below. Each component's copyright notice is reproduced in the list, and the MIT permission text follows it. The same permission text applies to every component in this file.
 
+- Microsoft PowerToys Power Display (display configuration, DDC/CI, MCCS parser and monitor tables): Copyright (c) Microsoft Corporation. All rights reserved. https://github.com/microsoft/PowerToys/tree/997649d1a9a3b01f0bad83d4f06e0de38f2cd53b/src/modules/powerdisplay
 - TaskbarLyrics (lyrics core, media session services, settings): Copyright (c) 2026 anync. https://github.com/ANYNC/TaskbarLyrics
 - AF-Media-Bar (audio endpoint policy switching): Copyright (c) 2026 AmorFate. https://github.com/Fervent-Tempo/AF-Media-Bar
 - Battery, PowerMon and WeatherPro built-in monitoring sources: Copyright (c) 2021 zhongyang219. https://github.com/zhongyang219/TrafficMonitorPlugins, https://github.com/AzulEterno/PowerMonPlugin-For-TrafficMonitor, https://github.com/Haojia521/TrafficMonitorPlugins
